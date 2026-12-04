@@ -17,15 +17,17 @@ pub(crate) struct CategoryListRow {
     pub(crate) action_count: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CategoryManagerFocus {
+    #[default]
     Tree,
     Filter,
     Details,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CategoryManagerDetailsFocus {
+    #[default]
     Exclusive,
     AutoMatch,
     SemanticMatch,
@@ -42,80 +44,75 @@ pub(crate) enum CategoryManagerDetailsFocus {
 }
 
 impl CategoryManagerDetailsFocus {
-    pub(crate) fn next(self, is_numeric: bool, integer_mode: bool) -> Self {
+    /// Details fields of a tag category in display order, grouped into the
+    /// sections that Tab/Shift-Tab jump between.
+    pub(crate) const TAG_SECTIONS: &'static [&'static [Self]] = &[
+        &[
+            Self::Exclusive,
+            Self::AutoMatch,
+            Self::SemanticMatch,
+            Self::MatchCategoryName,
+            Self::Actionable,
+        ],
+        &[Self::AlsoMatch],
+        &[Self::Conditions],
+        &[Self::Actions],
+        &[Self::Note],
+    ];
+    /// Same for a numeric category.
+    pub(crate) const NUMERIC_SECTIONS: &'static [&'static [Self]] = &[
+        &[
+            Self::Integer,
+            Self::DecimalPlaces,
+            Self::CurrencySymbol,
+            Self::ThousandsSeparator,
+        ],
+        &[Self::Note],
+    ];
+
+    pub(crate) fn sections(is_numeric: bool) -> &'static [&'static [Self]] {
         if is_numeric {
-            match self {
-                Self::Integer => {
-                    if integer_mode {
-                        Self::CurrencySymbol
-                    } else {
-                        Self::DecimalPlaces
-                    }
-                }
-                Self::DecimalPlaces => Self::CurrencySymbol,
-                Self::CurrencySymbol => Self::ThousandsSeparator,
-                Self::ThousandsSeparator => Self::Note,
-                Self::Note => Self::Integer,
-                _ => Self::Integer,
-            }
+            Self::NUMERIC_SECTIONS
         } else {
-            match self {
-                Self::Exclusive => Self::AutoMatch,
-                Self::AutoMatch => Self::SemanticMatch,
-                Self::SemanticMatch => Self::MatchCategoryName,
-                Self::MatchCategoryName => Self::Actionable,
-                Self::Actionable => Self::AlsoMatch,
-                Self::AlsoMatch => Self::Conditions,
-                Self::Conditions => Self::Actions,
-                Self::Actions => Self::Note,
-                Self::Note => Self::Exclusive,
-                _ => Self::Exclusive,
-            }
+            Self::TAG_SECTIONS
         }
+    }
+
+    pub(crate) fn next(self, is_numeric: bool, integer_mode: bool) -> Self {
+        self.step(true, is_numeric, integer_mode)
     }
 
     pub(crate) fn prev(self, is_numeric: bool, integer_mode: bool) -> Self {
-        if is_numeric {
-            match self {
-                Self::Integer => Self::Note,
-                Self::DecimalPlaces => Self::Integer,
-                Self::CurrencySymbol => {
-                    if integer_mode {
-                        Self::Integer
-                    } else {
-                        Self::DecimalPlaces
-                    }
-                }
-                Self::ThousandsSeparator => Self::CurrencySymbol,
-                Self::Note => Self::ThousandsSeparator,
-                _ => Self::Integer,
-            }
-        } else {
-            match self {
-                Self::Exclusive => Self::Note,
-                Self::AutoMatch => Self::Exclusive,
-                Self::SemanticMatch => Self::AutoMatch,
-                Self::MatchCategoryName => Self::SemanticMatch,
-                Self::Actionable => Self::MatchCategoryName,
-                Self::AlsoMatch => Self::Actionable,
-                Self::Conditions => Self::AlsoMatch,
-                Self::Actions => Self::Conditions,
-                Self::Note => Self::Actions,
-                _ => Self::Actionable,
+        self.step(false, is_numeric, integer_mode)
+    }
+
+    /// Field-by-field movement (j/k), wrapping. DecimalPlaces is skipped in
+    /// integer mode.
+    fn step(self, forward: bool, is_numeric: bool, integer_mode: bool) -> Self {
+        let order: Vec<Self> = Self::sections(is_numeric).concat();
+        let Some(mut pos) = order.iter().position(|field| *field == self) else {
+            return match (forward, is_numeric) {
+                (false, false) => Self::Actionable,
+                _ => order[0],
+            };
+        };
+        loop {
+            pos = if forward {
+                (pos + 1) % order.len()
+            } else {
+                (pos + order.len() - 1) % order.len()
+            };
+            if !(integer_mode && order[pos] == Self::DecimalPlaces) {
+                return order[pos];
             }
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CategoryManagerDetailsInlineField {
-    DecimalPlaces,
-    CurrencySymbol,
 }
 
 #[derive(Clone)]
 pub(crate) struct CategoryManagerDetailsInlineInput {
-    pub(crate) field: CategoryManagerDetailsInlineField,
+    /// The field edited inline: Decimal places or Currency symbol.
+    pub(crate) field: CategoryManagerDetailsFocus,
     pub(crate) buffer: text_buffer::TextBuffer,
 }
 
@@ -133,8 +130,9 @@ pub(crate) enum CategoryInlineAction {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) enum ConditionEditorKind {
+    #[default]
     ProfilePicker,
     DateEditor,
 }
@@ -180,7 +178,7 @@ impl Default for DateConditionDraft {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ConditionEditState {
     pub(crate) condition_index: Option<usize>,
     pub(crate) draft_query: Query,
@@ -191,8 +189,9 @@ pub(crate) struct ConditionEditState {
     pub(crate) draft_date: DateConditionDraft,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ActionEditKind {
+    #[default]
     Assign,
     Remove,
     MarkDone,
@@ -216,7 +215,7 @@ impl ActionEditKind {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ActionEditState {
     pub(crate) action_index: Option<usize>,
     pub(crate) draft_kind: ActionEditKind,
@@ -226,7 +225,42 @@ pub(crate) struct ActionEditState {
     pub(crate) picker_index: usize,
 }
 
-#[derive(Clone)]
+/// The two multi-line text fields of the category manager's details pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum DetailsText {
+    Note,
+    AlsoMatch,
+}
+
+impl DetailsText {
+    pub(crate) fn focus(self) -> CategoryManagerDetailsFocus {
+        match self {
+            Self::Note => CategoryManagerDetailsFocus::Note,
+            Self::AlsoMatch => CategoryManagerDetailsFocus::AlsoMatch,
+        }
+    }
+}
+
+/// Unsaved draft of one details text field, loaded from `category_id`.
+#[derive(Clone, Default)]
+pub(crate) struct DetailsTextDraft {
+    pub(crate) category_id: Option<CategoryId>,
+    pub(crate) buffer: text_buffer::TextBuffer,
+    pub(crate) dirty: bool,
+    pub(crate) editing: bool,
+}
+
+impl DetailsTextDraft {
+    pub(crate) fn loaded(category_id: Option<CategoryId>, text: String) -> Self {
+        Self {
+            category_id,
+            buffer: text_buffer::TextBuffer::new(text),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct CategoryManagerState {
     pub(crate) focus: CategoryManagerFocus,
     pub(crate) filter: text_buffer::TextBuffer,
@@ -234,14 +268,8 @@ pub(crate) struct CategoryManagerState {
     pub(crate) structure_move_prefix: Option<char>,
     pub(crate) discard_confirm: bool,
     pub(crate) details_focus: CategoryManagerDetailsFocus,
-    pub(crate) details_note_category_id: Option<CategoryId>,
-    pub(crate) details_note: text_buffer::TextBuffer,
-    pub(crate) details_note_dirty: bool,
-    pub(crate) details_note_editing: bool,
-    pub(crate) details_also_match_category_id: Option<CategoryId>,
-    pub(crate) details_also_match: text_buffer::TextBuffer,
-    pub(crate) details_also_match_dirty: bool,
-    pub(crate) details_also_match_editing: bool,
+    pub(crate) details_note: DetailsTextDraft,
+    pub(crate) details_also_match: DetailsTextDraft,
     pub(crate) details_inline_input: Option<CategoryManagerDetailsInlineInput>,
     pub(crate) tree_index: usize,
     pub(crate) visible_row_indices: Vec<usize>,
@@ -251,16 +279,28 @@ pub(crate) struct CategoryManagerState {
     pub(crate) action_edit: Option<ActionEditState>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct CategorySuggestState {
-    #[allow(dead_code)]
-    pub(crate) suggest_index: usize,
+impl CategoryManagerState {
+    pub(crate) fn draft(&self, text: DetailsText) -> &DetailsTextDraft {
+        match text {
+            DetailsText::Note => &self.details_note,
+            DetailsText::AlsoMatch => &self.details_also_match,
+        }
+    }
+
+    pub(crate) fn draft_mut(&mut self, text: DetailsText) -> &mut DetailsTextDraft {
+        match text {
+            DetailsText::Note => &mut self.details_note,
+            DetailsText::AlsoMatch => &mut self.details_also_match,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct WorkflowRolePickerState {
     pub(crate) role_index: usize,
     pub(crate) row_index: usize,
+    /// Only global settings opens the picker; tests assert the origin.
+    #[allow(dead_code)]
     pub(crate) origin: WorkflowRolePickerOrigin,
     pub(crate) scroll_offset: ScrollCell<usize>,
 }
@@ -273,7 +313,6 @@ pub(crate) struct OllamaModelPickerState {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum WorkflowRolePickerOrigin {
-    CategoryManager,
     GlobalSettings,
 }
 
@@ -410,8 +449,6 @@ pub(crate) enum CategoryColumnPickerFocus {
 
 #[derive(Clone)]
 pub(crate) struct CategoryColumnPickerState {
-    #[allow(dead_code)]
-    pub(crate) anchor: CategoryDirectEditAnchor,
     pub(crate) parent_id: CategoryId,
     pub(crate) parent_name: String,
     pub(crate) item_id: ItemId,
@@ -422,7 +459,6 @@ pub(crate) struct CategoryColumnPickerState {
     pub(crate) focus: CategoryColumnPickerFocus,
     pub(crate) list_index: usize,
     pub(crate) selected_ids: HashSet<CategoryId>,
-    pub(crate) create_confirm_name: Option<String>,
 }
 
 impl CategoryDirectEditRow {
@@ -433,7 +469,6 @@ impl CategoryDirectEditRow {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn resolved(category_id: CategoryId, name: String) -> Self {
         Self {
             input: text_buffer::TextBuffer::new(name),
@@ -492,9 +527,10 @@ impl CategoryDirectEditState {
         row_index: usize,
         category_id: CategoryId,
     ) -> bool {
-        self.rows.iter().enumerate().any(|(idx, row)| {
-            idx != row_index && row.category_id.map(|id| id == category_id).unwrap_or(false)
-        })
+        self.rows
+            .iter()
+            .enumerate()
+            .any(|(idx, row)| idx != row_index && row.category_id == Some(category_id))
     }
 
     pub(crate) fn has_duplicate_resolved_category_ids(&self) -> bool {

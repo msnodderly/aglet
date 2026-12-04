@@ -11,8 +11,7 @@ pub(crate) enum ItemAssignPane {
 #[derive(Clone)]
 pub(crate) enum ViewAssignRow {
     /// Non-navigable view heading — skipped during j/k navigation.
-    #[allow(dead_code)]
-    ViewHeader { view_idx: usize, name: String },
+    ViewHeader { name: String },
     /// Navigable section row; `section_idx` is `None` for the "unmatched" slot.
     SectionRow {
         view_idx: usize,
@@ -45,9 +44,4 @@ pub(crate) struct InspectAssignmentRow {
     pub(crate) source_label: String,
     pub(crate) origin_label: String,
     pub(crate) explanation_label: Option<String>,
-}
-
-#[derive(Clone)]
-pub(crate) enum ItemAssignReturnTarget {
-    EditPanel(input_panel::InputPanel),
 }

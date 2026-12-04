@@ -1,9 +1,14 @@
 pub(super) mod board;
+mod board_columns;
 pub(crate) mod category;
+mod category_direct_edit;
 pub(crate) mod classification;
 pub(crate) mod confirm_delete;
 pub(crate) mod global_settings;
 pub(crate) mod help_panel;
+mod input_panel;
+mod item_assign;
+mod link_wizard;
 mod suggestion_review;
 pub(crate) mod view_edit;
 pub(crate) mod view_picker;

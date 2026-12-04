@@ -4,12 +4,6 @@ use std::sync::Arc;
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Matcher, Nucleo};
 
-#[derive(Clone, Debug)]
-struct FuzzyCandidate {
-    original_index: usize,
-    text: String,
-}
-
 fn literal_nucleo_query(query: &str) -> String {
     let mut escaped = String::with_capacity(query.len());
     for ch in query.chars() {
@@ -21,6 +15,8 @@ fn literal_nucleo_query(query: &str) -> String {
     escaped
 }
 
+/// Indices of `items` whose label fuzzy-matches `query`, best score first
+/// (ties keep input order). An empty query keeps every item in order.
 pub(crate) fn ranked_indices_by_label<T>(
     items: &[T],
     query: &str,
@@ -31,20 +27,12 @@ pub(crate) fn ranked_indices_by_label<T>(
         return (0..items.len()).collect();
     }
 
-    let candidates: Vec<FuzzyCandidate> = items
-        .iter()
-        .enumerate()
-        .map(|(original_index, item)| FuzzyCandidate {
-            original_index,
-            text: label(item),
-        })
-        .collect();
-
+    // Each candidate is (original index, label).
     let mut nucleo = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), Some(1), 1);
     let injector = nucleo.injector();
-    for candidate in candidates {
-        injector.push(candidate, |candidate, columns| {
-            columns[0] = candidate.text.as_str().into();
+    for (original_index, item) in items.iter().enumerate() {
+        injector.push((original_index, label(item)), |candidate, columns| {
+            columns[0] = candidate.1.as_str().into();
         });
     }
     drop(injector);
@@ -68,7 +56,7 @@ pub(crate) fn ranked_indices_by_label<T>(
                 .pattern()
                 .score(item.matcher_columns, &mut matcher)
                 .unwrap_or(0);
-            (item.data.original_index, score)
+            (item.data.0, score)
         })
         .collect();
     ranked.sort_by(|(left_index, left_score), (right_index, right_score)| {
@@ -76,12 +64,11 @@ pub(crate) fn ranked_indices_by_label<T>(
             .cmp(left_score)
             .then_with(|| left_index.cmp(right_index))
     });
-    ranked
-        .into_iter()
-        .map(|(original_index, _)| original_index)
-        .collect()
+    ranked.into_iter().map(|(index, _)| index).collect()
 }
 
+/// Fuzzy ranking, followed by any remaining items that `fallback_matches`
+/// accepts (given the lowercased query), in input order.
 pub(crate) fn ranked_indices_with_substring_fallback<T>(
     items: &[T],
     query: &str,
@@ -94,17 +81,13 @@ pub(crate) fn ranked_indices_with_substring_fallback<T>(
     }
 
     let mut ranked = ranked_indices_by_label(items, query, label);
-    let mut seen: HashSet<usize> = ranked.iter().copied().collect();
+    let seen: HashSet<usize> = ranked.iter().copied().collect();
     let query_lower = query.to_ascii_lowercase();
-    for (index, item) in items.iter().enumerate() {
-        if seen.contains(&index) {
-            continue;
-        }
-        if fallback_matches(item, &query_lower) {
-            ranked.push(index);
-            seen.insert(index);
-        }
-    }
+    ranked.extend(
+        (0..items.len()).filter(|index| {
+            !seen.contains(index) && fallback_matches(&items[*index], &query_lower)
+        }),
+    );
     ranked
 }
 

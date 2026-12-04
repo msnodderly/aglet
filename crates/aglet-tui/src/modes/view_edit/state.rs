@@ -74,8 +74,6 @@ pub(crate) struct ViewEditState {
     pub(crate) inline_input: Option<ViewEditInlineInput>,
     pub(crate) inline_buf: text_buffer::TextBuffer,
     pub(crate) picker_index: usize,
-    pub(crate) overlay_filter_buf: text_buffer::TextBuffer,
-    pub(crate) preview_count: usize,
     pub(crate) preview_visible: bool,
     pub(crate) preview_scroll: usize,
     pub(crate) sections_filter_buf: text_buffer::TextBuffer,
@@ -85,4 +83,13 @@ pub(crate) struct ViewEditState {
     pub(crate) datebook_field_index: usize,
     pub(crate) name_focused: bool,
     pub(crate) view_type_focused: bool,
+}
+
+impl ViewEditState {
+    /// Marks the draft changed and drops any pending confirmation.
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.discard_confirm = false;
+        self.section_delete_confirm = None;
+    }
 }

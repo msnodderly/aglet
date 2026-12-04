@@ -1,11 +1,12 @@
-//! Shared formatter for numeric category values.
+//! Shared formatter and column summary for numeric category values.
 //!
-//! Lives in `aglet-core` so both the TUI (board cells, previews) and the
-//! CLI (`aglet show`) render numeric values identically.
+//! Lives in `aglet-core` so both the TUI (board cells, previews, column
+//! summaries) and the CLI (`aglet show`, section totals) render numeric
+//! values identically.
 
 use rust_decimal::Decimal;
 
-use crate::model::NumericFormat;
+use crate::model::{NumericFormat, SummaryFn};
 
 /// Format a numeric value using the supplied `NumericFormat`.
 ///
@@ -16,48 +17,69 @@ pub fn format_numeric_cell(value: Option<Decimal>, format: Option<&NumericFormat
     };
     let fmt = format.cloned().unwrap_or_default();
     let rounded = v.round_dp(fmt.decimal_places as u32);
-    let raw = format!("{:.prec$}", rounded, prec = fmt.decimal_places as usize);
+    let mut text = format!("{:.prec$}", rounded, prec = fmt.decimal_places as usize);
+    if fmt.use_thousands_separator {
+        text = add_thousands_separator(&text);
+    }
+    format!("{}{text}", fmt.currency_symbol.unwrap_or_default())
+}
 
-    let formatted = if fmt.use_thousands_separator {
-        add_thousands_separator(&raw)
-    } else {
-        raw
-    };
+/// Running count, sum, min, and max of a column's numeric values, for the
+/// CLI and TUI column summaries.
+#[derive(Default, Clone, Debug)]
+pub struct NumericAggregate {
+    pub count: usize,
+    pub sum: Decimal,
+    pub min: Option<Decimal>,
+    pub max: Option<Decimal>,
+}
 
-    match &fmt.currency_symbol {
-        Some(sym) => format!("{sym}{formatted}"),
-        None => formatted,
+impl NumericAggregate {
+    pub fn push(&mut self, v: Decimal) {
+        self.count += 1;
+        self.sum += v;
+        self.min = Some(self.min.map_or(v, |current| current.min(v)));
+        self.max = Some(self.max.map_or(v, |current| current.max(v)));
+    }
+
+    pub fn avg(&self) -> Option<Decimal> {
+        (self.count > 0).then(|| self.sum / Decimal::from(self.count as u32))
+    }
+
+    /// The summary `summary_fn` asks for; `None` for `SummaryFn::None` and
+    /// for anything but `Count` over no values.
+    pub fn value_for(&self, summary_fn: SummaryFn) -> Option<Decimal> {
+        match summary_fn {
+            SummaryFn::None => None,
+            SummaryFn::Sum => (self.count > 0).then_some(self.sum),
+            SummaryFn::Avg => self.avg(),
+            SummaryFn::Min => self.min,
+            SummaryFn::Max => self.max,
+            SummaryFn::Count => Some(Decimal::from(self.count as u32)),
+        }
     }
 }
 
+impl FromIterator<Decimal> for NumericAggregate {
+    fn from_iter<I: IntoIterator<Item = Decimal>>(values: I) -> Self {
+        let mut aggregate = Self::default();
+        values.into_iter().for_each(|value| aggregate.push(value));
+        aggregate
+    }
+}
+
+/// `-1234567.89` -> `-1,234,567.89`. Expects ASCII digits.
 fn add_thousands_separator(s: &str) -> String {
-    let (integer_part, decimal_part) = match s.find('.') {
-        Some(pos) => (&s[..pos], Some(&s[pos..])),
-        None => (s, None),
-    };
-    let negative = integer_part.starts_with('-');
-    let digits = if negative {
-        &integer_part[1..]
-    } else {
-        integer_part
-    };
-    let mut result = String::new();
-    for (i, ch) in digits.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            result.push(',');
+    let (sign, unsigned) = s.strip_prefix('-').map_or(("", s), |rest| ("-", rest));
+    let (digits, decimals) = unsigned.split_at(unsigned.find('.').unwrap_or(unsigned.len()));
+    let mut grouped = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push(',');
         }
-        result.push(ch);
+        grouped.push(ch);
     }
-    let reversed: String = result.chars().rev().collect();
-    let mut out = String::new();
-    if negative {
-        out.push('-');
-    }
-    out.push_str(&reversed);
-    if let Some(dec) = decimal_part {
-        out.push_str(dec);
-    }
-    out
+    format!("{sign}{grouped}{decimals}")
 }
 
 #[cfg(test)]

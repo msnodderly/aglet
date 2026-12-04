@@ -1,9 +1,90 @@
 use crate::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ViewSettingsColumn {
-    Left,
-    Right,
+/// Rows of the view settings grid. Fields after `Criteria` belong to the
+/// `Unmatched` region and are stored as `unmatched_field_index`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SettingsField {
+    Name,
+    ViewType,
+    Criteria,
+    DateInclude,
+    DateExclude,
+    DisplayMode,
+    SectionFlow,
+    EmptySections,
+    Aliases,
+    ShowUnmatched,
+    HideDependent,
+    UnmatchedLabel,
+}
+
+use SettingsField::*;
+
+/// The settings grid, column by column, in render order. `h/j/k/l` move
+/// through it; the details pane lists the columns one after the other.
+pub(crate) const SETTINGS_COLUMNS: [&[SettingsField]; 2] = [
+    &[Name, ViewType, Criteria, DateInclude, DateExclude],
+    &[
+        DisplayMode,
+        SectionFlow,
+        EmptySections,
+        Aliases,
+        ShowUnmatched,
+        HideDependent,
+        UnmatchedLabel,
+    ],
+];
+
+/// `unmatched_field_index` of each `Unmatched`-region field is its position here.
+const UNMATCHED_FIELDS: [SettingsField; 9] = [
+    DateInclude,
+    DateExclude,
+    DisplayMode,
+    SectionFlow,
+    EmptySections,
+    ShowUnmatched,
+    HideDependent,
+    UnmatchedLabel,
+    Aliases,
+];
+
+impl SettingsField {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Name => "Name",
+            ViewType => "View type",
+            Criteria => "Filter criteria",
+            DateInclude => "Date range (include)",
+            DateExclude => "Date range (exclude)",
+            DisplayMode => "Display mode",
+            SectionFlow => "Section flow",
+            EmptySections => "Empty sections",
+            Aliases => "Aliases",
+            ShowUnmatched => "Show unmatched",
+            HideDependent => "Hide dependent",
+            UnmatchedLabel => "Unmatched label",
+        }
+    }
+
+    pub(crate) fn unmatched_index(self) -> Option<usize> {
+        UNMATCHED_FIELDS.iter().position(|field| *field == self)
+    }
+
+    /// The field a settings-pane shortcut key focuses and activates.
+    fn for_shortcut(c: char) -> Option<Self> {
+        Some(match c {
+            ']' => DateInclude,
+            '[' => DateExclude,
+            'm' | 'M' => DisplayMode,
+            'w' | 'W' => SectionFlow,
+            'e' | 'E' => EmptySections,
+            'a' | 'A' => Aliases,
+            'u' => ShowUnmatched,
+            'd' => HideDependent,
+            'L' => UnmatchedLabel,
+            _ => return None,
+        })
+    }
 }
 
 impl App {
@@ -14,32 +95,23 @@ impl App {
                 && state.draft.sections.get(state.section_index).is_none())
     }
 
-    fn view_edit_section_filter_query(state: &ViewEditState) -> Option<String> {
-        let q = state.sections_filter_buf.trimmed();
-        if q.is_empty() {
-            None
-        } else {
-            Some(q.to_ascii_lowercase())
-        }
+    /// Trimmed, lowercased filter text, or `None` when blank.
+    fn view_edit_filter_query(buf: &text_buffer::TextBuffer) -> Option<String> {
+        let q = buf.trimmed();
+        (!q.is_empty()).then(|| q.to_ascii_lowercase())
     }
 
     pub(crate) fn view_edit_visible_section_indices(&self, state: &ViewEditState) -> Vec<usize> {
-        let Some(filter) = Self::view_edit_section_filter_query(state) else {
+        let Some(filter) = Self::view_edit_filter_query(&state.sections_filter_buf) else {
             return (0..state.draft.sections.len()).collect();
         };
         if self.search_mode == SearchMode::Substring {
-            return state
-                .draft
-                .sections
-                .iter()
-                .enumerate()
-                .filter_map(|(i, section)| {
-                    let title = section.title.to_ascii_lowercase();
-                    if title.contains(&filter) {
-                        Some(i)
-                    } else {
-                        None
-                    }
+            return (0..state.draft.sections.len())
+                .filter(|&i| {
+                    state.draft.sections[i]
+                        .title
+                        .to_ascii_lowercase()
+                        .contains(&filter)
                 })
                 .collect();
         }
@@ -49,50 +121,28 @@ impl App {
     }
 
     pub(crate) fn view_edit_filter_is_active(state: &ViewEditState) -> bool {
-        Self::view_edit_section_filter_query(state).is_some()
-    }
-
-    fn view_edit_overlay_category_filter_query(state: &ViewEditState) -> Option<String> {
-        let q = state.overlay_filter_buf.trimmed();
-        if q.is_empty() {
-            None
-        } else {
-            Some(q.to_ascii_lowercase())
-        }
+        Self::view_edit_filter_query(&state.sections_filter_buf).is_some()
     }
 
     pub(crate) fn view_edit_filtered_category_row_indices(
         &self,
         state: &ViewEditState,
     ) -> Vec<usize> {
-        let filter = Self::view_edit_overlay_category_filter_query(state);
         let is_column_picker = matches!(
             state.overlay,
             Some(ViewEditOverlay::CategoryPicker {
                 target: CategoryEditTarget::SectionColumns,
             })
         );
-        let cat_by_id: HashMap<CategoryId, &Category> = if is_column_picker {
-            self.categories.iter().map(|c| (c.id, c)).collect()
-        } else {
-            HashMap::new()
-        };
-        let rows: Vec<usize> = self
-            .category_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| {
-                if is_column_picker && !cat_by_id.contains_key(&row.id) {
-                    return None;
-                }
-                Some(i)
+        (0..self.category_rows.len())
+            .filter(|&i| {
+                !is_column_picker
+                    || self
+                        .categories
+                        .iter()
+                        .any(|c| c.id == self.category_rows[i].id)
             })
-            .collect();
-        if let Some(filter) = filter {
-            self.filter_category_row_indices_by_query(rows, &filter)
-        } else {
-            rows
-        }
+            .collect()
     }
 
     pub(crate) fn clear_view_edit_section_filter(&mut self) {
@@ -110,264 +160,163 @@ impl App {
     }
 
     pub(crate) fn normalize_view_edit_sections_selection_for_filter(&mut self) {
-        let Some(visible) = self
-            .view_edit_state
-            .as_ref()
-            .map(|state| self.view_edit_visible_section_indices(state))
-        else {
-            return;
-        };
-        let Some(state) = &mut self.view_edit_state else {
+        let state = self.view_edit_state.as_ref();
+        let visible = state.map(|state| self.view_edit_visible_section_indices(state));
+        let (Some(visible), Some(state)) = (visible, &mut self.view_edit_state) else {
             return;
         };
         if visible.is_empty() {
             state.sections_view_row_selected = true;
-            if state.region == ViewEditRegion::Sections {
-                state.section_details_field_index = 0;
-            }
-            return;
-        }
-
-        if state.sections_view_row_selected {
-            return;
-        }
-        if !visible.contains(&state.section_index) {
+        } else if !state.sections_view_row_selected && !visible.contains(&state.section_index) {
             state.section_index = visible[0];
-            if state.region == ViewEditRegion::Sections {
-                state.section_details_field_index = 0;
-            }
+        } else {
+            return;
+        }
+        if state.region == ViewEditRegion::Sections {
+            state.section_details_field_index = 0;
         }
     }
 
     pub(crate) const DATEBOOK_FIELD_COUNT: usize = 4; // Period, Interval, Anchor, DateSource
 
-    /// Check if the current flat focus index is the Name row.
-    pub(crate) fn view_details_on_name_row(state: &ViewEditState) -> bool {
-        state.name_focused
-    }
-
-    pub(crate) fn view_details_on_view_type_row(state: &ViewEditState) -> bool {
-        state.view_type_focused
-    }
-
-    fn view_settings_focus_position(state: &ViewEditState) -> (ViewSettingsColumn, usize) {
+    /// The settings field that has focus.
+    fn focused_settings_field(state: &ViewEditState) -> SettingsField {
         if state.name_focused {
-            return (ViewSettingsColumn::Left, 0);
-        }
-        if state.view_type_focused {
-            return (ViewSettingsColumn::Left, 1);
-        }
-        match state.region {
-            ViewEditRegion::Criteria => (ViewSettingsColumn::Left, 2),
-            ViewEditRegion::Unmatched => match state.unmatched_field_index {
-                0 => (ViewSettingsColumn::Left, 3),
-                1 => (ViewSettingsColumn::Left, 4),
-                2 => (ViewSettingsColumn::Right, 0),
-                3 => (ViewSettingsColumn::Right, 1),
-                4 => (ViewSettingsColumn::Right, 2),
-                8 => (ViewSettingsColumn::Right, 3),
-                5 => (ViewSettingsColumn::Right, 4),
-                6 => (ViewSettingsColumn::Right, 5),
-                7 => (ViewSettingsColumn::Right, 6),
-                _ => (ViewSettingsColumn::Left, 2),
-            },
-            _ => (ViewSettingsColumn::Left, 2),
+            Name
+        } else if state.view_type_focused {
+            ViewType
+        } else if state.region == ViewEditRegion::Unmatched {
+            UNMATCHED_FIELDS
+                .get(state.unmatched_field_index)
+                .copied()
+                .unwrap_or(Criteria)
+        } else {
+            Criteria
         }
     }
 
-    fn set_view_settings_focus_position(&mut self, column: ViewSettingsColumn, row: usize) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.name_focused = false;
-            state.view_type_focused = false;
-            state.sections_view_row_selected = false;
-            match column {
-                ViewSettingsColumn::Left => match row.min(4) {
-                    0 => {
-                        state.region = ViewEditRegion::Criteria;
-                        state.name_focused = true;
-                        state.criteria_index = 0;
-                    }
-                    1 => {
-                        state.region = ViewEditRegion::Criteria;
-                        state.view_type_focused = true;
-                        state.criteria_index = 0;
-                    }
-                    2 => {
-                        state.region = ViewEditRegion::Criteria;
-                        state.criteria_index = state
-                            .criteria_index
-                            .min(state.draft.criteria.criteria.len().saturating_sub(1));
-                    }
-                    3 => {
-                        state.region = ViewEditRegion::Unmatched;
-                        state.unmatched_field_index = 0;
-                    }
-                    _ => {
-                        state.region = ViewEditRegion::Unmatched;
-                        state.unmatched_field_index = 1;
-                    }
-                },
-                ViewSettingsColumn::Right => {
-                    state.region = ViewEditRegion::Unmatched;
-                    state.unmatched_field_index = match row.min(6) {
-                        0 => 2,
-                        1 => 3,
-                        2 => 4,
-                        3 => 8,
-                        4 => 5,
-                        5 => 6,
-                        _ => 7,
-                    };
-                }
-            }
+    fn focus_settings_field(&mut self, field: SettingsField) {
+        let Some(state) = &mut self.view_edit_state else {
+            return;
+        };
+        state.name_focused = field == Name;
+        state.view_type_focused = field == ViewType;
+        state.sections_view_row_selected = false;
+        if let Some(index) = field.unmatched_index() {
+            state.region = ViewEditRegion::Unmatched;
+            state.unmatched_field_index = index;
+        } else {
+            state.region = ViewEditRegion::Criteria;
+            state.criteria_index = if field == Criteria {
+                state
+                    .criteria_index
+                    .min(state.draft.criteria.criteria.len().saturating_sub(1))
+            } else {
+                0
+            };
         }
     }
 
-    fn move_view_settings_focus(&mut self, key: KeyEvent) -> bool {
-        let code = key.code;
+    /// `h/j/k/l` and arrows move through `SETTINGS_COLUMNS`, clamping at edges.
+    fn move_view_settings_focus(&mut self, code: KeyCode) -> bool {
         let Some(state) = self.view_edit_state.as_ref() else {
             return false;
         };
-        let (column, row) = Self::view_settings_focus_position(state);
+        let focused = Self::focused_settings_field(state);
+        let (mut column, mut row) = SETTINGS_COLUMNS
+            .iter()
+            .enumerate()
+            .find_map(|(c, fields)| Some((c, fields.iter().position(|f| *f == focused)?)))
+            .unwrap_or((0, 0));
         match code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                let max = match column {
-                    ViewSettingsColumn::Left => 4,
-                    ViewSettingsColumn::Right => 6,
-                };
-                self.set_view_settings_focus_position(column, (row + 1).min(max));
-                true
+            KeyCode::Char('j') | KeyCode::Down => row += 1,
+            KeyCode::Char('k') | KeyCode::Up => row = row.saturating_sub(1),
+            KeyCode::Char('l') | KeyCode::Right => column = 1,
+            KeyCode::Char('h') | KeyCode::Left => column = 0,
+            _ => return false,
+        }
+        let fields = SETTINGS_COLUMNS[column];
+        self.focus_settings_field(fields[row.min(fields.len() - 1)]);
+        true
+    }
+
+    /// What Enter (or Space) does on each settings field.
+    fn activate_settings_field(&mut self, field: SettingsField, space: bool) {
+        match field {
+            Name => self.begin_view_edit_name_input(),
+            ViewType => self.toggle_view_edit_view_type(),
+            // Space cycles the selected criterion; with none, or on Enter, open the picker.
+            Criteria => {
+                if !(space && self.cycle_selected_view_criterion()) {
+                    self.open_view_edit_view_criteria_picker();
+                }
             }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.set_view_settings_focus_position(column, row.saturating_sub(1));
-                true
+            DateInclude => self.open_view_edit_bucket_picker(BucketEditTarget::ViewVirtualInclude),
+            DateExclude => self.open_view_edit_bucket_picker(BucketEditTarget::ViewVirtualExclude),
+            DisplayMode => self.edit_view_edit_draft(|view| {
+                view.board_display_mode = match view.board_display_mode {
+                    BoardDisplayMode::SingleLine => BoardDisplayMode::MultiLine,
+                    BoardDisplayMode::MultiLine => BoardDisplayMode::SingleLine,
+                }
+            }),
+            SectionFlow => self.edit_view_edit_draft(|view| {
+                use crate::SectionFlow::{Horizontal, Vertical};
+                view.section_flow = match view.section_flow {
+                    Vertical => Horizontal,
+                    Horizontal => Vertical,
+                }
+            }),
+            EmptySections => {
+                self.edit_view_edit_draft(|view| view.empty_sections = view.empty_sections.next())
             }
-            KeyCode::Char('l') | KeyCode::Right => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, row.min(6));
-                true
+            Aliases => self.open_view_edit_alias_picker(),
+            ShowUnmatched => {
+                self.edit_view_edit_draft(|view| view.show_unmatched = !view.show_unmatched)
             }
-            KeyCode::Char('h') | KeyCode::Left => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Left, row.min(4));
-                true
-            }
-            _ => false,
+            HideDependent => self.edit_view_edit_draft(|view| {
+                view.hide_dependent_items = !view.hide_dependent_items
+            }),
+            UnmatchedLabel => self.begin_view_edit_unmatched_label_input(),
+        }
+    }
+
+    /// Applies `edit` to the draft view and marks the editor dirty.
+    fn edit_view_edit_draft(&mut self, edit: impl FnOnce(&mut View)) {
+        if let Some(state) = &mut self.view_edit_state {
+            edit(&mut state.draft);
+            state.mark_dirty();
+        }
+    }
+
+    pub(crate) fn open_view_edit_bucket_picker(&mut self, target: BucketEditTarget) {
+        if let Some(state) = &mut self.view_edit_state {
+            state.overlay = Some(ViewEditOverlay::BucketPicker { target });
+            state.picker_index = 0;
         }
     }
 
     pub(crate) fn handle_view_edit_settings_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
         let code = key.code;
-        if self.move_view_settings_focus(key) {
+        if self.move_view_settings_focus(code) {
             return Ok(true);
         }
-
         let Some(state) = self.view_edit_state.as_ref() else {
             return Ok(false);
         };
-        let (column, row) = Self::view_settings_focus_position(state);
-        match (column, row, code) {
-            (ViewSettingsColumn::Left, 0, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.begin_view_edit_name_input();
+        let focused = Self::focused_settings_field(state);
+        match code {
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                self.activate_settings_field(focused, code == KeyCode::Char(' '));
             }
-            (ViewSettingsColumn::Left, 1, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_view_type();
-            }
-            (ViewSettingsColumn::Left, 2, KeyCode::Enter | KeyCode::Char(' ')) => {
-                if code == KeyCode::Char(' ') && self.cycle_selected_view_criterion() {
-                    self.refresh_view_edit_preview();
-                } else {
-                    self.open_view_edit_view_criteria_picker();
+            KeyCode::Char('r') | KeyCode::Char('R') => self.begin_view_edit_name_input(),
+            KeyCode::Char('t') | KeyCode::Char('T') => self.toggle_view_edit_view_type(),
+            KeyCode::Char('n') | KeyCode::Char('N') => self.open_view_edit_view_criteria_picker(),
+            KeyCode::Char('x') if focused == Criteria => self.remove_selected_view_criterion(),
+            KeyCode::Char(c) => {
+                if let Some(field) = SettingsField::for_shortcut(c) {
+                    self.focus_settings_field(field);
+                    self.activate_settings_field(field, false);
                 }
-            }
-            (ViewSettingsColumn::Left, 3, KeyCode::Enter | KeyCode::Char(' ')) => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.overlay = Some(ViewEditOverlay::BucketPicker {
-                        target: BucketEditTarget::ViewVirtualInclude,
-                    });
-                    state.picker_index = 0;
-                }
-            }
-            (ViewSettingsColumn::Left, 4, KeyCode::Enter | KeyCode::Char(' ')) => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.overlay = Some(ViewEditOverlay::BucketPicker {
-                        target: BucketEditTarget::ViewVirtualExclude,
-                    });
-                    state.picker_index = 0;
-                }
-            }
-            (ViewSettingsColumn::Right, 0, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_display_mode();
-            }
-            (ViewSettingsColumn::Right, 1, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_section_flow();
-            }
-            (ViewSettingsColumn::Right, 2, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_empty_sections();
-            }
-            (ViewSettingsColumn::Right, 3, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.open_view_edit_alias_picker();
-            }
-            (ViewSettingsColumn::Right, 4, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_show_unmatched();
-            }
-            (ViewSettingsColumn::Right, 5, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.toggle_view_edit_hide_dependent();
-            }
-            (ViewSettingsColumn::Right, 6, KeyCode::Enter | KeyCode::Char(' ')) => {
-                self.begin_view_edit_unmatched_label_input();
-            }
-            (_, _, KeyCode::Char('r') | KeyCode::Char('R')) => self.begin_view_edit_name_input(),
-            (_, _, KeyCode::Char('t') | KeyCode::Char('T')) => self.toggle_view_edit_view_type(),
-            (_, _, KeyCode::Char('n') | KeyCode::Char('N')) => {
-                self.open_view_edit_view_criteria_picker();
-            }
-            (_, _, KeyCode::Char(']')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Left, 3);
-                if let Some(state) = &mut self.view_edit_state {
-                    state.overlay = Some(ViewEditOverlay::BucketPicker {
-                        target: BucketEditTarget::ViewVirtualInclude,
-                    });
-                    state.picker_index = 0;
-                }
-            }
-            (_, _, KeyCode::Char('[')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Left, 4);
-                if let Some(state) = &mut self.view_edit_state {
-                    state.overlay = Some(ViewEditOverlay::BucketPicker {
-                        target: BucketEditTarget::ViewVirtualExclude,
-                    });
-                    state.picker_index = 0;
-                }
-            }
-            (_, _, KeyCode::Char('m') | KeyCode::Char('M')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 0);
-                self.toggle_view_edit_display_mode();
-            }
-            (_, _, KeyCode::Char('w') | KeyCode::Char('W')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 1);
-                self.toggle_view_edit_section_flow();
-            }
-            (_, _, KeyCode::Char('e') | KeyCode::Char('E')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 2);
-                self.toggle_view_edit_empty_sections();
-            }
-            (_, _, KeyCode::Char('a') | KeyCode::Char('A')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 3);
-                self.open_view_edit_alias_picker();
-            }
-            (_, _, KeyCode::Char('u')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 4);
-                self.toggle_view_edit_show_unmatched();
-            }
-            (_, _, KeyCode::Char('d')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 5);
-                self.toggle_view_edit_hide_dependent();
-            }
-            (_, _, KeyCode::Char('L')) => {
-                self.set_view_settings_focus_position(ViewSettingsColumn::Right, 6);
-                self.begin_view_edit_unmatched_label_input();
-            }
-            (_, _, KeyCode::Char('x')) if column == ViewSettingsColumn::Left && row == 2 => {
-                self.remove_selected_view_criterion();
             }
             _ => {}
         }
@@ -376,9 +325,9 @@ impl App {
 
     fn toggle_view_edit_view_type(&mut self) {
         if let Some(state) = &mut self.view_edit_state {
+            state.name_focused = false;
+            state.view_type_focused = true;
             if !state.is_new_view {
-                state.name_focused = false;
-                state.view_type_focused = true;
                 self.status = "View type is locked after view creation".to_string();
                 return;
             }
@@ -394,99 +343,45 @@ impl App {
                 state.draft.datebook_config = Some(DatebookConfig::default());
                 self.status = "View type set to Datebook".to_string();
             }
-            state.dirty = true;
-            state.discard_confirm = false;
-            state.name_focused = false;
-            state.view_type_focused = true;
+            state.mark_dirty();
         }
-        self.refresh_view_edit_preview();
     }
 
     fn remove_selected_view_criterion(&mut self) {
-        let mut changed = false;
-        if let Some(state) = &mut self.view_edit_state {
-            let idx = state.criteria_index;
-            if idx < state.draft.criteria.criteria.len() {
-                state.draft.criteria.criteria.remove(idx);
-                let new_len = state.draft.criteria.criteria.len();
-                if state.criteria_index >= new_len && new_len > 0 {
-                    state.criteria_index = new_len - 1;
-                }
-                changed = true;
+        let Some(state) = &mut self.view_edit_state else {
+            return;
+        };
+        let criteria = &mut state.draft.criteria.criteria;
+        if state.criteria_index < criteria.len() {
+            criteria.remove(state.criteria_index);
+            if state.criteria_index >= criteria.len() && !criteria.is_empty() {
+                state.criteria_index = criteria.len() - 1;
             }
-        }
-        if changed {
             self.set_view_edit_dirty();
-            self.refresh_view_edit_preview();
         }
     }
 
     fn cycle_selected_view_criterion(&mut self) -> bool {
-        let mut changed = false;
-        if let Some(state) = &mut self.view_edit_state {
-            let idx = state.criteria_index;
-            if let Some(criterion) = state.draft.criteria.criteria.get_mut(idx) {
-                criterion.mode = match criterion.mode {
-                    CriterionMode::And => CriterionMode::Not,
-                    CriterionMode::Not => CriterionMode::Or,
-                    CriterionMode::Or => CriterionMode::And,
-                };
-                state.dirty = true;
-                state.discard_confirm = false;
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    fn toggle_view_edit_display_mode(&mut self) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.draft.board_display_mode =
-                Self::cycle_view_board_display_mode(state.draft.board_display_mode);
-            state.dirty = true;
-            state.discard_confirm = false;
-        }
-    }
-
-    fn toggle_view_edit_section_flow(&mut self) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.draft.section_flow = Self::cycle_view_section_flow(state.draft.section_flow);
-            state.dirty = true;
-            state.discard_confirm = false;
-        }
-    }
-
-    fn toggle_view_edit_empty_sections(&mut self) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.draft.empty_sections = state.draft.empty_sections.next();
-            state.dirty = true;
-            state.discard_confirm = false;
-        }
-    }
-
-    fn toggle_view_edit_show_unmatched(&mut self) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.draft.show_unmatched = !state.draft.show_unmatched;
-            state.dirty = true;
-            state.discard_confirm = false;
-        }
-        self.refresh_view_edit_preview();
-    }
-
-    fn toggle_view_edit_hide_dependent(&mut self) {
-        if let Some(state) = &mut self.view_edit_state {
-            state.draft.hide_dependent_items = !state.draft.hide_dependent_items;
-            state.dirty = true;
-            state.discard_confirm = false;
-        }
-        self.refresh_view_edit_preview();
+        let Some(state) = &mut self.view_edit_state else {
+            return false;
+        };
+        let Some(criterion) = state.draft.criteria.criteria.get_mut(state.criteria_index) else {
+            return false;
+        };
+        criterion.mode = match criterion.mode {
+            CriterionMode::And => CriterionMode::Not,
+            CriterionMode::Not => CriterionMode::Or,
+            CriterionMode::Or => CriterionMode::And,
+        };
+        state.mark_dirty();
+        true
     }
 
     fn begin_view_edit_unmatched_label_input(&mut self) {
         if let Some(state) = &mut self.view_edit_state {
             let current = state.draft.unmatched_label.clone();
             state.region = ViewEditRegion::Unmatched;
-            state.unmatched_field_index = 7;
+            state.unmatched_field_index = UnmatchedLabel.unmatched_index().unwrap_or_default();
             state.inline_input = Some(ViewEditInlineInput::UnmatchedLabel);
             state.inline_buf = text_buffer::TextBuffer::new(current);
         }
@@ -494,87 +389,76 @@ impl App {
     }
 
     pub(crate) fn handle_view_edit_datebook_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
-        let code = key.code;
-        match code {
+        let Some(state) = &mut self.view_edit_state else {
+            return Ok(true);
+        };
+        match key.code {
             KeyCode::Char('j') | KeyCode::Down => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.datebook_field_index =
-                        (state.datebook_field_index + 1).min(Self::DATEBOOK_FIELD_COUNT - 1);
-                }
+                state.datebook_field_index =
+                    (state.datebook_field_index + 1).min(Self::DATEBOOK_FIELD_COUNT - 1);
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.datebook_field_index = state.datebook_field_index.saturating_sub(1);
-                }
+                state.datebook_field_index = state.datebook_field_index.saturating_sub(1);
             }
             KeyCode::Char(' ') | KeyCode::Enter => {
-                if let Some(state) = &mut self.view_edit_state {
-                    if let Some(config) = &mut state.draft.datebook_config {
-                        match state.datebook_field_index {
-                            0 => config.period = config.period.next(),
-                            1 => config.interval = config.interval.next(),
-                            2 => config.anchor = config.anchor.next(),
-                            3 => config.date_source = config.date_source.next(),
-                            _ => {}
-                        }
-                        // Auto-fix invalid combos
-                        while !config.is_valid() {
-                            config.interval = config.interval.next();
-                        }
-                        state.dirty = true;
-                        state.discard_confirm = false;
+                if let Some(config) = &mut state.draft.datebook_config {
+                    match state.datebook_field_index {
+                        0 => config.period = config.period.next(),
+                        1 => config.interval = config.interval.next(),
+                        2 => config.anchor = config.anchor.next(),
+                        3 => config.date_source = config.date_source.next(),
+                        _ => {}
                     }
+                    // Auto-fix invalid combos
+                    while !config.is_valid() {
+                        config.interval = config.interval.next();
+                    }
+                    state.mark_dirty();
                 }
-                self.refresh_view_edit_preview();
             }
-            KeyCode::Char('r') | KeyCode::Char('R') => {
-                self.begin_view_edit_name_input();
-            }
+            KeyCode::Char('r') | KeyCode::Char('R') => self.begin_view_edit_name_input(),
             _ => {}
         }
         Ok(true)
     }
 
-    pub(crate) fn open_view_edit_view_criteria_picker(&mut self) {
+    /// Opens the category picker for `target` with the first selectable row
+    /// highlighted.
+    pub(crate) fn open_view_edit_category_picker(&mut self, target: CategoryEditTarget) {
         let first = first_non_reserved_category_index(&self.category_rows);
         if let Some(state) = &mut self.view_edit_state {
-            state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                target: CategoryEditTarget::ViewCriteria,
-            });
+            state.overlay = Some(ViewEditOverlay::CategoryPicker { target });
             state.picker_index = first;
         }
+    }
+
+    pub(crate) fn open_view_edit_view_criteria_picker(&mut self) {
+        self.open_view_edit_category_picker(CategoryEditTarget::ViewCriteria);
         self.status =
             "Criteria: Space:cycle  +/1:require  -/2:exclude  3:or  0:clear  Enter/Tab:done"
                 .to_string();
     }
 
     fn open_view_edit_alias_picker(&mut self) {
-        let first = first_non_reserved_category_index(&self.category_rows);
         if let Some(state) = &mut self.view_edit_state {
             state.region = ViewEditRegion::Unmatched;
-            state.unmatched_field_index = 8;
-            state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                target: CategoryEditTarget::ViewAliases,
-            });
-            state.picker_index = first;
+            state.unmatched_field_index = Aliases.unmatched_index().unwrap_or_default();
         }
-        self.status = Self::view_edit_alias_picker_status();
+        self.open_view_edit_category_picker(CategoryEditTarget::ViewAliases);
+        self.status = Self::VIEW_EDIT_ALIAS_STATUS.to_string();
     }
 
     pub(crate) fn handle_view_edit_preview_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
-        let code = key.code;
-        match code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                if let Some(state) = &mut self.view_edit_state {
+        if let Some(state) = &mut self.view_edit_state {
+            match key.code {
+                KeyCode::Char('j') | KeyCode::Down => {
                     state.preview_scroll = state.preview_scroll.saturating_add(1);
                 }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if let Some(state) = &mut self.view_edit_state {
+                KeyCode::Char('k') | KeyCode::Up => {
                     state.preview_scroll = state.preview_scroll.saturating_sub(1);
                 }
+                _ => {}
             }
-            _ => {}
         }
         Ok(true)
     }

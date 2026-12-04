@@ -1,15 +1,8 @@
 //! The keyboard-shortcut overlay opened with `?`. Its only state is the
 //! scroll offset, carried in `Mode::HelpPanel { scroll }`.
 
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use crate::*;
 use ratatui::Frame;
-
-use crate::keymap::{self, KeyBinding, NORMAL_KEYMAP};
-use crate::App;
 
 /// Apply a key to the panel. Returns true when the panel should close.
 pub(crate) fn handle_key(scroll: &mut usize, key: KeyEvent) -> bool {
@@ -29,60 +22,57 @@ pub(crate) fn handle_key(scroll: &mut usize, key: KeyEvent) -> bool {
     false
 }
 
+/// Help blocks joined into one column, a blank line between blocks.
+fn join_blocks(blocks: &[Vec<Line<'static>>]) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for block_lines in blocks {
+        if !lines.is_empty() {
+            lines.push(Line::from(""));
+        }
+        lines.extend(block_lines.iter().cloned());
+    }
+    lines
+}
+
 pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
     if area.width < 8 || area.height < 8 {
         return;
     }
 
-    let header = Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD);
-    let key_style = Style::default()
-        .fg(Color::Yellow)
-        .add_modifier(Modifier::BOLD);
-
-    let help_entry = |key: &str, desc: &str, gutter: usize| -> Line<'static> {
-        // Pad by character count, not byte length — unicode arrows in key
-        // labels must not break the description column.
-        let pad = gutter.saturating_sub(key.chars().count());
-        Line::from(vec![
-            Span::raw("  "),
-            Span::styled(key.to_string(), key_style),
-            Span::raw(" ".repeat(pad)),
-            Span::raw(desc.to_string()),
-        ])
-    };
+    let header = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let key_style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
 
     // One block of lines per help section (header + entries); blocks are
     // packed into one or two columns below.
-    let mut blocks: Vec<Vec<Line<'static>>> = Vec::new();
-    for section in keymap::HelpSection::ALL {
-        let entries: Vec<&KeyBinding> = NORMAL_KEYMAP
-            .iter()
-            .filter(|binding| binding.section == section && !binding.desc.is_empty())
-            .collect();
-        if entries.is_empty() {
-            continue;
-        }
-        // Per-section key gutter: aligned within the section, and one
-        // long key label cannot push every description off-panel.
-        let gutter = entries
-            .iter()
-            .map(|binding| binding.keys.chars().count())
-            .max()
-            .unwrap_or(10)
-            .saturating_add(2);
-        let mut block_lines = vec![Line::from(Span::styled(section.help_label(), header))];
-        for binding in entries {
-            block_lines.push(help_entry(binding.keys, binding.desc, gutter));
-        }
-        blocks.push(block_lines);
-    }
+    let blocks: Vec<Vec<Line<'static>>> = keymap::help_sections()
+        .map(|(title, _, entries)| {
+            // Per-section key gutter: aligned within the section, and one
+            // long key label cannot push every description off-panel.
+            let gutter = entries
+                .iter()
+                .map(|binding| binding.keys.chars().count())
+                .max()
+                .unwrap_or(10)
+                .saturating_add(2);
+            let mut block_lines = vec![Line::from(Span::styled(title, header))];
+            for binding in entries {
+                // Pad by character count, not byte length — unicode arrows in key
+                // labels must not break the description column.
+                let pad = gutter.saturating_sub(binding.keys.chars().count());
+                block_lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(binding.keys, key_style),
+                    Span::raw(" ".repeat(pad)),
+                    Span::raw(binding.desc),
+                ]));
+            }
+            block_lines
+        })
+        .collect();
 
-    let block = Block::default()
+    let block = Block::bordered()
         .title("Keyboard Shortcuts")
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan));
+        .border_style(Style::new().fg(Color::Cyan));
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
@@ -92,27 +82,13 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
 
     // Last inner row is a fixed hint/indicator line; content scrolls above.
     let content_area = Rect {
-        x: inner.x,
-        y: inner.y,
-        width: inner.width,
         height: inner.height - 1,
+        ..inner
     };
     let hint_area = Rect {
-        x: inner.x,
         y: inner.y + inner.height - 1,
-        width: inner.width,
         height: 1,
-    };
-
-    let join_blocks = |blocks: &[Vec<Line<'static>>]| -> Vec<Line<'static>> {
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        for block_lines in blocks {
-            if !lines.is_empty() {
-                lines.push(Line::from(""));
-            }
-            lines.extend(block_lines.iter().cloned());
-        }
-        lines
+        ..inner
     };
 
     // Wide panels render two columns; content comfortably fits side by side.
@@ -180,7 +156,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             format!("  {hint_text}"),
-            Style::default().fg(Color::DarkGray),
+            Style::new().fg(Color::DarkGray),
         ))),
         hint_area,
     );

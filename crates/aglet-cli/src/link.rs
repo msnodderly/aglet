@@ -3,156 +3,92 @@
 use crate::*;
 
 pub(crate) fn cmd_link(aglet: &Aglet<'_>, command: LinkCommand) -> CliResult {
-    match command {
+    let (a, b, kind) = match &command {
         LinkCommand::DependsOn {
             item_id,
             depends_on_item_id,
-        } => {
-            let item_id = resolve_item_id(&item_id, aglet.store())?;
-            let depends_on_item_id = resolve_item_id(&depends_on_item_id, aglet.store())?;
-            let result = aglet.link_items_depends_on(item_id, depends_on_item_id)?;
-            if result.created {
-                println!("linked {} depends-on {}", item_id, depends_on_item_id);
-            } else {
-                println!(
-                    "link already exists: {} depends-on {}",
-                    item_id, depends_on_item_id
-                );
-            }
-            Ok(())
-        }
+        } => (item_id, depends_on_item_id, "depends-on"),
         LinkCommand::Blocks {
             blocker_item_id,
             blocked_item_id,
-        } => {
-            let blocker_item_id = resolve_item_id(&blocker_item_id, aglet.store())?;
-            let blocked_item_id = resolve_item_id(&blocked_item_id, aglet.store())?;
-            let result = aglet.link_items_blocks(blocker_item_id, blocked_item_id)?;
-            if result.created {
-                println!("linked {} blocks {}", blocker_item_id, blocked_item_id);
-            } else {
-                println!(
-                    "link already exists: {} blocks {}",
-                    blocker_item_id, blocked_item_id
-                );
-            }
-            Ok(())
-        }
+        } => (blocker_item_id, blocked_item_id, "blocks"),
         LinkCommand::Related {
             item_a_id,
             item_b_id,
-        } => {
-            let item_a_id = resolve_item_id(&item_a_id, aglet.store())?;
-            let item_b_id = resolve_item_id(&item_b_id, aglet.store())?;
-            let result = aglet.link_items_related(item_a_id, item_b_id)?;
-            if result.created {
-                println!("linked {} related {}", item_a_id, item_b_id);
-            } else {
-                println!("link already exists: {} related {}", item_a_id, item_b_id);
-            }
-            Ok(())
-        }
-    }
+        } => (item_a_id, item_b_id, "related"),
+    };
+    let a = resolve_item_id(a, aglet.store())?;
+    let b = resolve_item_id(b, aglet.store())?;
+    let result = match command {
+        LinkCommand::DependsOn { .. } => aglet.link_items_depends_on(a, b)?,
+        LinkCommand::Blocks { .. } => aglet.link_items_blocks(a, b)?,
+        LinkCommand::Related { .. } => aglet.link_items_related(a, b)?,
+    };
+    let outcome = if result.created {
+        "linked"
+    } else {
+        "link already exists:"
+    };
+    println!("{outcome} {a} {kind} {b}");
+    Ok(())
 }
 
 pub(crate) fn cmd_unlink(aglet: &Aglet<'_>, command: UnlinkCommand) -> CliResult {
-    match command {
+    let (a, b, kind) = match &command {
         UnlinkCommand::Blocks {
             blocker_item_id,
             blocked_item_id,
-        } => unlink_blocks(aglet, blocker_item_id, blocked_item_id),
+        } => (blocker_item_id, blocked_item_id, "blocks"),
         UnlinkCommand::DependsOn {
             item_id,
             depends_on_item_id,
-        } => unlink_depends_on(aglet, item_id, depends_on_item_id),
+        } => (item_id, depends_on_item_id, "depends-on"),
         UnlinkCommand::Related {
             item_a_id,
             item_b_id,
-        } => unlink_related(aglet, item_a_id, item_b_id),
+        } => (item_a_id, item_b_id, "related"),
+    };
+    let a = resolve_item_id(a, aglet.store())?;
+    let b = resolve_item_id(b, aglet.store())?;
+    match command {
+        UnlinkCommand::Blocks { .. } => aglet.unlink_items_blocks(a, b)?,
+        UnlinkCommand::DependsOn { .. } => aglet.unlink_items_depends_on(a, b)?,
+        UnlinkCommand::Related { .. } => aglet.unlink_items_related(a, b)?,
     }
-}
-
-pub(crate) fn unlink_depends_on(
-    aglet: &Aglet<'_>,
-    item_id: String,
-    depends_on_item_id: String,
-) -> CliResult {
-    let item_id = resolve_item_id(&item_id, aglet.store())?;
-    let depends_on_item_id = resolve_item_id(&depends_on_item_id, aglet.store())?;
-    aglet.unlink_items_depends_on(item_id, depends_on_item_id)?;
-    println!("unlinked {} depends-on {}", item_id, depends_on_item_id);
+    println!("unlinked {a} {kind} {b}");
     Ok(())
 }
 
-pub(crate) fn unlink_blocks(
-    aglet: &Aglet<'_>,
-    blocker_item_id: String,
-    blocked_item_id: String,
-) -> CliResult {
-    let blocker_item_id = resolve_item_id(&blocker_item_id, aglet.store())?;
-    let blocked_item_id = resolve_item_id(&blocked_item_id, aglet.store())?;
-    aglet.unlink_items_blocks(blocker_item_id, blocked_item_id)?;
-    println!("unlinked {} blocks {}", blocker_item_id, blocked_item_id);
-    Ok(())
-}
-
-pub(crate) fn unlink_related(aglet: &Aglet<'_>, item_a_id: String, item_b_id: String) -> CliResult {
-    let item_a_id = resolve_item_id(&item_a_id, aglet.store())?;
-    let item_b_id = resolve_item_id(&item_b_id, aglet.store())?;
-    aglet.unlink_items_related(item_a_id, item_b_id)?;
-    println!("unlinked {} related {}", item_a_id, item_b_id);
-    Ok(())
-}
-
+/// The prereqs / dependents / related sections shown by `show` and
+/// `export --include-links`, each sorted by linked item text.
 pub(crate) fn item_link_section_lines(store: &Store, item_id: ItemId) -> CliResult<Vec<String>> {
-    let prereqs = resolve_link_neighbors(store, store.list_dependency_ids_for_item(item_id)?)?;
-    let dependents = resolve_link_neighbors(store, store.list_dependent_ids_for_item(item_id)?)?;
-    let related = resolve_link_neighbors(store, store.list_related_ids_for_item(item_id)?)?;
-
+    let sections = [
+        ("prereqs", store.list_dependency_ids_for_item(item_id)?),
+        (
+            "dependents (blocks)",
+            store.list_dependent_ids_for_item(item_id)?,
+        ),
+        ("related", store.list_related_ids_for_item(item_id)?),
+    ];
     let mut lines = Vec::new();
-    append_link_section_lines(&mut lines, "prereqs", &prereqs);
-    append_link_section_lines(&mut lines, "dependents (blocks)", &dependents);
-    append_link_section_lines(&mut lines, "related", &related);
-    Ok(lines)
-}
-
-pub(crate) fn resolve_link_neighbors(
-    store: &Store,
-    ids: Vec<ItemId>,
-) -> CliResult<Vec<(String, String)>> {
-    let mut rows = Vec::new();
-    for id in ids {
-        match store.get_item(id) {
-            Ok(item) => rows.push((
-                item.text.to_ascii_lowercase(),
-                format!(
-                    "  {} | {} | {}",
-                    id,
-                    if item.is_done { "done" } else { "open" },
-                    item.text
+    for (label, ids) in sections {
+        let mut rows: Vec<(String, String)> = ids
+            .into_iter()
+            .map(|id| match store.get_item(id) {
+                Ok(item) => (
+                    item.text.to_ascii_lowercase(),
+                    format!("  {id} | {} | {}", item.status_label(), item.text),
                 ),
-            )),
-            Err(_) => rows.push((
-                id.to_string(),
-                format!("  {} | missing | (linked item unavailable)", id),
-            )),
-        }
+                Err(_) => (
+                    id.to_string(),
+                    format!("  {id} | missing | (linked item unavailable)"),
+                ),
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let none = if rows.is_empty() { " (none)" } else { "" };
+        lines.push(format!("{label}:{none}"));
+        lines.extend(rows.into_iter().map(|(_, line)| line));
     }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(rows)
-}
-
-pub(crate) fn append_link_section_lines(
-    lines: &mut Vec<String>,
-    label: &str,
-    rows: &[(String, String)],
-) {
-    if rows.is_empty() {
-        lines.push(format!("{label}: (none)"));
-        return;
-    }
-    lines.push(format!("{label}:"));
-    for (_, line) in rows {
-        lines.push(line.clone());
-    }
+    Ok(lines)
 }

@@ -7,17 +7,18 @@ use uuid::Uuid;
 
 use crate::classification::{
     append_classification_debug_log, classification_providers, BackgroundClassificationJob,
-    ChatTransport, ClassificationCandidate, ClassificationConfig, ClassificationService,
-    ClassificationSuggestion, LiteralClassificationMode, ReqwestChatTransport,
-    SemanticClassificationMode, SemanticProvider, SuggestionStatus, WhenParserProvider,
-    PROVIDER_ID_IMPLICIT_STRING, PROVIDER_ID_OLLAMA_OPENAI_COMPAT, PROVIDER_ID_OPENAI,
-    PROVIDER_ID_OPENROUTER, PROVIDER_ID_WHEN_PARSER,
+    CandidateAssignment, ChatTransport, ClassificationCandidate, ClassificationConfig,
+    ClassificationService, ClassificationSuggestion, LiteralClassificationMode,
+    ReqwestChatTransport, SemanticClassificationMode, SemanticProvider, SuggestionStatus,
+    WhenParserProvider, PROVIDER_ID_IMPLICIT_STRING, PROVIDER_ID_OLLAMA_OPENAI_COMPAT,
+    PROVIDER_ID_OPENAI, PROVIDER_ID_OPENROUTER, PROVIDER_ID_WHEN_PARSER,
 };
 use crate::date_rules::{category_uses_date_conditions, EvaluationContext};
 use crate::dates::BasicDateParser;
 use crate::engine::{
     evaluate_all_items_with_options, process_item_with_options, reevaluate_all_items_with_options,
-    AssignmentIntent, EvaluateAllItemsResult, ProcessItemResult, ProcessOptions,
+    AssignmentIntent, DeferredSpecial, EvaluateAllItemsResult, ProcessItemResult, ProcessOptions,
+    SpecialActionKind,
 };
 use crate::error::{AgletError, Result};
 use crate::matcher::Classifier;
@@ -103,12 +104,6 @@ enum CandidateDisposition {
     QueueReview,
 }
 
-enum SemanticCandidateAvailability {
-    AlreadyAssigned,
-    Unavailable,
-    Available,
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct ReviewQueueResult {
     queued: usize,
@@ -122,6 +117,12 @@ struct ReviewQueueChoice {
     exclusive_parent: Option<CategoryId>,
     exclusive_child_index: usize,
     is_semantic: bool,
+}
+
+fn invalid(message: impl Into<String>) -> AgletError {
+    AgletError::InvalidOperation {
+        message: message.into(),
+    }
 }
 
 impl<'a> Aglet<'a> {
@@ -163,26 +164,7 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn reevaluate_temporal_conditions(&self) -> Result<EvaluateAllItemsResult> {
-        self.reevaluate_temporal_conditions_with_context(EvaluationContext::now())
-    }
-
-    pub fn reevaluate_temporal_conditions_with_context(
-        &self,
-        evaluation_context: EvaluationContext,
-    ) -> Result<EvaluateAllItemsResult> {
-        self.transaction(|| {
-            let mut result = reevaluate_all_items_with_options(
-                self.store,
-                self.classifier,
-                ProcessOptions {
-                    enable_implicit_string: false,
-                    evaluation_context: evaluation_context.clone(),
-                    ..ProcessOptions::default()
-                },
-            )?;
-            self.apply_bulk_deferred_specials(&mut result, &evaluation_context)?;
-            Ok(result)
-        })
+        self.bulk_evaluate(None, false, EvaluationContext::now())
     }
 
     /// Run `f` as one atomic unit: all of its writes commit together, or none
@@ -232,22 +214,19 @@ impl<'a> Aglet<'a> {
         when_date: Option<jiff::civil::DateTime>,
         origin: Option<String>,
     ) -> Result<ProcessItemResult> {
-        let mut item = self.store.get_item(item_id)?;
-        item.when_date = when_date;
-        item.modified_at = Timestamp::now();
-        self.store.update_item(&item)?;
-
+        self.edit_stored_item(item_id, |item| item.when_date = when_date)?;
         let when_assignment = when_date.map(|_| Assignment {
             assigned_at: Timestamp::now(),
             sticky: true,
-            origin: origin
-                .clone()
-                .or_else(|| Some(origin_const::MANUAL_WHEN.to_string())),
+            origin: Some(
+                origin
+                    .clone()
+                    .unwrap_or_else(|| origin_const::MANUAL_WHEN.to_string()),
+            ),
             explanation: AssignmentExplanation::Manual { origin },
             numeric_value: None,
         });
         self.sync_when_assignment(item_id, when_date, when_assignment)?;
-
         self.reprocess_existing_item(item_id)
     }
 
@@ -256,8 +235,14 @@ impl<'a> Aglet<'a> {
         item_id: ItemId,
         rule: Option<RecurrenceRule>,
     ) -> Result<()> {
+        self.edit_stored_item(item_id, |item| item.recurrence_rule = rule)
+    }
+
+    /// Load an item, apply `edit`, stamp `modified_at`, and save it, without
+    /// reprocessing.
+    fn edit_stored_item(&self, item_id: ItemId, edit: impl FnOnce(&mut Item)) -> Result<()> {
         let mut item = self.store.get_item(item_id)?;
-        item.recurrence_rule = rule;
+        edit(&mut item);
         item.modified_at = Timestamp::now();
         self.store.update_item(&item)
     }
@@ -300,16 +285,7 @@ impl<'a> Aglet<'a> {
         action: Action,
     ) -> Result<EvaluateAllItemsResult> {
         let mut category = self.store.get_category(category_id)?;
-        if action_index >= category.actions.len() {
-            return Err(AgletError::InvalidOperation {
-                message: format!(
-                    "action index {} out of range for category '{}' (has {} action(s))",
-                    action_index + 1,
-                    category.name,
-                    category.actions.len()
-                ),
-            });
-        }
+        Self::check_action_index(&category, action_index)?;
         self.validate_category_action(&category, &action)?;
         category.actions[action_index] = action;
         self.update_category(&category)
@@ -321,71 +297,57 @@ impl<'a> Aglet<'a> {
         action_index: usize,
     ) -> Result<(Action, EvaluateAllItemsResult)> {
         let mut category = self.store.get_category(category_id)?;
-        if action_index >= category.actions.len() {
-            return Err(AgletError::InvalidOperation {
-                message: format!(
-                    "action index {} out of range for category '{}' (has {} action(s))",
-                    action_index + 1,
-                    category.name,
-                    category.actions.len()
-                ),
-            });
-        }
+        Self::check_action_index(&category, action_index)?;
         let removed = category.actions.remove(action_index);
         let result = self.update_category(&category)?;
         Ok((removed, result))
     }
 
+    fn check_action_index(category: &Category, action_index: usize) -> Result<()> {
+        if action_index < category.actions.len() {
+            return Ok(());
+        }
+        Err(invalid(format!(
+            "action index {} out of range for category '{}' (has {} action(s))",
+            action_index + 1,
+            category.name,
+            category.actions.len()
+        )))
+    }
+
     fn validate_category_action(&self, category: &Category, action: &Action) -> Result<()> {
-        if let Some(targets) = action.category_targets() {
-            if targets.is_empty() {
-                return Err(AgletError::InvalidOperation {
-                    message: "category actions must target at least one category".to_string(),
-                });
-            }
-            if targets.contains(&category.id) {
-                return Err(AgletError::InvalidOperation {
-                    message: format!(
-                        "category '{}' cannot target itself in an action",
-                        category.name
-                    ),
-                });
+        let targets = action.category_targets();
+        if targets.is_some_and(HashSet::is_empty) {
+            return Err(invalid(
+                "category actions must target at least one category",
+            ));
+        }
+        let numeric_target = match action {
+            Action::AssignNumeric { target, .. } => Some(*target),
+            _ => None,
+        };
+        if targets.is_some_and(|targets| targets.contains(&category.id))
+            || numeric_target == Some(category.id)
+        {
+            return Err(invalid(format!(
+                "category '{}' cannot target itself in an action",
+                category.name
+            )));
+        }
+        if let Some(target) = numeric_target {
+            let target_category = self.store.get_category(target)?;
+            if target_category.value_kind != CategoryValueKind::Numeric {
+                return Err(invalid(format!(
+                    "numeric action target '{}' is not a Numeric category",
+                    target_category.name
+                )));
             }
         }
-        match action {
-            Action::AssignNumeric { target, .. } => {
-                if *target == category.id {
-                    return Err(AgletError::InvalidOperation {
-                        message: format!(
-                            "category '{}' cannot target itself in an action",
-                            category.name
-                        ),
-                    });
-                }
-                let target_category = self.store.get_category(*target)?;
-                if target_category.value_kind != CategoryValueKind::Numeric {
-                    return Err(AgletError::InvalidOperation {
-                        message: format!(
-                            "numeric action target '{}' is not a Numeric category",
-                            target_category.name
-                        ),
-                    });
-                }
-            }
-            Action::Delete => {
-                if !category.allow_delete_action {
-                    return Err(AgletError::InvalidOperation {
-                        message: format!(
-                            "category '{}' must have allow_delete_action enabled before a Delete action can be attached",
-                            category.name
-                        ),
-                    });
-                }
-            }
-            Action::Assign { .. }
-            | Action::Remove { .. }
-            | Action::SetWhen { .. }
-            | Action::MarkDone => {}
+        if matches!(action, Action::Delete) && !category.allow_delete_action {
+            return Err(invalid(format!(
+                "category '{}' must have allow_delete_action enabled before a Delete action can be attached",
+                category.name
+            )));
         }
         Ok(())
     }
@@ -432,6 +394,18 @@ impl<'a> Aglet<'a> {
         }
     }
 
+    /// Execute one direct manual assignment and debug-log it under `context`.
+    fn assign_with_intent(
+        &self,
+        item_id: ItemId,
+        intent: AssignmentIntent,
+        context: &str,
+    ) -> Result<ProcessItemResult> {
+        let result = self.reprocess_existing_item_with_intents(item_id, vec![intent])?;
+        self.debug_log_process_result(context, item_id, &result);
+        Ok(result)
+    }
+
     pub fn assign_item_manual(
         &self,
         item_id: ItemId,
@@ -439,9 +413,7 @@ impl<'a> Aglet<'a> {
         origin: Option<String>,
     ) -> Result<ProcessItemResult> {
         let intent = Self::manual_intent(category_id, origin, origin_const::MANUAL, None, true);
-        let result = self.reprocess_existing_item_with_intents(item_id, vec![intent])?;
-        self.debug_log_process_result("assign.manual", item_id, &result);
-        Ok(result)
+        self.assign_with_intent(item_id, intent, "assign.manual")
     }
 
     pub fn claim_item_manual(
@@ -456,28 +428,22 @@ impl<'a> Aglet<'a> {
             let assignments = store.get_assignments_for_item(item_id)?;
             for blocked_category_id in must_not_have_category_ids {
                 if assignments.contains_key(blocked_category_id) {
-                    let blocked_category_name = store
-                        .get_category(*blocked_category_id)
-                        .map(|category| category.name)
-                        .unwrap_or_else(|_| blocked_category_id.to_string());
-                    return Err(AgletError::InvalidOperation {
-                        message: format!(
-                            "claim precondition failed: item {item_id} already has category '{blocked_category_name}'"
-                        ),
-                    });
+                    return Err(invalid(format!(
+                        "claim precondition failed: item {item_id} already has category '{}'",
+                        self.category_name(*blocked_category_id)
+                    )));
                 }
             }
             self.assign_item_manual(item_id, category_id, origin.clone())
         })
     }
 
-    pub fn claim_item_workflow(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        let Some(workflow) = resolve_workflow_config(self.store)? else {
-            return Err(AgletError::InvalidOperation {
-                message: workflow_setup_error_message().to_string(),
-            });
-        };
+    fn workflow(&self) -> Result<ResolvedWorkflowConfig> {
+        resolve_workflow_config(self.store)?.ok_or_else(|| invalid(workflow_setup_error_message()))
+    }
 
+    pub fn claim_item_workflow(&self, item_id: ItemId) -> Result<ProcessItemResult> {
+        let workflow = self.workflow()?;
         self.store.with_immediate_transaction(|store| {
             let item = store.get_item(item_id)?;
             match claimability_for_item(store, &item, workflow)? {
@@ -486,30 +452,23 @@ impl<'a> Aglet<'a> {
                     workflow.claim_category_id,
                     Some("manual:cli.claim".to_string()),
                 ),
-                outcome => Err(AgletError::InvalidOperation {
-                    message: outcome
+                outcome => Err(invalid(
+                    outcome
                         .error_message()
-                        .unwrap_or("claim precondition failed")
-                        .to_string(),
-                }),
+                        .unwrap_or("claim precondition failed"),
+                )),
             }
         })
     }
 
     pub fn release_item_claim(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        let Some(workflow) = resolve_workflow_config(self.store)? else {
-            return Err(AgletError::InvalidOperation {
-                message: workflow_setup_error_message().to_string(),
-            });
-        };
-
+        let workflow = self.workflow()?;
         let item = self.store.get_item(item_id)?;
         if !item.assignments.contains_key(&workflow.claim_category_id) {
-            return Err(AgletError::InvalidOperation {
-                message: "release precondition failed: item is not currently claimed".to_string(),
-            });
+            return Err(invalid(
+                "release precondition failed: item is not currently claimed",
+            ));
         }
-
         self.store
             .unassign_item(item_id, workflow.claim_category_id)?;
         self.reprocess_existing_item(item_id)
@@ -524,11 +483,11 @@ impl<'a> Aglet<'a> {
     ) -> Result<ProcessItemResult> {
         let category = self.store.get_category(category_id)?;
         if category.value_kind != CategoryValueKind::Numeric {
-            return Err(AgletError::InvalidOperation {
-                message: format!("category '{}' is not Numeric", category.name),
-            });
+            return Err(invalid(format!(
+                "category '{}' is not Numeric",
+                category.name
+            )));
         }
-
         let intent = Self::manual_intent(
             category_id,
             origin,
@@ -536,9 +495,7 @@ impl<'a> Aglet<'a> {
             Some(numeric_value),
             true,
         );
-        let result = self.reprocess_existing_item_with_intents(item_id, vec![intent])?;
-        self.debug_log_process_result("assign.manual.numeric", item_id, &result);
-        Ok(result)
+        self.assign_with_intent(item_id, intent, "assign.manual.numeric")
     }
 
     pub fn unassign_item_manual(
@@ -546,53 +503,32 @@ impl<'a> Aglet<'a> {
         item_id: ItemId,
         category_id: CategoryId,
     ) -> Result<ProcessItemResult> {
-        if let Some(blocking_descendant_id) =
-            self.first_assigned_descendant(item_id, category_id)?
-        {
-            let hierarchy = self.store.get_hierarchy()?;
-            let names: HashMap<CategoryId, String> = hierarchy
-                .into_iter()
-                .map(|category| (category.id, category.name))
-                .collect();
-            let ancestor_name = names
-                .get(&category_id)
-                .cloned()
-                .unwrap_or_else(|| category_id.to_string());
-            let descendant_name = names
-                .get(&blocking_descendant_id)
-                .cloned()
-                .unwrap_or_else(|| blocking_descendant_id.to_string());
-            return Err(AgletError::InvalidOperation {
-                message: format!(
-                    "cannot remove category '{ancestor_name}' while descendant '{descendant_name}' is assigned; remove descendant first"
-                ),
-            });
+        let assignments = self.store.get_assignments_for_item(item_id)?;
+        if let Some(descendant_id) = self.first_assigned_descendant(&assignments, category_id)? {
+            return Err(invalid(format!(
+                "cannot remove category '{}' while descendant '{}' is assigned; remove descendant first",
+                self.category_name(category_id),
+                self.category_name(descendant_id)
+            )));
         }
         // Manually removing a machine-made assignment is Agenda's negative
         // assignment (`-`): record a veto so the engine never re-assigns it.
         // Removing one's own manual assignment stays a plain removal.
-        let removed_source = self
-            .store
-            .get_assignments_for_item(item_id)?
+        if assignments
             .get(&category_id)
-            .map(|assignment| assignment.source());
-        if removed_source.is_some_and(|source| source != AssignmentSource::Manual) {
+            .is_some_and(|assignment| assignment.source() != AssignmentSource::Manual)
+        {
             self.store
                 .add_assignment_veto(item_id, category_id, Some("manual:unassign"))?;
         }
         self.store.unassign_item(item_id, category_id)?;
         let mut result = self.reprocess_existing_item(item_id)?;
-        let category_name = self
-            .store
-            .get_category(category_id)
-            .map(|category| category.name)
-            .unwrap_or_else(|_| category_id.to_string());
         result.assignment_events.insert(
             0,
             AssignmentEvent {
                 kind: AssignmentEventKind::Removed,
                 category_id,
-                category_name,
+                category_name: self.category_name(category_id),
                 summary: "Removed manually".to_string(),
             },
         );
@@ -607,7 +543,6 @@ impl<'a> Aglet<'a> {
         section: &Section,
     ) -> Result<ProcessItemResult> {
         let targets = Self::section_insert_targets(view, section);
-
         let intents = Self::manual_category_intents(&targets, "edit:section.insert");
         self.reprocess_existing_item_with_intents(item_id, intents)
     }
@@ -640,13 +575,8 @@ impl<'a> Aglet<'a> {
         from_section: &Section,
         to_section: &Section,
     ) -> Result<ProcessItemResult> {
-        let mut to_unassign = Self::section_structural_targets(from_section);
-        let preserve = Self::section_insert_targets(view, to_section);
-        to_unassign.retain(|category_id| !preserve.contains(category_id));
-        to_unassign.extend(from_section.on_remove_unassign.iter().copied());
-
         let to_assign = Self::section_insert_targets(view, to_section);
-
+        let to_unassign = Self::section_leave_targets(from_section, &to_assign);
         self.unassign_categories(item_id, &to_unassign)?;
         let intents = Self::manual_category_intents(&to_assign, "edit:section.move");
         self.reprocess_existing_item_with_intents(item_id, intents)
@@ -669,21 +599,12 @@ impl<'a> Aglet<'a> {
     ) -> SectionMovePreview {
         let (mut to_assign, mut to_unassign) = match (from_section, to_section) {
             (Some(from), Some(to)) => {
-                let mut unassign = Self::section_structural_targets(from);
-                let preserve = Self::section_insert_targets(view, to);
-                unassign.retain(|id| !preserve.contains(id));
-                unassign.extend(from.on_remove_unassign.iter().copied());
                 let assign = Self::section_insert_targets(view, to);
+                let unassign = Self::section_leave_targets(from, &assign);
                 (assign, unassign)
             }
-            (None, Some(to)) => {
-                let assign = Self::section_insert_targets(view, to);
-                (assign, HashSet::new())
-            }
-            (Some(from), None) => {
-                let unassign = Self::section_remove_targets(view, from);
-                (HashSet::new(), unassign)
-            }
+            (None, Some(to)) => (Self::section_insert_targets(view, to), HashSet::new()),
+            (Some(from), None) => (HashSet::new(), Self::section_remove_targets(view, from)),
             (None, None) => (HashSet::new(), HashSet::new()),
         };
 
@@ -742,29 +663,23 @@ impl<'a> Aglet<'a> {
         item_id: ItemId,
         view: &View,
     ) -> Result<ProcessItemResult> {
-        self.unassign_categories(item_id, &view.remove_from_view_unassign)?;
-        self.reprocess_existing_item(item_id)
+        self.remove_item_from_view(item_id, view)
     }
 
     pub fn mark_item_done(&self, item_id: ItemId) -> Result<ProcessItemResult> {
         if !self.item_is_actionable(item_id)? {
-            return Err(AgletError::InvalidOperation {
-                message: "selected item has no actionable categories".to_string(),
-            });
+            return Err(invalid("selected item has no actionable categories"));
         }
         let mut item = self.store.get_item(item_id)?;
         let now = Timestamp::now();
-        let done_at = now
-            .to_zoned(jiff::tz::TimeZone::UTC)
-            .datetime()
-            .round(jiff::Unit::Second)
-            .unwrap_or_else(|_| now.to_zoned(jiff::tz::TimeZone::UTC).datetime());
+        let now_utc = now.to_zoned(jiff::tz::TimeZone::UTC).datetime();
+        let done_at = now_utc.round(jiff::Unit::Second).unwrap_or(now_utc);
         item.is_done = true;
         item.done_date = Some(done_at);
         item.modified_at = now;
         self.store.update_item(&item)?;
 
-        let done_category_id = self.done_category_id()?;
+        let done_category_id = self.category_id_by_name(RESERVED_CATEGORY_NAME_DONE)?;
         let intent = Self::manual_intent(
             done_category_id,
             Some(origin_const::MANUAL_DONE.to_string()),
@@ -772,7 +687,10 @@ impl<'a> Aglet<'a> {
             None,
             true,
         );
-        self.clear_claim_assignment_if_configured(item_id)?;
+        if let Some(workflow) = resolve_workflow_config(self.store)? {
+            self.store
+                .unassign_item(item_id, workflow.claim_category_id)?;
+        }
         let mut result = self.reprocess_existing_item_with_intents(item_id, vec![intent])?;
 
         // Succession: generate next instance for recurring items
@@ -797,9 +715,7 @@ impl<'a> Aglet<'a> {
     ) -> Result<ItemId> {
         // Double-succession guard: skip if a successor already exists
         if self.store.has_recurrence_successor(completed.id)? {
-            return Err(AgletError::InvalidOperation {
-                message: "recurrence successor already exists".to_string(),
-            });
+            return Err(invalid("recurrence successor already exists"));
         }
 
         let now = Timestamp::now();
@@ -821,35 +737,29 @@ impl<'a> Aglet<'a> {
         };
 
         let successor = Item {
-            id: Uuid::new_v4(),
-            text: completed.text.clone(),
             note: completed.note.clone(),
             created_at: now,
             modified_at: now,
             when_date: Some(next_when),
-            done_date: None,
-            is_done: false,
-            assignments: HashMap::new(),
             recurrence_rule: Some(rule.clone()),
             recurrence_series_id: Some(series_id),
             recurrence_parent_item_id: Some(completed.id),
+            ..Item::new(completed.text.clone())
         };
 
         self.store.create_item(&successor)?;
         self.sync_when_assignment(successor.id, successor.when_date, None)?;
 
         // Copy sticky non-reserved assignments from the completed item
-        let done_cat = self.done_category_id()?;
-        let when_cat = self.category_id_by_name(RESERVED_CATEGORY_NAME_WHEN)?;
-        let entry_cat = self.category_id_by_name(RESERVED_CATEGORY_NAME_ENTRY)?;
-        let reserved = [done_cat, when_cat, entry_cat];
+        let reserved = [
+            self.category_id_by_name(RESERVED_CATEGORY_NAME_DONE)?,
+            self.category_id_by_name(RESERVED_CATEGORY_NAME_WHEN)?,
+            self.category_id_by_name(RESERVED_CATEGORY_NAME_ENTRY)?,
+        ];
 
         for (cat_id, assignment) in &completed.assignments {
-            if reserved.contains(cat_id) {
-                continue;
-            }
             // Only carry sticky assignments (Manual, SuggestionAccepted, Action)
-            if !assignment.sticky {
+            if reserved.contains(cat_id) || !assignment.sticky {
                 continue;
             }
             let carry = Assignment {
@@ -869,22 +779,21 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn mark_item_not_done(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        let mut item = self.store.get_item(item_id)?;
-        item.is_done = false;
-        item.done_date = None;
-        item.modified_at = Timestamp::now();
-        self.store.update_item(&item)?;
-        let done_category_id = self.done_category_id()?;
+        self.edit_stored_item(item_id, |item| {
+            item.is_done = false;
+            item.done_date = None;
+        })?;
+        let done_category_id = self.category_id_by_name(RESERVED_CATEGORY_NAME_DONE)?;
         self.store.unassign_item(item_id, done_category_id)?;
         self.reprocess_existing_item(item_id)
     }
 
     pub fn toggle_item_done(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        let item = self.store.get_item(item_id)?;
-        if item.is_done {
-            return self.mark_item_not_done(item_id);
+        if self.store.get_item(item_id)?.is_done {
+            self.mark_item_not_done(item_id)
+        } else {
+            self.mark_item_done(item_id)
         }
-        self.mark_item_done(item_id)
     }
 
     pub fn delete_item(&self, item_id: ItemId, deleted_by: &str) -> Result<()> {
@@ -896,27 +805,7 @@ impl<'a> Aglet<'a> {
         dependent_id: ItemId,
         dependency_id: ItemId,
     ) -> Result<LinkItemsResult> {
-        self.ensure_not_self_link(dependent_id, dependency_id, "depends-on")?;
-        self.ensure_item_exists(dependent_id)?;
-        self.ensure_item_exists(dependency_id)?;
-
-        if self
-            .store
-            .item_link_exists(dependent_id, dependency_id, ItemLinkKind::DependsOn)?
-        {
-            return Ok(LinkItemsResult { created: false });
-        }
-
-        self.ensure_depends_on_no_cycle(dependent_id, dependency_id)?;
-        let link = self.build_link(dependent_id, dependency_id, ItemLinkKind::DependsOn);
-        self.store.create_item_link(&link)?;
-        self.debug_log_link_event(
-            "link.created",
-            dependent_id,
-            dependency_id,
-            ItemLinkKind::DependsOn,
-        );
-        Ok(LinkItemsResult { created: true })
+        self.link_items(dependent_id, dependency_id, ItemLinkKind::DependsOn)
     }
 
     pub fn link_items_blocks(
@@ -928,27 +817,7 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn link_items_related(&self, a: ItemId, b: ItemId) -> Result<LinkItemsResult> {
-        self.ensure_not_self_link(a, b, "related")?;
-        self.ensure_item_exists(a)?;
-        self.ensure_item_exists(b)?;
-
-        let (item_id, other_item_id) = Self::normalize_related_pair(a, b);
-        if self
-            .store
-            .item_link_exists(item_id, other_item_id, ItemLinkKind::Related)?
-        {
-            return Ok(LinkItemsResult { created: false });
-        }
-
-        let link = self.build_link(item_id, other_item_id, ItemLinkKind::Related);
-        self.store.create_item_link(&link)?;
-        self.debug_log_link_event(
-            "link.created",
-            item_id,
-            other_item_id,
-            ItemLinkKind::Related,
-        );
-        Ok(LinkItemsResult { created: true })
+        self.link_items(a, b, ItemLinkKind::Related)
     }
 
     pub fn unlink_items_depends_on(
@@ -956,15 +825,7 @@ impl<'a> Aglet<'a> {
         dependent_id: ItemId,
         dependency_id: ItemId,
     ) -> Result<()> {
-        self.store
-            .delete_item_link(dependent_id, dependency_id, ItemLinkKind::DependsOn)?;
-        self.debug_log_link_event(
-            "link.removed",
-            dependent_id,
-            dependency_id,
-            ItemLinkKind::DependsOn,
-        );
-        Ok(())
+        self.unlink_items(dependent_id, dependency_id, ItemLinkKind::DependsOn)
     }
 
     pub fn unlink_items_blocks(&self, blocker_id: ItemId, blocked_id: ItemId) -> Result<()> {
@@ -972,16 +833,47 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn unlink_items_related(&self, a: ItemId, b: ItemId) -> Result<()> {
-        let (item_id, other_item_id) = Self::normalize_related_pair(a, b);
-        self.store
-            .delete_item_link(item_id, other_item_id, ItemLinkKind::Related)?;
-        self.debug_log_link_event(
-            "link.removed",
+        self.unlink_items(a, b, ItemLinkKind::Related)
+    }
+
+    /// Create a link unless it already exists. Depends-on links are directed
+    /// (`a` depends on `b`) and must not close a cycle; related links are
+    /// symmetric and stored once, in normalized order.
+    fn link_items(&self, a: ItemId, b: ItemId, kind: ItemLinkKind) -> Result<LinkItemsResult> {
+        self.ensure_not_self_link(a, b, kind.as_str())?;
+        self.store.get_item(a)?;
+        self.store.get_item(b)?;
+
+        let (item_id, other_item_id) = Self::stored_link_pair(a, b, kind);
+        if self.store.item_link_exists(item_id, other_item_id, kind)? {
+            return Ok(LinkItemsResult { created: false });
+        }
+        if kind == ItemLinkKind::DependsOn {
+            self.ensure_depends_on_no_cycle(item_id, other_item_id)?;
+        }
+        self.store.create_item_link(&ItemLink {
             item_id,
             other_item_id,
-            ItemLinkKind::Related,
-        );
+            kind,
+            created_at: Timestamp::now(),
+            origin: Some(origin_const::MANUAL_LINK.to_string()),
+        })?;
+        self.debug_log_link_event("link.created", item_id, other_item_id, kind);
+        Ok(LinkItemsResult { created: true })
+    }
+
+    fn unlink_items(&self, a: ItemId, b: ItemId, kind: ItemLinkKind) -> Result<()> {
+        let (item_id, other_item_id) = Self::stored_link_pair(a, b, kind);
+        self.store.delete_item_link(item_id, other_item_id, kind)?;
+        self.debug_log_link_event("link.removed", item_id, other_item_id, kind);
         Ok(())
+    }
+
+    fn stored_link_pair(a: ItemId, b: ItemId, kind: ItemLinkKind) -> (ItemId, ItemId) {
+        match kind {
+            ItemLinkKind::DependsOn => (a, b),
+            ItemLinkKind::Related => Self::normalize_related_pair(a, b),
+        }
     }
 
     pub fn immediate_prereq_ids(&self, item_id: ItemId) -> Result<Vec<ItemId>> {
@@ -1004,10 +896,6 @@ impl<'a> Aglet<'a> {
         })
     }
 
-    pub fn list_pending_classification_suggestions(&self) -> Result<Vec<ClassificationSuggestion>> {
-        self.store.list_pending_suggestions()
-    }
-
     pub fn list_pending_classification_suggestions_for_item(
         &self,
         item_id: ItemId,
@@ -1027,7 +915,13 @@ impl<'a> Aglet<'a> {
                 id: suggestion_id,
             })?;
 
-        let (mut result, intent) = self.apply_suggestion_assignment(&suggestion)?;
+        let (mut result, intent) = self.accepted_suggestion_work(
+            suggestion.item_id,
+            &suggestion.assignment,
+            &suggestion.provider_id,
+            suggestion.model.clone(),
+            suggestion.rationale.clone(),
+        )?;
         self.store
             .set_suggestion_status(suggestion_id, SuggestionStatus::Accepted)?;
         let triggers = result.new_assignments.clone();
@@ -1051,9 +945,7 @@ impl<'a> Aglet<'a> {
         // re-assigns it. Accepting a suggestion or assigning manually clears
         // the veto again (product decision #46).
         if let Some(suggestion) = self.store.get_classification_suggestion(suggestion_id)? {
-            if let crate::classification::CandidateAssignment::Category(category_id) =
-                suggestion.assignment
-            {
+            if let CandidateAssignment::Category(category_id) = suggestion.assignment {
                 self.store.add_assignment_veto(
                     suggestion.item_id,
                     category_id,
@@ -1063,25 +955,6 @@ impl<'a> Aglet<'a> {
         }
         self.store
             .set_suggestion_status(suggestion_id, SuggestionStatus::Rejected)
-    }
-
-    /// Run classification on demand for a single item, regardless of
-    /// `run_on_item_save` / `should_run_continuously` config flags.
-    /// Returns the number of new pending suggestions created.
-    pub fn classify_item_on_demand(
-        &self,
-        item_id: ItemId,
-        reference_date: jiff::civil::Date,
-    ) -> Result<usize> {
-        let cfg = self.store.get_classification_config()?;
-        let service = self.classification_service(reference_date, &cfg, true, true);
-        if !service.has_providers() {
-            return Ok(0);
-        }
-
-        let (_item, item_revision_hash, candidates, _debug) =
-            service.collect_candidates(item_id)?;
-        self.apply_classification_results(item_id, &item_revision_hash, &candidates)
     }
 
     /// The LLM half of an item save, for callers that saved with
@@ -1097,6 +970,10 @@ impl<'a> Aglet<'a> {
             return Ok(0);
         };
         let service = ClassificationService::new(self.store, vec![Box::new(provider)]);
+        self.classify_with(&service, item_id)
+    }
+
+    fn classify_with(&self, service: &ClassificationService<'_>, item_id: ItemId) -> Result<usize> {
         let (_item, item_revision_hash, candidates, _debug) =
             service.collect_candidates(item_id)?;
         self.apply_classification_results(item_id, &item_revision_hash, &candidates)
@@ -1115,67 +992,17 @@ impl<'a> Aglet<'a> {
         let cfg = self.store.get_classification_config()?;
         self.store
             .supersede_suggestions_for_item_revision(item_id, item_revision_hash)?;
-
-        let mut queued = 0usize;
-        let mut intents: Vec<AssignmentIntent> = Vec::new();
-        for candidate in candidates {
-            if matches!(
-                candidate.assignment,
-                crate::classification::CandidateAssignment::When(_)
-            ) {
-                let suggestion = ClassificationSuggestion::from_candidate(
-                    candidate,
-                    item_revision_hash.to_string(),
-                    SuggestionStatus::Accepted,
-                );
-                if self
-                    .store
-                    .get_classification_suggestion(suggestion.id)?
-                    .is_some_and(|existing| existing.status == SuggestionStatus::Rejected)
-                {
-                    continue;
-                }
-                self.store.upsert_suggestion(&suggestion)?;
-                let (_, intent) = self.apply_auto_classification_candidate(item_id, candidate)?;
-                intents.extend(intent);
-                continue;
-            }
-
-            match self.candidate_status_for_config(&cfg, candidate) {
-                CandidateDisposition::Skip => {}
-                CandidateDisposition::AutoApply => {
-                    let suggestion = ClassificationSuggestion::from_candidate(
-                        candidate,
-                        item_revision_hash.to_string(),
-                        SuggestionStatus::Accepted,
-                    );
-                    if self
-                        .store
-                        .get_classification_suggestion(suggestion.id)?
-                        .is_some_and(|existing| existing.status == SuggestionStatus::Rejected)
-                    {
-                        continue;
-                    }
-                    self.store.upsert_suggestion(&suggestion)?;
-                    let (_, intent) =
-                        self.apply_auto_classification_candidate(item_id, candidate)?;
-                    intents.extend(intent);
-                }
-                CandidateDisposition::QueueReview => {}
-            }
-        }
+        let (_, intents) =
+            self.auto_apply_candidates(item_id, item_revision_hash, candidates, &cfg)?;
         if !intents.is_empty() {
             // On-demand/background classification previously wrote rows with
             // no follow-up run, so auto-applied assignments never fired their
             // actions here; routing intents through the engine closes that.
             self.reprocess_existing_item_with_intents(item_id, intents)?;
         }
-
-        queued += self
+        Ok(self
             .queue_review_candidates(item_id, item_revision_hash, candidates, &cfg)?
-            .queued;
-
-        Ok(queued)
+            .queued)
     }
 
     /// Prepare a background classification job for an item. Returns `None`
@@ -1199,17 +1026,15 @@ impl<'a> Aglet<'a> {
             return Ok(None);
         }
 
-        let (request, revision_hash) = {
-            let service = self.classification_service(reference_date, &cfg, true, true);
-            if !service.has_providers() {
-                self.debug_log(&format!(
-                    "prepare_background_classification: skip item_id={item_id} reason=no_providers"
-                ));
-                return Ok(None);
-            }
-            let (_item, request, revision_hash) = service.prepare_request(item_id)?;
-            (request, revision_hash)
-        };
+        let service = self.classification_service(reference_date, &cfg, true, true);
+        if !service.has_providers() {
+            self.debug_log(&format!(
+                "prepare_background_classification: skip item_id={item_id} reason=no_providers"
+            ));
+            return Ok(None);
+        }
+        let (_item, request, revision_hash) = service.prepare_request(item_id)?;
+        drop(service);
         self.debug_log(&format!(
             "prepare_background_classification: queued item_id={item_id} literal_candidates={} semantic_candidates={}",
             request.literal_candidate_categories.len(),
@@ -1237,9 +1062,13 @@ impl<'a> Aglet<'a> {
             include_semantic,
         } = options;
         let evaluation_context = EvaluationContext::for_date(reference_date);
-        let mut result = ProcessItemResult::default();
         let cfg = self.store.get_classification_config()?;
-        if !cfg.should_run_continuously() || !cfg.run_on_item_save {
+        let service = (cfg.should_run_continuously() && cfg.run_on_item_save)
+            .then(|| {
+                self.classification_service(reference_date, &cfg, text_changed, include_semantic)
+            })
+            .filter(ClassificationService::has_providers);
+        let Some(service) = service else {
             let result = self.reprocess_with_options(
                 item_id,
                 false,
@@ -1249,82 +1078,19 @@ impl<'a> Aglet<'a> {
             )?;
             self.debug_log_process_result("item.process", item_id, &result);
             return Ok(result);
-        }
-
-        let service =
-            self.classification_service(reference_date, &cfg, text_changed, include_semantic);
-        if !service.has_providers() {
-            let result = self.reprocess_with_options(
-                item_id,
-                false,
-                evaluation_context,
-                HashSet::new(),
-                Vec::new(),
-            )?;
-            self.debug_log_process_result("item.process", item_id, &result);
-            return Ok(result);
-        }
+        };
 
         let (_item, item_revision_hash, candidates, debug_summaries) =
             service.collect_candidates(item_id)?;
-        result.semantic_debug_messages.extend(debug_summaries);
         self.store
             .supersede_suggestions_for_item_revision(item_id, &item_revision_hash)?;
-
-        let mut intents: Vec<AssignmentIntent> = Vec::new();
-        for candidate in &candidates {
-            let is_semantic = Self::is_semantic_provider(&candidate.provider);
-            if is_semantic {
-                result.semantic_candidates_seen += 1;
-            }
-            if matches!(
-                candidate.assignment,
-                crate::classification::CandidateAssignment::When(_)
-            ) {
-                let suggestion = ClassificationSuggestion::from_candidate(
-                    candidate,
-                    item_revision_hash.clone(),
-                    SuggestionStatus::Accepted,
-                );
-                if self
-                    .store
-                    .get_classification_suggestion(suggestion.id)?
-                    .is_some_and(|existing| existing.status == SuggestionStatus::Rejected)
-                {
-                    continue;
-                }
-                self.store.upsert_suggestion(&suggestion)?;
-                let (when_result, intent) =
-                    self.apply_auto_classification_candidate(item_id, candidate)?;
-                merge_process_results(&mut result, when_result);
-                intents.extend(intent);
-                continue;
-            }
-
-            match self.candidate_status_for_config(&cfg, candidate) {
-                CandidateDisposition::Skip => {}
-                CandidateDisposition::AutoApply => {
-                    let suggestion = ClassificationSuggestion::from_candidate(
-                        candidate,
-                        item_revision_hash.clone(),
-                        SuggestionStatus::Accepted,
-                    );
-                    if self
-                        .store
-                        .get_classification_suggestion(suggestion.id)?
-                        .is_some_and(|existing| existing.status == SuggestionStatus::Rejected)
-                    {
-                        continue;
-                    }
-                    self.store.upsert_suggestion(&suggestion)?;
-                    let (when_result, intent) =
-                        self.apply_auto_classification_candidate(item_id, candidate)?;
-                    merge_process_results(&mut result, when_result);
-                    intents.extend(intent);
-                }
-                CandidateDisposition::QueueReview => {}
-            }
-        }
+        let (mut result, intents) =
+            self.auto_apply_candidates(item_id, &item_revision_hash, &candidates, &cfg)?;
+        result.semantic_debug_messages.extend(debug_summaries);
+        result.semantic_candidates_seen += candidates
+            .iter()
+            .filter(|candidate| Self::is_semantic_provider(&candidate.provider))
+            .count();
 
         // Apply the collected intents (and fire When triggers) before queueing
         // review candidates, so the already-assigned check sees the final
@@ -1346,6 +1112,68 @@ impl<'a> Aglet<'a> {
         Ok(result)
     }
 
+    /// Record every auto-applied candidate (When candidates always, others
+    /// per the config) as an accepted suggestion, skipping ones the user
+    /// rejected, and turn it into work: the intents for the engine to run,
+    /// plus the effects of When candidates, which apply immediately.
+    fn auto_apply_candidates(
+        &self,
+        item_id: ItemId,
+        item_revision_hash: &str,
+        candidates: &[ClassificationCandidate],
+        cfg: &ClassificationConfig,
+    ) -> Result<(ProcessItemResult, Vec<AssignmentIntent>)> {
+        let mut result = ProcessItemResult::default();
+        let mut intents = Vec::new();
+        for candidate in candidates {
+            if !matches!(candidate.assignment, CandidateAssignment::When(_))
+                && Self::candidate_disposition(cfg, candidate) != CandidateDisposition::AutoApply
+            {
+                continue;
+            }
+            let suggestion = ClassificationSuggestion::from_candidate(
+                candidate,
+                item_revision_hash.to_string(),
+                SuggestionStatus::Accepted,
+            );
+            if self
+                .store
+                .get_classification_suggestion(suggestion.id)?
+                .is_some_and(|existing| existing.status == SuggestionStatus::Rejected)
+            {
+                continue;
+            }
+            self.store.upsert_suggestion(&suggestion)?;
+
+            let origin = match candidate.assignment {
+                CandidateAssignment::Category(category_id) => {
+                    format!("cat:{}", self.store.get_category(category_id)?.name)
+                }
+                CandidateAssignment::When(_) if candidate.provider == PROVIDER_ID_WHEN_PARSER => {
+                    origin_const::NLP_DATE.to_string()
+                }
+                CandidateAssignment::When(_) => {
+                    format!("classification:auto:{}", candidate.provider)
+                }
+            };
+            let explanation = AssignmentExplanation::AutoClassified {
+                provider_id: candidate.provider.clone(),
+                model: candidate.model.clone(),
+                rationale: candidate.rationale.clone(),
+            };
+            let (when_result, intent) = self.classified_assignment_work(
+                item_id,
+                &candidate.assignment,
+                Some(origin),
+                explanation,
+                false,
+            )?;
+            merge_process_results(&mut result, when_result);
+            intents.extend(intent);
+        }
+        Ok((result, intents))
+    }
+
     fn queue_review_candidates(
         &self,
         item_id: ItemId,
@@ -1354,42 +1182,40 @@ impl<'a> Aglet<'a> {
         cfg: &ClassificationConfig,
     ) -> Result<ReviewQueueResult> {
         let mut result = ReviewQueueResult::default();
-        let mut choices = Vec::new();
+        let mut choices: Vec<ReviewQueueChoice> = Vec::new();
         let mut winning_choice_by_exclusive_parent: HashMap<CategoryId, usize> = HashMap::new();
         let vetoes = self.store.get_vetoes_for_item(item_id)?;
 
         for candidate in candidates {
-            if matches!(
-                candidate.assignment,
-                crate::classification::CandidateAssignment::When(_)
-            ) || self.candidate_status_for_config(cfg, candidate)
-                != CandidateDisposition::QueueReview
+            let CandidateAssignment::Category(category_id) = candidate.assignment else {
+                continue;
+            };
+            if Self::candidate_disposition(cfg, candidate) != CandidateDisposition::QueueReview
+                || vetoes.contains(&category_id)
             {
                 continue;
             }
-            if let crate::classification::CandidateAssignment::Category(category_id) =
-                candidate.assignment
-            {
-                if vetoes.contains(&category_id) {
-                    continue;
-                }
-            }
 
             let is_semantic = Self::is_semantic_provider(&candidate.provider);
-            match self.semantic_candidate_availability(item_id, candidate)? {
-                SemanticCandidateAvailability::AlreadyAssigned => {
-                    if is_semantic {
-                        result.semantic_skipped_already_assigned += 1;
-                    }
-                    continue;
-                }
-                SemanticCandidateAvailability::Unavailable => {
-                    if is_semantic {
-                        result.semantic_skipped_unavailable += 1;
-                    }
-                    continue;
-                }
-                SemanticCandidateAvailability::Available => {}
+            let assignments = self.store.get_assignments_for_item(item_id)?;
+            if assignments.contains_key(&category_id) {
+                result.semantic_skipped_already_assigned += usize::from(is_semantic);
+                continue;
+            }
+            let exclusive_parent = self.exclusive_parent(category_id)?;
+            let sibling_assigned = exclusive_parent.as_ref().is_some_and(|parent| {
+                parent.children.iter().any(|sibling_id| {
+                    *sibling_id != category_id && assignments.contains_key(sibling_id)
+                })
+            });
+            if sibling_assigned
+                || !self.preview_suggestion_assignment_would_change_effective_state(
+                    item_id,
+                    category_id,
+                )?
+            {
+                result.semantic_skipped_unavailable += usize::from(is_semantic);
+                continue;
             }
 
             let suggestion = ClassificationSuggestion::from_candidate(
@@ -1401,177 +1227,85 @@ impl<'a> Aglet<'a> {
                 .store
                 .get_classification_suggestion(suggestion.id)?
                 .is_some_and(|existing| {
-                    existing.status == SuggestionStatus::Rejected
-                        || existing.status == SuggestionStatus::Accepted
+                    matches!(
+                        existing.status,
+                        SuggestionStatus::Rejected | SuggestionStatus::Accepted
+                    )
                 })
             {
                 continue;
             }
 
-            let (exclusive_parent, exclusive_child_index) = match candidate.assignment {
-                crate::classification::CandidateAssignment::Category(category_id) => self
-                    .exclusive_parent_precedence(category_id)?
-                    .map(|(parent_id, index)| (Some(parent_id), index))
-                    .unwrap_or((None, usize::MAX)),
-                crate::classification::CandidateAssignment::When(_) => (None, usize::MAX),
-            };
-
-            let choice_index = choices.len();
-            choices.push(ReviewQueueChoice {
+            let exclusive_child_index = exclusive_parent.as_ref().map_or(usize::MAX, |parent| {
+                parent
+                    .children
+                    .iter()
+                    .position(|child_id| *child_id == category_id)
+                    .unwrap_or(parent.children.len())
+            });
+            let choice = ReviewQueueChoice {
                 suggestion,
-                exclusive_parent,
+                exclusive_parent: exclusive_parent.map(|parent| parent.id),
                 exclusive_child_index,
                 is_semantic,
-            });
-
-            if let Some(parent_id) = exclusive_parent {
-                let should_replace = winning_choice_by_exclusive_parent
+            };
+            if let Some(parent_id) = choice.exclusive_parent {
+                if winning_choice_by_exclusive_parent
                     .get(&parent_id)
-                    .copied()
-                    .is_none_or(|winner_index| {
-                        Self::review_choice_wins(&choices[choice_index], &choices[winner_index])
-                    });
-                if should_replace {
-                    winning_choice_by_exclusive_parent.insert(parent_id, choice_index);
+                    .is_none_or(|winner| Self::review_choice_wins(&choice, &choices[*winner]))
+                {
+                    winning_choice_by_exclusive_parent.insert(parent_id, choices.len());
                 }
             }
+            choices.push(choice);
         }
 
         for (choice_index, choice) in choices.into_iter().enumerate() {
-            if let Some(parent_id) = choice.exclusive_parent {
-                let should_queue = winning_choice_by_exclusive_parent
-                    .get(&parent_id)
-                    .is_some_and(|winner_index| *winner_index == choice_index);
-                if !should_queue {
-                    if choice.is_semantic {
-                        result.semantic_skipped_unavailable += 1;
-                    }
-                    continue;
-                }
+            let outranked = choice.exclusive_parent.is_some_and(|parent_id| {
+                winning_choice_by_exclusive_parent.get(&parent_id) != Some(&choice_index)
+            });
+            if outranked {
+                result.semantic_skipped_unavailable += usize::from(choice.is_semantic);
+                continue;
             }
-
             self.store.upsert_suggestion(&choice.suggestion)?;
             result.queued += 1;
-            if choice.is_semantic {
-                result.semantic_queued += 1;
-            }
+            result.semantic_queued += usize::from(choice.is_semantic);
         }
 
         Ok(result)
     }
 
-    fn candidate_assignment_already_present(
-        &self,
-        item_id: ItemId,
-        candidate: &ClassificationCandidate,
-    ) -> Result<bool> {
-        match candidate.assignment {
-            crate::classification::CandidateAssignment::Category(category_id) => Ok(self
-                .store
-                .get_assignments_for_item(item_id)?
-                .contains_key(&category_id)),
-            crate::classification::CandidateAssignment::When(when_date) => Ok(self
-                .store
-                .get_item(item_id)?
-                .when_date
-                .is_some_and(|current| current == when_date)),
-        }
-    }
-
-    fn semantic_candidate_availability(
-        &self,
-        item_id: ItemId,
-        candidate: &ClassificationCandidate,
-    ) -> Result<SemanticCandidateAvailability> {
-        match candidate.assignment {
-            crate::classification::CandidateAssignment::Category(category_id) => {
-                if self.candidate_assignment_already_present(item_id, candidate)? {
-                    return Ok(SemanticCandidateAvailability::AlreadyAssigned);
-                }
-                if self.has_any_exclusive_sibling_assigned(item_id, category_id)? {
-                    return Ok(SemanticCandidateAvailability::Unavailable);
-                }
-                if !self.preview_suggestion_assignment_would_change_effective_state(
-                    item_id,
-                    category_id,
-                )? {
-                    return Ok(SemanticCandidateAvailability::Unavailable);
-                }
-                Ok(SemanticCandidateAvailability::Available)
-            }
-            crate::classification::CandidateAssignment::When(_) => {
-                if self.candidate_assignment_already_present(item_id, candidate)? {
-                    Ok(SemanticCandidateAvailability::AlreadyAssigned)
-                } else {
-                    Ok(SemanticCandidateAvailability::Available)
-                }
-            }
-        }
-    }
-
-    fn exclusive_parent_precedence(
-        &self,
-        category_id: CategoryId,
-    ) -> Result<Option<(CategoryId, usize)>> {
-        let category = self.store.get_category(category_id)?;
-        let Some(parent_id) = category.parent else {
+    /// The parent of `category_id`, when that parent is exclusive.
+    fn exclusive_parent(&self, category_id: CategoryId) -> Result<Option<Category>> {
+        let Some(parent_id) = self.store.get_category(category_id)?.parent else {
             return Ok(None);
         };
         let parent = self.store.get_category(parent_id)?;
-        if !parent.is_exclusive {
-            return Ok(None);
-        }
-        let child_index = parent
-            .children
-            .iter()
-            .position(|child_id| *child_id == category_id)
-            .unwrap_or(parent.children.len());
-        Ok(Some((parent_id, child_index)))
+        Ok(parent.is_exclusive.then_some(parent))
     }
 
+    /// Higher confidence wins; ties go to the earlier exclusive sibling.
     fn review_choice_wins(candidate: &ReviewQueueChoice, incumbent: &ReviewQueueChoice) -> bool {
-        let candidate_confidence = Self::review_confidence_score(candidate.suggestion.confidence);
-        let incumbent_confidence = Self::review_confidence_score(incumbent.suggestion.confidence);
-        if candidate_confidence > incumbent_confidence {
-            return true;
-        }
-        if candidate_confidence < incumbent_confidence {
-            return false;
-        }
-        candidate.exclusive_child_index < incumbent.exclusive_child_index
-    }
-
-    fn review_confidence_score(confidence: Option<f32>) -> f32 {
-        match confidence {
-            Some(value) if value.is_finite() => value,
-            _ => 0.0,
+        let confidence = |choice: &ReviewQueueChoice| {
+            choice
+                .suggestion
+                .confidence
+                .filter(|value| value.is_finite())
+                .unwrap_or(0.0)
+        };
+        match confidence(candidate).partial_cmp(&confidence(incumbent)) {
+            Some(std::cmp::Ordering::Greater) => true,
+            Some(std::cmp::Ordering::Less) => false,
+            _ => candidate.exclusive_child_index < incumbent.exclusive_child_index,
         }
     }
 
     fn is_semantic_provider(provider_id: &str) -> bool {
-        provider_id == PROVIDER_ID_OLLAMA_OPENAI_COMPAT
-            || provider_id == PROVIDER_ID_OPENROUTER
-            || provider_id == PROVIDER_ID_OPENAI
-    }
-
-    fn has_any_exclusive_sibling_assigned(
-        &self,
-        item_id: ItemId,
-        category_id: CategoryId,
-    ) -> Result<bool> {
-        let category = self.store.get_category(category_id)?;
-        let Some(parent_id) = category.parent else {
-            return Ok(false);
-        };
-        let parent = self.store.get_category(parent_id)?;
-        if !parent.is_exclusive {
-            return Ok(false);
-        }
-        let assignments = self.store.get_assignments_for_item(item_id)?;
-        Ok(parent
-            .children
-            .into_iter()
-            .any(|sibling_id| sibling_id != category_id && assignments.contains_key(&sibling_id)))
+        matches!(
+            provider_id,
+            PROVIDER_ID_OLLAMA_OPENAI_COMPAT | PROVIDER_ID_OPENROUTER | PROVIDER_ID_OPENAI
+        )
     }
 
     fn preview_suggestion_assignment_would_change_effective_state(
@@ -1596,21 +1330,9 @@ impl<'a> Aglet<'a> {
         category_id: CategoryId,
     ) -> Result<Item> {
         self.store.with_rolled_back_transaction(|store| {
-            let preview_suggestion = ClassificationSuggestion {
-                id: Uuid::new_v4(),
-                item_id,
-                assignment: crate::classification::CandidateAssignment::Category(category_id),
-                provider_id: "preview".to_string(),
-                model: None,
-                confidence: None,
-                rationale: None,
-                context_hash: "preview".to_string(),
-                item_revision_hash: "preview".to_string(),
-                status: SuggestionStatus::Pending,
-                created_at: Timestamp::now(),
-                decided_at: None,
-            };
-            let (_, intent) = self.apply_suggestion_assignment(&preview_suggestion)?;
+            let assignment = CandidateAssignment::Category(category_id);
+            let (_, intent) =
+                self.accepted_suggestion_work(item_id, &assignment, "preview", None, None)?;
             self.reprocess_existing_item_with_intents(item_id, intent.into_iter().collect())?;
             store.get_item(item_id)
         })
@@ -1621,20 +1343,38 @@ impl<'a> Aglet<'a> {
         let enable_implicit_string = cfg.should_run_continuously()
             && cfg.run_on_category_change
             && cfg.literal_mode == LiteralClassificationMode::AutoApply;
-        let evaluation_context = EvaluationContext::now();
-        // One transaction for the whole re-evaluation: a failure on any item
-        // leaves every item as it was.
+        self.bulk_evaluate(
+            Some(category_id),
+            enable_implicit_string,
+            EvaluationContext::now(),
+        )
+    }
+
+    /// Re-evaluate every item, then apply the special-action effects that
+    /// produced. One transaction for the whole run: a failure on any item
+    /// leaves every item as it was. `changed_category`, when given, must
+    /// exist.
+    fn bulk_evaluate(
+        &self,
+        changed_category: Option<CategoryId>,
+        enable_implicit_string: bool,
+        evaluation_context: EvaluationContext,
+    ) -> Result<EvaluateAllItemsResult> {
         self.transaction(|| {
-            let mut result = evaluate_all_items_with_options(
-                self.store,
-                self.classifier,
-                category_id,
-                ProcessOptions {
-                    enable_implicit_string,
-                    evaluation_context: evaluation_context.clone(),
-                    ..ProcessOptions::default()
-                },
-            )?;
+            let options = ProcessOptions {
+                enable_implicit_string,
+                evaluation_context: evaluation_context.clone(),
+                ..ProcessOptions::default()
+            };
+            let mut result = match changed_category {
+                Some(category_id) => evaluate_all_items_with_options(
+                    self.store,
+                    self.classifier,
+                    category_id,
+                    options,
+                ),
+                None => reevaluate_all_items_with_options(self.store, self.classifier, options),
+            }?;
             self.apply_bulk_deferred_specials(&mut result, &evaluation_context)?;
             Ok(result)
         })
@@ -1649,12 +1389,8 @@ impl<'a> Aglet<'a> {
         result: &mut EvaluateAllItemsResult,
         evaluation_context: &EvaluationContext,
     ) -> Result<()> {
-        let per_item = std::mem::take(&mut result.deferred_specials);
-        if per_item.is_empty() {
-            return Ok(());
-        }
-        let mut grouped: HashMap<ItemId, Vec<crate::engine::DeferredSpecial>> = HashMap::new();
-        for (item_id, special) in per_item {
+        let mut grouped: HashMap<ItemId, Vec<DeferredSpecial>> = HashMap::new();
+        for (item_id, special) in std::mem::take(&mut result.deferred_specials) {
             grouped.entry(item_id).or_default().push(special);
         }
         for (item_id, specials) in grouped {
@@ -1709,25 +1445,7 @@ impl<'a> Aglet<'a> {
     }
 
     fn reprocess_existing_item(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        self.reprocess_existing_item_with_triggers(item_id, HashSet::new())
-    }
-
-    /// Reprocess after an external assignment write. `action_triggers` names the
-    /// categories whose assignment the caller just created; the engine fires
-    /// their actions as assignment events.
-    fn reprocess_existing_item_with_triggers(
-        &self,
-        item_id: ItemId,
-        action_triggers: HashSet<CategoryId>,
-    ) -> Result<ProcessItemResult> {
-        let cfg = self.store.get_classification_config()?;
-        self.reprocess_with_options(
-            item_id,
-            self.should_reprocess_with_implicit(&cfg),
-            EvaluationContext::now(),
-            action_triggers,
-            Vec::new(),
-        )
+        self.reprocess_existing_item_with_intents(item_id, Vec::new())
     }
 
     /// Reprocess while submitting assignment intents for the engine to
@@ -1738,15 +1456,20 @@ impl<'a> Aglet<'a> {
         intents: Vec<AssignmentIntent>,
     ) -> Result<ProcessItemResult> {
         let cfg = self.store.get_classification_config()?;
+        let enable_implicit_string = cfg.should_run_continuously()
+            && cfg.literal_mode == LiteralClassificationMode::AutoApply;
         self.reprocess_with_options(
             item_id,
-            self.should_reprocess_with_implicit(&cfg),
+            enable_implicit_string,
             EvaluationContext::now(),
             HashSet::new(),
             intents,
         )
     }
 
+    /// Run the engine on one item. `pending_action_triggers` names categories
+    /// whose assignment the caller just created; the engine fires their
+    /// actions as assignment events.
     fn reprocess_with_options(
         &self,
         item_id: ItemId,
@@ -1781,7 +1504,7 @@ impl<'a> Aglet<'a> {
     fn apply_deferred_specials(
         &self,
         item_id: ItemId,
-        specials: &[crate::engine::DeferredSpecial],
+        specials: &[DeferredSpecial],
         evaluation_context: &EvaluationContext,
         result: &mut ProcessItemResult,
     ) -> Result<()> {
@@ -1815,19 +1538,10 @@ impl<'a> Aglet<'a> {
     fn apply_deferred_specials_inner(
         &self,
         item_id: ItemId,
-        specials: &[crate::engine::DeferredSpecial],
+        specials: &[DeferredSpecial],
         evaluation_context: &EvaluationContext,
         result: &mut ProcessItemResult,
     ) -> Result<()> {
-        use crate::engine::SpecialActionKind;
-
-        let trigger_name = |category_id: CategoryId| {
-            self.store
-                .get_category(category_id)
-                .map(|category| category.name)
-                .unwrap_or_else(|_| category_id.to_string())
-        };
-
         let mut mark_done_by: Option<CategoryId> = None;
         let mut delete_by: Option<CategoryId> = None;
         let mut when_changed = false;
@@ -1836,8 +1550,8 @@ impl<'a> Aglet<'a> {
             match &special.kind {
                 SpecialActionKind::SetWhen(expr) => {
                     let when = crate::date_rules::resolve_date_value_expr(expr, evaluation_context);
-                    let name = trigger_name(special.triggered_by);
-                    if self.apply_when_assignment(
+                    let name = self.category_name(special.triggered_by);
+                    when_changed |= self.apply_when_assignment(
                         item_id,
                         when,
                         Some(format!("action:{name}")),
@@ -1845,9 +1559,7 @@ impl<'a> Aglet<'a> {
                             trigger_category_name: name,
                             kind: AssignmentActionKind::Assign,
                         },
-                    )? {
-                        when_changed = true;
-                    }
+                    )?;
                 }
                 SpecialActionKind::MarkDone => {
                     mark_done_by.get_or_insert(special.triggered_by);
@@ -1882,7 +1594,7 @@ impl<'a> Aglet<'a> {
             if !item.is_done {
                 self.debug_log(&format!(
                     "specials: MarkDone on item {item_id} triggered by {}",
-                    trigger_name(trigger)
+                    self.category_name(trigger)
                 ));
                 let done = self.mark_item_done(item_id)?;
                 merge_process_results(result, done);
@@ -1896,7 +1608,7 @@ impl<'a> Aglet<'a> {
         if let Some(trigger) = delete_by {
             // allow_delete_action was checked at fire time; the deletion log
             // records the triggering category via deleted_by.
-            let name = trigger_name(trigger);
+            let name = self.category_name(trigger);
             self.store.delete_item(item_id, &format!("action:{name}"))?;
             self.debug_log(&format!(
                 "specials: Delete on item {item_id} triggered by {name} (logged to deletion log)"
@@ -1906,12 +1618,7 @@ impl<'a> Aglet<'a> {
         Ok(())
     }
 
-    fn should_reprocess_with_implicit(&self, cfg: &ClassificationConfig) -> bool {
-        cfg.should_run_continuously() && cfg.literal_mode == LiteralClassificationMode::AutoApply
-    }
-
-    fn candidate_status_for_config(
-        &self,
+    fn candidate_disposition(
         cfg: &ClassificationConfig,
         candidate: &ClassificationCandidate,
     ) -> CandidateDisposition {
@@ -1921,72 +1628,53 @@ impl<'a> Aglet<'a> {
                 LiteralClassificationMode::AutoApply => CandidateDisposition::AutoApply,
                 LiteralClassificationMode::SuggestReview => CandidateDisposition::QueueReview,
             },
-            PROVIDER_ID_OLLAMA_OPENAI_COMPAT | PROVIDER_ID_OPENROUTER | PROVIDER_ID_OPENAI => {
-                match cfg.semantic_mode {
-                    SemanticClassificationMode::Off => CandidateDisposition::Skip,
-                    SemanticClassificationMode::SuggestReview => CandidateDisposition::QueueReview,
-                }
+            provider
+                if Self::is_semantic_provider(provider)
+                    && cfg.semantic_mode == SemanticClassificationMode::SuggestReview =>
+            {
+                CandidateDisposition::QueueReview
             }
             _ => CandidateDisposition::Skip,
         }
     }
 
-    /// Convert an auto-classified candidate into work: Category candidates
-    /// become assignment intents the engine executes (single write path,
-    /// with veto and exclusivity handling); When candidates are applied
-    /// immediately because they sync the typed `when_date` field.
-    fn apply_auto_classification_candidate(
+    /// Turn a classifier decision into work. Category decisions become
+    /// assignment intents the engine executes (single write path, with veto
+    /// and exclusivity handling); a `user_choice` clears the veto and may
+    /// kick exclusive siblings. When decisions are applied immediately
+    /// because they sync the typed `when_date` field.
+    fn classified_assignment_work(
         &self,
         item_id: ItemId,
-        candidate: &ClassificationCandidate,
+        assignment: &CandidateAssignment,
+        origin: Option<String>,
+        explanation: AssignmentExplanation,
+        user_choice: bool,
     ) -> Result<(ProcessItemResult, Option<AssignmentIntent>)> {
-        match &candidate.assignment {
-            crate::classification::CandidateAssignment::Category(category_id) => {
-                let category = self.store.get_category(*category_id)?;
+        let mut result = ProcessItemResult::default();
+        match *assignment {
+            CandidateAssignment::Category(category_id) => {
                 let intent = AssignmentIntent {
-                    category_id: *category_id,
-                    origin: Some(format!("cat:{}", category.name)),
-                    explanation: AssignmentExplanation::AutoClassified {
-                        provider_id: candidate.provider.clone(),
-                        model: candidate.model.clone(),
-                        rationale: candidate.rationale.clone(),
-                    },
+                    category_id,
+                    origin,
+                    explanation,
                     numeric_value: None,
                     upgrade_existing: false,
-                    clears_veto: false,
-                    override_exclusive: false,
+                    clears_veto: user_choice,
+                    override_exclusive: user_choice,
                 };
-                Ok((ProcessItemResult::default(), Some(intent)))
+                Ok((result, Some(intent)))
             }
-            crate::classification::CandidateAssignment::When(when_date) => {
-                let origin = if candidate.provider == PROVIDER_ID_WHEN_PARSER {
-                    Some(origin_const::NLP_DATE.to_string())
-                } else {
-                    Some(format!("classification:auto:{}", candidate.provider))
-                };
-                let mut result = ProcessItemResult::default();
-                if self.apply_when_assignment(
-                    item_id,
-                    *when_date,
-                    origin,
-                    AssignmentExplanation::AutoClassified {
-                        provider_id: candidate.provider.clone(),
-                        model: candidate.model.clone(),
-                        rationale: candidate.rationale.clone(),
-                    },
-                )? {
+            CandidateAssignment::When(when_date) => {
+                let summary = explanation.summary();
+                if self.apply_when_assignment(item_id, when_date, origin, explanation)? {
                     let when_category_id = self.category_id_by_name(RESERVED_CATEGORY_NAME_WHEN)?;
                     result.new_assignments.insert(when_category_id);
                     result.assignment_events.push(AssignmentEvent {
                         kind: AssignmentEventKind::Assigned,
                         category_id: when_category_id,
                         category_name: RESERVED_CATEGORY_NAME_WHEN.to_string(),
-                        summary: AssignmentExplanation::AutoClassified {
-                            provider_id: candidate.provider.clone(),
-                            model: candidate.model.clone(),
-                            rationale: candidate.rationale.clone(),
-                        }
-                        .summary(),
+                        summary,
                     });
                 }
                 Ok((result, None))
@@ -1994,61 +1682,22 @@ impl<'a> Aglet<'a> {
         }
     }
 
-    /// Convert an accepted suggestion into work: Category suggestions become
-    /// assignment intents (explicit user intent: clears the veto and may kick
-    /// exclusive siblings); When suggestions are applied immediately because
-    /// they sync the typed `when_date` field.
-    fn apply_suggestion_assignment(
+    /// The work for accepting a suggestion: explicit user intent.
+    fn accepted_suggestion_work(
         &self,
-        suggestion: &ClassificationSuggestion,
+        item_id: ItemId,
+        assignment: &CandidateAssignment,
+        provider_id: &str,
+        model: Option<String>,
+        rationale: Option<String>,
     ) -> Result<(ProcessItemResult, Option<AssignmentIntent>)> {
-        let origin = Some(format!("suggestion:accepted:{}", suggestion.provider_id));
-        match suggestion.assignment {
-            crate::classification::CandidateAssignment::Category(category_id) => {
-                let intent = AssignmentIntent {
-                    category_id,
-                    origin,
-                    explanation: AssignmentExplanation::SuggestionAccepted {
-                        provider_id: suggestion.provider_id.clone(),
-                        model: suggestion.model.clone(),
-                        rationale: suggestion.rationale.clone(),
-                    },
-                    numeric_value: None,
-                    upgrade_existing: false,
-                    clears_veto: true,
-                    override_exclusive: true,
-                };
-                Ok((ProcessItemResult::default(), Some(intent)))
-            }
-            crate::classification::CandidateAssignment::When(when_date) => {
-                let mut result = ProcessItemResult::default();
-                if self.apply_when_assignment(
-                    suggestion.item_id,
-                    when_date,
-                    origin,
-                    AssignmentExplanation::SuggestionAccepted {
-                        provider_id: suggestion.provider_id.clone(),
-                        model: suggestion.model.clone(),
-                        rationale: suggestion.rationale.clone(),
-                    },
-                )? {
-                    let when_category_id = self.category_id_by_name(RESERVED_CATEGORY_NAME_WHEN)?;
-                    result.new_assignments.insert(when_category_id);
-                    result.assignment_events.push(AssignmentEvent {
-                        kind: AssignmentEventKind::Assigned,
-                        category_id: when_category_id,
-                        category_name: RESERVED_CATEGORY_NAME_WHEN.to_string(),
-                        summary: AssignmentExplanation::SuggestionAccepted {
-                            provider_id: suggestion.provider_id.clone(),
-                            model: suggestion.model.clone(),
-                            rationale: suggestion.rationale.clone(),
-                        }
-                        .summary(),
-                    });
-                }
-                Ok((result, None))
-            }
-        }
+        let explanation = AssignmentExplanation::SuggestionAccepted {
+            provider_id: provider_id.to_string(),
+            model,
+            rationale,
+        };
+        let origin = Some(format!("suggestion:accepted:{provider_id}"));
+        self.classified_assignment_work(item_id, assignment, origin, explanation, true)
     }
 
     fn apply_when_assignment(
@@ -2106,8 +1755,17 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn section_remove_targets(view: &View, section: &Section) -> HashSet<CategoryId> {
-        let mut targets = Self::section_structural_targets(section);
         let preserve: HashSet<CategoryId> = view.criteria.and_category_ids().collect();
+        Self::section_leave_targets(section, &preserve)
+    }
+
+    /// What leaving `section` unassigns: its structural categories except
+    /// those in `preserve`, plus its explicit on-remove list.
+    fn section_leave_targets(
+        section: &Section,
+        preserve: &HashSet<CategoryId>,
+    ) -> HashSet<CategoryId> {
+        let mut targets = Self::section_structural_targets(section);
         targets.retain(|category_id| !preserve.contains(category_id));
         targets.extend(section.on_remove_unassign.iter().copied());
         targets
@@ -2145,35 +1803,34 @@ impl<'a> Aglet<'a> {
         other_item_id: ItemId,
         kind: ItemLinkKind,
     ) {
-        if !self.debug {
-            return;
+        if self.debug {
+            eprintln!(
+                "[aglet.debug] event={family} kind={kind:?} item={item_id} other={other_item_id}"
+            );
         }
-        eprintln!(
-            "[aglet.debug] event={family} kind={kind:?} item={item_id} other={other_item_id}"
-        );
     }
 
+    /// A descendant of `category_id` that is assigned, when `category_id`
+    /// itself is.
     fn first_assigned_descendant(
         &self,
-        item_id: ItemId,
+        assignments: &HashMap<CategoryId, Assignment>,
         category_id: CategoryId,
     ) -> Result<Option<CategoryId>> {
-        let assignments = self.store.get_assignments_for_item(item_id)?;
         if !assignments.contains_key(&category_id) {
             return Ok(None);
         }
 
         let hierarchy = self.store.get_hierarchy()?;
-        let categories_by_id: HashMap<CategoryId, &Category> = hierarchy
-            .iter()
-            .map(|category| (category.id, category))
-            .collect();
-        let mut stack: Vec<CategoryId> = categories_by_id
-            .get(&category_id)
-            .map(|category| category.children.clone())
-            .unwrap_or_default();
+        let children = |id: CategoryId| {
+            hierarchy
+                .iter()
+                .find(|category| category.id == id)
+                .map(|category| category.children.clone())
+                .unwrap_or_default()
+        };
+        let mut stack = children(category_id);
         let mut visited = HashSet::new();
-
         while let Some(current_id) = stack.pop() {
             if !visited.insert(current_id) {
                 continue;
@@ -2181,11 +1838,8 @@ impl<'a> Aglet<'a> {
             if assignments.contains_key(&current_id) {
                 return Ok(Some(current_id));
             }
-            if let Some(category) = categories_by_id.get(&current_id) {
-                stack.extend(category.children.iter().copied());
-            }
+            stack.extend(children(current_id));
         }
-
         Ok(None)
     }
 
@@ -2197,26 +1851,9 @@ impl<'a> Aglet<'a> {
         }
     }
 
-    fn build_link(&self, item_id: ItemId, other_item_id: ItemId, kind: ItemLinkKind) -> ItemLink {
-        ItemLink {
-            item_id,
-            other_item_id,
-            kind,
-            created_at: Timestamp::now(),
-            origin: Some(origin_const::MANUAL_LINK.to_string()),
-        }
-    }
-
-    fn ensure_item_exists(&self, item_id: ItemId) -> Result<()> {
-        let _ = self.store.get_item(item_id)?;
-        Ok(())
-    }
-
     fn ensure_not_self_link(&self, a: ItemId, b: ItemId, relation: &str) -> Result<()> {
         if a == b {
-            return Err(AgletError::InvalidOperation {
-                message: format!("cannot create self-link for {relation}"),
-            });
+            return Err(invalid(format!("cannot create self-link for {relation}")));
         }
         Ok(())
     }
@@ -2234,11 +1871,9 @@ impl<'a> Aglet<'a> {
                 continue;
             }
             if current == dependent_id {
-                return Err(AgletError::InvalidOperation {
-                    message: format!(
-                        "cannot create depends-on link {dependent_id} -> {dependency_id}: cycle detected"
-                    ),
-                });
+                return Err(invalid(format!(
+                    "cannot create depends-on link {dependent_id} -> {dependency_id}: cycle detected"
+                )));
             }
             stack.extend(self.store.list_dependency_ids_for_item(current)?);
         }
@@ -2246,6 +1881,9 @@ impl<'a> Aglet<'a> {
         Ok(())
     }
 
+    /// Keep the reserved When assignment in step with `when_date`:
+    /// `assignment_override` replaces the row; otherwise a missing row gets
+    /// the default date-parser provenance.
     fn sync_when_assignment(
         &self,
         item_id: ItemId,
@@ -2253,73 +1891,44 @@ impl<'a> Aglet<'a> {
         assignment_override: Option<Assignment>,
     ) -> Result<()> {
         let when_category_id = self.category_id_by_name(RESERVED_CATEGORY_NAME_WHEN)?;
-        let assignments = self.store.get_assignments_for_item(item_id)?;
-
-        match when_date {
-            Some(_) => {
-                if let Some(assignment) = assignment_override {
-                    self.store
-                        .assign_item(item_id, when_category_id, &assignment)?;
-                } else if !assignments.contains_key(&when_category_id) {
-                    self.store.assign_item(
-                        item_id,
-                        when_category_id,
-                        &Self::default_when_assignment(),
-                    )?;
-                }
-            }
-            None => {
-                if assignments.contains_key(&when_category_id) {
-                    self.store.unassign_item(item_id, when_category_id)?;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn default_when_assignment() -> Assignment {
-        Assignment {
-            assigned_at: Timestamp::now(),
-            sticky: true,
-            origin: Some(origin_const::NLP_DATE.to_string()),
-            explanation: AssignmentExplanation::AutoClassified {
-                provider_id: PROVIDER_ID_WHEN_PARSER.to_string(),
-                model: None,
-                rationale: None,
+        let assigned = self
+            .store
+            .get_assignments_for_item(item_id)?
+            .contains_key(&when_category_id);
+        let assignment = match (when_date, assignment_override) {
+            (None, _) if assigned => return self.store.unassign_item(item_id, when_category_id),
+            (Some(_), Some(assignment)) => assignment,
+            (Some(_), None) if !assigned => Assignment {
+                assigned_at: Timestamp::now(),
+                sticky: true,
+                origin: Some(origin_const::NLP_DATE.to_string()),
+                explanation: AssignmentExplanation::AutoClassified {
+                    provider_id: PROVIDER_ID_WHEN_PARSER.to_string(),
+                    model: None,
+                    rationale: None,
+                },
+                numeric_value: None,
             },
-            numeric_value: None,
-        }
-    }
-
-    fn done_category_id(&self) -> Result<CategoryId> {
-        self.category_id_by_name(RESERVED_CATEGORY_NAME_DONE)
-    }
-
-    fn clear_claim_assignment_if_configured(&self, item_id: ItemId) -> Result<()> {
-        if let Some(ResolvedWorkflowConfig {
-            claim_category_id, ..
-        }) = resolve_workflow_config(self.store)?
-        {
-            self.store.unassign_item(item_id, claim_category_id)?;
-        }
-        Ok(())
+            _ => return Ok(()),
+        };
+        self.store
+            .assign_item(item_id, when_category_id, &assignment)
     }
 
     fn item_is_actionable(&self, item_id: ItemId) -> Result<bool> {
-        let categories_by_id: HashMap<CategoryId, Category> = self
-            .store
-            .get_hierarchy()?
-            .into_iter()
-            .map(|category| (category.id, category))
-            .collect();
+        let hierarchy = self.store.get_hierarchy()?;
         let assignments = self.store.get_assignments_for_item(item_id)?;
-        Ok(assignments.keys().any(|category_id| {
-            categories_by_id
-                .get(category_id)
-                .map(|c| c.is_actionable)
-                .unwrap_or(false)
-        }))
+        Ok(hierarchy
+            .iter()
+            .any(|category| category.is_actionable && assignments.contains_key(&category.id)))
+    }
+
+    /// The category's name, or its id when it cannot be loaded.
+    fn category_name(&self, category_id: CategoryId) -> String {
+        self.store
+            .get_category(category_id)
+            .map(|category| category.name)
+            .unwrap_or_else(|_| category_id.to_string())
     }
 
     fn category_id_by_name(&self, category_name: &str) -> Result<CategoryId> {

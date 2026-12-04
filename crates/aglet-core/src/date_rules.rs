@@ -33,16 +33,8 @@ impl EvaluationContext {
         Self { now }
     }
 
-    pub fn now_local(&self) -> DateTime {
-        self.now.datetime()
-    }
-
     pub fn today(&self) -> Date {
         self.now.date()
-    }
-
-    pub fn timezone(&self) -> TimeZone {
-        self.now.time_zone().clone()
     }
 }
 
@@ -100,10 +92,10 @@ pub fn parse_date_value_expr(input: &str) -> Result<DateValueExpr, String> {
 }
 
 pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> String {
+    let source = render_date_source(source);
     match matcher {
         DateMatcher::Compare { op, value } => format!(
-            "{} {} {}",
-            render_date_source(source),
+            "{source} {} {}",
             render_compare_op(*op),
             render_date_value_expr(value)
         ),
@@ -111,21 +103,16 @@ pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> Strin
             (DateValueExpr::TimeToday(time), DateValueExpr::Today)
                 if *time == default_afternoon_start() =>
             {
-                format!("{} this afternoon", render_date_source(source))
+                format!("{source} this afternoon")
             }
-            (DateValueExpr::TimeToday(time), DateValueExpr::Today) => format!(
-                "{} today, after {}",
-                render_date_source(source),
-                render_time(*time)
-            ),
-            (DateValueExpr::Today, DateValueExpr::TimeToday(time)) => format!(
-                "{} today, before {}",
-                render_date_source(source),
-                render_time(*time)
-            ),
+            (DateValueExpr::TimeToday(time), DateValueExpr::Today) => {
+                format!("{source} today, after {}", render_time(*time))
+            }
+            (DateValueExpr::Today, DateValueExpr::TimeToday(time)) => {
+                format!("{source} today, before {}", render_time(*time))
+            }
             _ => format!(
-                "{} from {} through {}",
-                render_date_source(source),
+                "{source} from {} through {}",
                 render_date_value_expr(from),
                 render_date_value_expr(through)
             ),
@@ -179,30 +166,21 @@ pub fn item_matches_date_condition(
     }
 }
 
+/// A date covers its whole day; a datetime only its own instant.
 fn compare_item_value(
     item_value: DateTime,
     op: DateCompareOp,
     value: &DateValueExpr,
     ctx: &EvaluationContext,
 ) -> bool {
-    let resolved = resolve_value(value, ctx);
-    match (op, resolved) {
-        (DateCompareOp::On, ResolvedValue::Date(date)) => {
-            let start = at_midnight(date);
-            let end = start_of_next_day(date);
-            item_value >= start && item_value < end
-        }
-        (DateCompareOp::On, ResolvedValue::DateTime(datetime)) => item_value == datetime,
-        (DateCompareOp::Before, ResolvedValue::Date(date)) => item_value < at_midnight(date),
-        (DateCompareOp::Before, ResolvedValue::DateTime(datetime)) => item_value < datetime,
-        (DateCompareOp::After, ResolvedValue::Date(date)) => item_value >= start_of_next_day(date),
-        (DateCompareOp::After, ResolvedValue::DateTime(datetime)) => item_value > datetime,
-        (DateCompareOp::AtOrBefore, ResolvedValue::Date(date)) => {
-            item_value < start_of_next_day(date)
-        }
-        (DateCompareOp::AtOrBefore, ResolvedValue::DateTime(datetime)) => item_value <= datetime,
-        (DateCompareOp::AtOrAfter, ResolvedValue::Date(date)) => item_value >= at_midnight(date),
-        (DateCompareOp::AtOrAfter, ResolvedValue::DateTime(datetime)) => item_value >= datetime,
+    let at_or_after = || is_at_or_after(item_value, value, ctx);
+    let at_or_before = || is_at_or_before(item_value, value, ctx);
+    match op {
+        DateCompareOp::On => at_or_after() && at_or_before(),
+        DateCompareOp::Before => !at_or_after(),
+        DateCompareOp::After => !at_or_before(),
+        DateCompareOp::AtOrBefore => at_or_before(),
+        DateCompareOp::AtOrAfter => at_or_after(),
     }
 }
 
@@ -212,22 +190,34 @@ fn item_in_range(
     through: &DateValueExpr,
     ctx: &EvaluationContext,
 ) -> bool {
-    let lower_ok = match resolve_value(from, ctx) {
+    is_at_or_after(item_value, from, ctx) && is_at_or_before(item_value, through, ctx)
+}
+
+/// `item_value` is not before the start of `value`'s day or instant.
+fn is_at_or_after(item_value: DateTime, value: &DateValueExpr, ctx: &EvaluationContext) -> bool {
+    match resolve_value(value, ctx) {
         ResolvedValue::Date(date) => item_value >= at_midnight(date),
         ResolvedValue::DateTime(datetime) => item_value >= datetime,
-    };
-    let upper_ok = match resolve_value(through, ctx) {
+    }
+}
+
+/// `item_value` is not after the end of `value`'s day or instant.
+fn is_at_or_before(item_value: DateTime, value: &DateValueExpr, ctx: &EvaluationContext) -> bool {
+    match resolve_value(value, ctx) {
         ResolvedValue::Date(date) => item_value < start_of_next_day(date),
         ResolvedValue::DateTime(datetime) => item_value <= datetime,
-    };
-    lower_ok && upper_ok
+    }
 }
 
 fn item_date_value(item: &Item, source: DateSource, ctx: &EvaluationContext) -> Option<DateTime> {
     match source {
         DateSource::When => item.when_date,
         DateSource::Done => item.done_date,
-        DateSource::Entry => Some(item.created_at.to_zoned(ctx.timezone()).datetime()),
+        DateSource::Entry => Some(
+            item.created_at
+                .to_zoned(ctx.now.time_zone().clone())
+                .datetime(),
+        ),
     }
 }
 
@@ -241,47 +231,25 @@ pub fn resolve_date_value_expr(value: &DateValueExpr, ctx: &EvaluationContext) -
 }
 
 fn resolve_value(value: &DateValueExpr, ctx: &EvaluationContext) -> ResolvedValue {
+    let days_from_today = |days: i64| {
+        let date = ctx.today().checked_add(Span::new().days(days));
+        ResolvedValue::Date(date.expect("relative day should be representable"))
+    };
     match value {
         DateValueExpr::Today => ResolvedValue::Date(ctx.today()),
-        DateValueExpr::Tomorrow => ResolvedValue::Date(
-            ctx.today()
-                .checked_add(Span::new().days(1))
-                .expect("tomorrow should be representable"),
-        ),
-        DateValueExpr::DaysFromToday(days) => ResolvedValue::Date(
-            ctx.today()
-                .checked_add(Span::new().days(i64::from(*days)))
-                .expect("relative future day should be representable"),
-        ),
-        DateValueExpr::DaysAgo(days) => ResolvedValue::Date(
-            ctx.today()
-                .checked_add(Span::new().days(-i64::from(*days)))
-                .expect("relative past day should be representable"),
-        ),
+        DateValueExpr::Tomorrow => days_from_today(1),
+        DateValueExpr::DaysFromToday(days) => days_from_today(i64::from(*days)),
+        DateValueExpr::DaysAgo(days) => days_from_today(-i64::from(*days)),
         DateValueExpr::AbsoluteDate(date) => ResolvedValue::Date(*date),
         DateValueExpr::AbsoluteDateTime(datetime) => ResolvedValue::DateTime(*datetime),
         DateValueExpr::TimeToday(time) => {
-            ResolvedValue::DateTime(datetime_from_date_time(ctx.today(), *time))
+            ResolvedValue::DateTime(ctx.today().at(time.hour(), time.minute(), 0, 0))
         }
     }
 }
 
-fn datetime_from_date_time(date: Date, time: Time) -> DateTime {
-    DateTime::new(
-        date.year(),
-        date.month(),
-        date.day(),
-        time.hour(),
-        time.minute(),
-        0,
-        0,
-    )
-    .expect("combined civil datetime should be representable")
-}
-
 fn at_midnight(date: Date) -> DateTime {
-    DateTime::new(date.year(), date.month(), date.day(), 0, 0, 0, 0)
-        .expect("midnight should be representable")
+    date.at(0, 0, 0, 0)
 }
 
 fn start_of_next_day(date: Date) -> DateTime {
@@ -322,15 +290,9 @@ fn expression_has_explicit_time(input: &str) -> bool {
         || input.contains("midnight")
 }
 
+/// "1:00pm", "12:05am".
 fn render_time(time: Time) -> String {
-    let hour24 = time.hour();
-    let minute = time.minute();
-    let meridiem = if hour24 >= 12 { "pm" } else { "am" };
-    let mut hour12 = hour24 % 12;
-    if hour12 == 0 {
-        hour12 = 12;
-    }
-    format!("{hour12}:{minute:02}{meridiem}")
+    time.strftime("%-I:%M%P").to_string()
 }
 
 fn default_afternoon_start() -> Time {

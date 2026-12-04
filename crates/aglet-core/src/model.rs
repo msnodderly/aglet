@@ -1,9 +1,46 @@
 use jiff::civil::{Date, DateTime, Time};
 use jiff::Timestamp;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
+
+/// Defines a fieldless `Copy` enum plus `next()`, which cycles through the
+/// variants in declaration order, `label()`, the display text given after
+/// each variant's `=>`, and `from_label()`, its case-insensitive inverse.
+macro_rules! cycling_enum {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $($(#[$variant_meta:meta])* $variant:ident => $label:literal,)+
+        }
+    ) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($(#[$variant_meta])* $variant,)+
+        }
+
+        impl $name {
+            const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// The next variant in declaration order, wrapping around.
+            pub fn next(self) -> Self {
+                let index = Self::ALL.iter().position(|v| *v == self).unwrap_or(0);
+                Self::ALL[(index + 1) % Self::ALL.len()]
+            }
+
+            pub fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                }
+            }
+
+            pub fn from_label(label: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.label().eq_ignore_ascii_case(label))
+            }
+        }
+    };
+}
 
 /// Names of the three built-in categories that are always present and cannot
 /// be renamed or deleted.
@@ -57,6 +94,16 @@ pub enum ItemLinkKind {
     DependsOn,
     #[serde(rename = "related")]
     Related,
+}
+
+impl ItemLinkKind {
+    /// The serde name, also the stored `item_links.kind` text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DependsOn => "depends-on",
+            Self::Related => "related",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,73 +164,49 @@ impl RecurrenceRule {
     /// For monthly rules with `day_of_month` exceeding the target month's length,
     /// the date is clamped to the last day of that month.
     pub fn next_date(&self, anchor: jiff::civil::DateTime) -> jiff::civil::DateTime {
-        use jiff::civil::Date;
+        use jiff::civil::Weekday;
+        use RecurrenceFrequency::*;
 
+        // Monthly and yearly rules advance from the 1st of the month so
+        // month arithmetic never overflows, then pick the day.
+        let start = match self.frequency {
+            Daily | Weekly => anchor.date(),
+            Monthly => anchor.date().first_of_month(),
+            Yearly => {
+                let month = self.month.unwrap_or(anchor.month() as u8);
+                Date::new(anchor.year(), month as i8, 1).expect("valid yearly month")
+            }
+        };
+        let base = crate::dates::advance(start, self.frequency, self.interval)
+            .expect("recurrence advance overflow");
+        let shift = |days: i64| {
+            let date = base.checked_add(jiff::Span::new().days(days));
+            date.expect("weekday adjust overflow")
+                .to_datetime(anchor.time())
+        };
         match self.frequency {
-            RecurrenceFrequency::Daily => {
-                let span = jiff::Span::new().days(i64::from(self.interval));
-                let mut next = anchor.checked_add(span).expect("daily advance overflow");
-                if self.weekdays_only == Some(true) {
-                    use jiff::civil::Weekday;
-                    loop {
-                        match next.date().weekday() {
-                            Weekday::Saturday => {
-                                next = next
-                                    .checked_add(jiff::Span::new().days(2))
-                                    .expect("weekday skip overflow");
-                            }
-                            Weekday::Sunday => {
-                                next = next
-                                    .checked_add(jiff::Span::new().days(1))
-                                    .expect("weekday skip overflow");
-                            }
-                            _ => break,
-                        }
-                    }
-                }
-                next
+            Daily => {
+                // A weekdays-only rule rolls a weekend date forward to Monday.
+                let skip = match base.weekday() {
+                    Weekday::Saturday if self.weekdays_only == Some(true) => 2,
+                    Weekday::Sunday if self.weekdays_only == Some(true) => 1,
+                    _ => 0,
+                };
+                shift(skip)
             }
-            RecurrenceFrequency::Weekly => {
-                let target_wd = self
-                    .weekday
-                    .map(weekday_from_u8)
-                    .unwrap_or_else(|| anchor.date().weekday());
-                let base = anchor
-                    .checked_add(jiff::Span::new().weeks(i64::from(self.interval)))
-                    .expect("weekly advance overflow");
-                // Adjust to target weekday within the same week
-                let current_wd = base.date().weekday();
-                let diff = (target_wd.to_monday_zero_offset() as i64)
-                    - (current_wd.to_monday_zero_offset() as i64);
-                base.checked_add(jiff::Span::new().days(diff))
-                    .expect("weekday adjust overflow")
-            }
-            RecurrenceFrequency::Monthly => {
-                let target_day = self.day_of_month.unwrap_or(anchor.date().day() as u8);
-                // Advance from the 1st so month arithmetic never overflows,
-                // then clamp the target day to the month's length.
-                let base = anchor
-                    .date()
-                    .first_of_month()
-                    .checked_add(jiff::Span::new().months(i64::from(self.interval)))
-                    .expect("monthly advance overflow");
-                let day = target_day.min(base.days_in_month() as u8);
-                let date =
-                    Date::new(base.year(), base.month(), day as i8).expect("valid monthly date");
-                date.at(anchor.hour(), anchor.minute(), anchor.second(), 0)
-            }
-            RecurrenceFrequency::Yearly => {
-                let target_month = self.month.unwrap_or(anchor.date().month() as u8);
-                let target_day = self.day_of_month.unwrap_or(anchor.date().day() as u8);
-                let base = Date::new(
-                    anchor.date().year() + self.interval as i16,
-                    target_month as i8,
-                    1,
+            Weekly => {
+                // Adjust to the target weekday within the same week.
+                let target_wd = self.weekday.map_or(anchor.weekday(), weekday_from_u8);
+                shift(
+                    i64::from(target_wd.to_monday_zero_offset())
+                        - i64::from(base.weekday().to_monday_zero_offset()),
                 )
-                .expect("valid yearly month");
+            }
+            Monthly | Yearly => {
+                // The target day, clamped to the month's length.
+                let target_day = self.day_of_month.unwrap_or(anchor.day() as u8);
                 let day = target_day.min(base.days_in_month() as u8);
-                let date =
-                    Date::new(base.year(), base.month(), day as i8).expect("valid yearly date");
+                let date = Date::new(base.year(), base.month(), day as i8).expect("valid date");
                 date.at(anchor.hour(), anchor.minute(), anchor.second(), 0)
             }
         }
@@ -198,15 +221,11 @@ impl RecurrenceRule {
             RecurrenceFrequency::Daily if self.interval == 1 => "daily".to_string(),
             RecurrenceFrequency::Daily => format!("every {} days", self.interval),
             RecurrenceFrequency::Weekly if self.interval == 1 => match self.weekday {
-                Some(wd) => format!("every {}", weekday_name(weekday_from_u8(wd))),
+                Some(wd) => format!("every {}", weekday_name(wd)),
                 None => "weekly".to_string(),
             },
             RecurrenceFrequency::Weekly => match self.weekday {
-                Some(wd) => format!(
-                    "every {} weeks on {}",
-                    self.interval,
-                    weekday_name(weekday_from_u8(wd))
-                ),
+                Some(wd) => format!("every {} weeks on {}", self.interval, weekday_name(wd)),
                 None => format!("every {} weeks", self.interval),
             },
             RecurrenceFrequency::Monthly if self.interval == 1 => match self.day_of_month {
@@ -246,34 +265,19 @@ pub fn weekday_to_u8(wd: jiff::civil::Weekday) -> u8 {
     wd.to_monday_one_offset() as u8
 }
 
-pub(crate) fn weekday_name(wd: jiff::civil::Weekday) -> &'static str {
-    match wd {
-        jiff::civil::Weekday::Monday => "Monday",
-        jiff::civil::Weekday::Tuesday => "Tuesday",
-        jiff::civil::Weekday::Wednesday => "Wednesday",
-        jiff::civil::Weekday::Thursday => "Thursday",
-        jiff::civil::Weekday::Friday => "Friday",
-        jiff::civil::Weekday::Saturday => "Saturday",
-        jiff::civil::Weekday::Sunday => "Sunday",
-    }
+/// English name of weekday `n` (1=Mon .. 7=Sun); January 1-7, 2024 ran
+/// Monday to Sunday.
+fn weekday_name(n: u8) -> String {
+    let day = weekday_from_u8(n).to_monday_one_offset();
+    jiff::civil::date(2024, 1, day).strftime("%A").to_string()
 }
 
-pub(crate) fn month_name(m: u8) -> &'static str {
-    match m {
-        1 => "January",
-        2 => "February",
-        3 => "March",
-        4 => "April",
-        5 => "May",
-        6 => "June",
-        7 => "July",
-        8 => "August",
-        9 => "September",
-        10 => "October",
-        11 => "November",
-        12 => "December",
-        _ => "???",
-    }
+/// English name of month `m`, or `"???"` outside 1-12.
+fn month_name(m: u8) -> String {
+    i8::try_from(m)
+        .ok()
+        .and_then(|m| Date::new(2000, m, 1).ok())
+        .map_or("???".to_string(), |date| date.strftime("%B").to_string())
 }
 
 fn ordinal(n: u8) -> String {
@@ -365,6 +369,16 @@ pub enum AssignmentSource {
 pub enum TextMatchSource {
     CategoryName,
     AlsoMatch,
+}
+
+impl TextMatchSource {
+    /// What matched, as used in explanation summaries.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::CategoryName => "category name",
+            Self::AlsoMatch => "alias",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,51 +515,20 @@ impl AssignmentExplanation {
                 matched_term,
                 matched_source,
                 ..
-            } => match matched_source {
-                TextMatchSource::CategoryName => {
-                    format!("Matched category name \"{matched_term}\"")
-                }
-                TextMatchSource::AlsoMatch => format!("Matched alias \"{matched_term}\""),
-            },
-            Self::ProfileCondition {
-                owner_category_name,
-                condition_index,
-                rendered_rule,
-            } => format!(
-                "Derived from profile rule {} on {}: {}",
-                condition_index + 1,
-                owner_category_name,
-                rendered_rule
-            ),
-            Self::DateCondition {
-                owner_category_name,
-                condition_index,
-                rendered_rule,
-            } => format!(
-                "Derived from date rule {} on {}: {}",
-                condition_index + 1,
-                owner_category_name,
-                rendered_rule
-            ),
-            Self::NumericCondition {
-                owner_category_name,
-                condition_index,
-                rendered_rule,
-            } => format!(
-                "Derived from numeric rule {} on {}: {}",
-                condition_index + 1,
-                owner_category_name,
-                rendered_rule
-            ),
+            } => format!("Matched {} \"{matched_term}\"", matched_source.noun()),
+            Self::ProfileCondition { .. }
+            | Self::DateCondition { .. }
+            | Self::NumericCondition { .. } => {
+                let (kind, owner, index, rule) = self.single_rule().expect("rule variant");
+                let kind = kind.to_lowercase();
+                format!("Derived from {kind} rule {} on {owner}: {rule}", index + 1)
+            }
             Self::ConditionGroup {
                 owner_category_name,
                 match_mode,
                 rendered_rules,
             } => {
-                let mode = match match_mode {
-                    ConditionMatchMode::Any => "ANY",
-                    ConditionMatchMode::All => "ALL",
-                };
+                let mode = match_mode.label().to_uppercase();
                 if rendered_rules.is_empty() {
                     format!("Derived from {mode} rules on {owner_category_name}")
                 } else {
@@ -598,41 +581,16 @@ impl AssignmentExplanation {
                 matched_term,
                 matched_source,
                 ..
-            } => match matched_source {
-                TextMatchSource::CategoryName => {
-                    format!("Text no longer matched category name \"{matched_term}\"")
-                }
-                TextMatchSource::AlsoMatch => {
-                    format!("Text no longer matched alias \"{matched_term}\"")
-                }
-            },
-            Self::ProfileCondition {
-                owner_category_name,
-                condition_index,
-                ..
             } => format!(
-                "Profile rule {} on {} no longer matched",
-                condition_index + 1,
-                owner_category_name
+                "Text no longer matched {} \"{matched_term}\"",
+                matched_source.noun()
             ),
-            Self::DateCondition {
-                owner_category_name,
-                condition_index,
-                ..
-            } => format!(
-                "Date rule {} on {} no longer matched",
-                condition_index + 1,
-                owner_category_name
-            ),
-            Self::NumericCondition {
-                owner_category_name,
-                condition_index,
-                ..
-            } => format!(
-                "Numeric rule {} on {} no longer matched",
-                condition_index + 1,
-                owner_category_name
-            ),
+            Self::ProfileCondition { .. }
+            | Self::DateCondition { .. }
+            | Self::NumericCondition { .. } => {
+                let (kind, owner, index, _) = self.single_rule().expect("rule variant");
+                format!("{kind} rule {} on {owner} no longer matched", index + 1)
+            }
             Self::ConditionGroup {
                 owner_category_name,
                 match_mode,
@@ -673,6 +631,41 @@ impl AssignmentExplanation {
             }
             Self::Legacy { source } => format!("{source:?} assignment was removed"),
         }
+    }
+
+    /// `(kind, owner category, condition index, rendered rule)` for the
+    /// single-rule variants (`ProfileCondition`, `DateCondition`,
+    /// `NumericCondition`), which share one shape; kind is capitalized.
+    fn single_rule(&self) -> Option<(&'static str, &str, usize, &str)> {
+        let (kind, owner, index, rule) = match self {
+            Self::ProfileCondition {
+                owner_category_name,
+                condition_index,
+                rendered_rule,
+            } => (
+                "Profile",
+                owner_category_name,
+                condition_index,
+                rendered_rule,
+            ),
+            Self::DateCondition {
+                owner_category_name,
+                condition_index,
+                rendered_rule,
+            } => ("Date", owner_category_name, condition_index, rendered_rule),
+            Self::NumericCondition {
+                owner_category_name,
+                condition_index,
+                rendered_rule,
+            } => (
+                "Numeric",
+                owner_category_name,
+                condition_index,
+                rendered_rule,
+            ),
+            _ => return None,
+        };
+        Some((kind, owner, *index, rule))
     }
 }
 
@@ -744,18 +737,24 @@ const fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum CategoryValueKind {
-    #[default]
-    Tag,
-    Numeric,
+cycling_enum! {
+    /// Labels are also the stored `value_kind` text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum CategoryValueKind {
+        #[default]
+        Tag => "Tag",
+        Numeric => "Numeric",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum ConditionMatchMode {
-    #[default]
-    Any,
-    All,
+cycling_enum! {
+    /// Labels are also the stored `condition_match_mode` text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum ConditionMatchMode {
+        #[default]
+        Any => "Any",
+        All => "All",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -829,28 +828,12 @@ impl Condition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DateSource {
-    When,
-    Entry,
-    Done,
-}
-
-impl DateSource {
-    pub fn next(self) -> Self {
-        match self {
-            Self::When => Self::Entry,
-            Self::Entry => Self::Done,
-            Self::Done => Self::When,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::When => "When",
-            Self::Entry => "Entry",
-            Self::Done => "Done",
-        }
+cycling_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum DateSource {
+        When => "When",
+        Entry => "Entry",
+        Done => "Done",
     }
 }
 
@@ -946,9 +929,7 @@ impl Action {
     pub fn category_targets(&self) -> Option<&HashSet<CategoryId>> {
         match self {
             Self::Assign { targets } | Self::Remove { targets } => Some(targets),
-            Self::AssignNumeric { .. } | Self::SetWhen { .. } | Self::MarkDone | Self::Delete => {
-                None
-            }
+            _ => None,
         }
     }
 }
@@ -994,64 +975,26 @@ pub enum SectionFlow {
 
 // ── Datebook view types ─────────────────────────────────────────────
 
-/// The total time span shown in a datebook view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DatebookPeriod {
-    Day,
-    Week,
-    Month,
-    Quarter,
-    Year,
-}
-
-impl DatebookPeriod {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Day => Self::Week,
-            Self::Week => Self::Month,
-            Self::Month => Self::Quarter,
-            Self::Quarter => Self::Year,
-            Self::Year => Self::Day,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Day => "Day",
-            Self::Week => "Week",
-            Self::Month => "Month",
-            Self::Quarter => "Quarter",
-            Self::Year => "Year",
-        }
+cycling_enum! {
+    /// The total time span shown in a datebook view.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum DatebookPeriod {
+        Day => "Day",
+        Week => "Week",
+        Month => "Month",
+        Quarter => "Quarter",
+        Year => "Year",
     }
 }
 
-/// The granularity of each auto-generated section within the period.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DatebookInterval {
-    Hourly,
-    Daily,
-    Weekly,
-    Monthly,
-}
-
-impl DatebookInterval {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Hourly => Self::Daily,
-            Self::Daily => Self::Weekly,
-            Self::Weekly => Self::Monthly,
-            Self::Monthly => Self::Hourly,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Hourly => "Hourly",
-            Self::Daily => "Daily",
-            Self::Weekly => "Weekly",
-            Self::Monthly => "Monthly",
-        }
+cycling_enum! {
+    /// The granularity of each auto-generated section within the period.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum DatebookInterval {
+        Hourly => "Hourly",
+        Daily => "Daily",
+        Weekly => "Weekly",
+        Monthly => "Monthly",
     }
 }
 
@@ -1090,36 +1033,20 @@ impl DatebookAnchor {
     }
 }
 
-/// Controls how empty sections are displayed on the board.
-///
-/// Defined as a standalone enum so it can later be promoted to a view-level
-/// setting without restructuring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum EmptySections {
-    /// All sections rendered with equal space (default).
-    #[default]
-    Show,
-    /// Empty sections collapse to a single header line.
-    Collapse,
-    /// Empty sections are hidden entirely.
-    Hide,
-}
-
-impl EmptySections {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Show => Self::Collapse,
-            Self::Collapse => Self::Hide,
-            Self::Hide => Self::Show,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Show => "Show all",
-            Self::Collapse => "Collapse",
-            Self::Hide => "Hide",
-        }
+cycling_enum! {
+    /// Controls how empty sections are displayed on the board.
+    ///
+    /// Defined as a standalone enum so it can later be promoted to a view-level
+    /// setting without restructuring.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum EmptySections {
+        /// All sections rendered with equal space (default).
+        #[default]
+        Show => "Show all",
+        /// Empty sections collapse to a single header line.
+        Collapse => "Collapse",
+        /// Empty sections are hidden entirely.
+        Hide => "Hide",
     }
 }
 
@@ -1145,25 +1072,15 @@ pub struct DatebookConfig {
 impl DatebookConfig {
     /// Validate that the interval is finer than the period.
     pub fn is_valid(&self) -> bool {
-        match self.period {
-            DatebookPeriod::Day => matches!(self.interval, DatebookInterval::Hourly),
-            DatebookPeriod::Week => matches!(
-                self.interval,
-                DatebookInterval::Hourly | DatebookInterval::Daily
-            ),
-            DatebookPeriod::Month => matches!(
-                self.interval,
-                DatebookInterval::Daily | DatebookInterval::Weekly
-            ),
-            DatebookPeriod::Quarter => matches!(
-                self.interval,
-                DatebookInterval::Weekly | DatebookInterval::Monthly
-            ),
-            DatebookPeriod::Year => matches!(
-                self.interval,
-                DatebookInterval::Weekly | DatebookInterval::Monthly
-            ),
-        }
+        use DatebookInterval as I;
+        use DatebookPeriod as P;
+        matches!(
+            (self.period, self.interval),
+            (P::Day, I::Hourly)
+                | (P::Week, I::Hourly | I::Daily)
+                | (P::Month, I::Daily | I::Weekly)
+                | (P::Quarter | P::Year, I::Weekly | I::Monthly)
+        )
     }
 }
 
@@ -1183,7 +1100,7 @@ impl Default for DatebookConfig {
 
 // ── Section ─────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Section {
     pub title: String,
     pub criteria: Query,
@@ -1205,40 +1122,17 @@ pub enum ColumnKind {
     Standard,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SummaryFn {
-    #[default]
-    None,
-    Sum,
-    Avg,
-    Min,
-    Max,
-    Count,
-}
-
-impl SummaryFn {
-    /// Cycle to the next summary function variant.
-    pub fn next(self) -> Self {
-        match self {
-            Self::None => Self::Sum,
-            Self::Sum => Self::Avg,
-            Self::Avg => Self::Min,
-            Self::Min => Self::Max,
-            Self::Max => Self::Count,
-            Self::Count => Self::None,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Sum => "sum",
-            Self::Avg => "avg",
-            Self::Min => "min",
-            Self::Max => "max",
-            Self::Count => "count",
-        }
+cycling_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SummaryFn {
+        #[default]
+        None => "none",
+        Sum => "sum",
+        Avg => "avg",
+        Min => "min",
+        Max => "max",
+        Count => "count",
     }
 }
 
@@ -1265,7 +1159,10 @@ pub struct Criterion {
     pub category_id: CategoryId,
 }
 
-#[derive(Debug, Clone, Default)]
+/// Serializes in the `criteria` format; deserializes that or the old
+/// include/exclude format (see [`RawQuery`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "RawQuery")]
 pub struct Query {
     pub criteria: Vec<Criterion>,
     pub virtual_include: HashSet<WhenBucket>,
@@ -1274,28 +1171,27 @@ pub struct Query {
 }
 
 impl Query {
-    /// Iterator over And-mode category IDs.
-    pub fn and_category_ids(&self) -> impl Iterator<Item = CategoryId> + '_ {
+    /// Iterator over the category IDs of criteria in `mode`.
+    fn category_ids(&self, mode: CriterionMode) -> impl Iterator<Item = CategoryId> + '_ {
         self.criteria
             .iter()
-            .filter(|c| c.mode == CriterionMode::And)
+            .filter(move |c| c.mode == mode)
             .map(|c| c.category_id)
+    }
+
+    /// Iterator over And-mode category IDs.
+    pub fn and_category_ids(&self) -> impl Iterator<Item = CategoryId> + '_ {
+        self.category_ids(CriterionMode::And)
     }
 
     /// Iterator over Not-mode category IDs.
     pub fn not_category_ids(&self) -> impl Iterator<Item = CategoryId> + '_ {
-        self.criteria
-            .iter()
-            .filter(|c| c.mode == CriterionMode::Not)
-            .map(|c| c.category_id)
+        self.category_ids(CriterionMode::Not)
     }
 
     /// Iterator over Or-mode category IDs.
     pub fn or_category_ids(&self) -> impl Iterator<Item = CategoryId> + '_ {
-        self.criteria
-            .iter()
-            .filter(|c| c.mode == CriterionMode::Or)
-            .map(|c| c.category_id)
+        self.category_ids(CriterionMode::Or)
     }
 
     /// Add or replace a criterion for the given category ID. No duplicate cat_ids.
@@ -1334,23 +1230,18 @@ impl Query {
     ///   - "Work, not in Delegated" (AND + NOT)
     ///   - "Mom or Dad" (multiple OR)
     pub fn format_trigger(&self, resolve: &impl Fn(CategoryId) -> String) -> String {
-        let and_names: Vec<String> = self.and_category_ids().map(&resolve).collect();
-        let not_names: Vec<String> = self.not_category_ids().map(&resolve).collect();
-        let or_names: Vec<String> = self.or_category_ids().map(&resolve).collect();
-
-        let mut parts = Vec::new();
-
-        if !and_names.is_empty() {
-            parts.push(and_names.join(" + "));
-        }
-        if !or_names.is_empty() {
-            parts.push(or_names.join(" or "));
-        }
-        if !not_names.is_empty() {
-            let not_part = format!("not in {}", not_names.join(", "));
-            parts.push(not_part);
-        }
-
+        let groups = [
+            (CriterionMode::And, "", " + "),
+            (CriterionMode::Or, "", " or "),
+            (CriterionMode::Not, "not in ", ", "),
+        ];
+        let parts: Vec<String> = groups
+            .into_iter()
+            .filter_map(|(mode, prefix, separator)| {
+                let names: Vec<String> = self.category_ids(mode).map(resolve).collect();
+                (!names.is_empty()).then(|| format!("{prefix}{}", names.join(separator)))
+            })
+            .collect();
         if parts.is_empty() {
             "(empty)".to_string()
         } else {
@@ -1359,82 +1250,52 @@ impl Query {
     }
 }
 
-// Custom serde for Query: serializes the new `criteria` format, but can
-// deserialize both the old format (include/exclude HashSets) and the new one.
-
-impl Serialize for Query {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct NewFormat<'a> {
-            criteria: &'a Vec<Criterion>,
-            virtual_include: &'a HashSet<WhenBucket>,
-            virtual_exclude: &'a HashSet<WhenBucket>,
-            text_search: &'a Option<String>,
-        }
-
-        NewFormat {
-            criteria: &self.criteria,
-            virtual_include: &self.virtual_include,
-            virtual_exclude: &self.virtual_exclude,
-            text_search: &self.text_search,
-        }
-        .serialize(serializer)
-    }
+/// Stored query JSON in either the current `criteria` format or the old
+/// format with `include`/`exclude` category sets.
+#[derive(Deserialize)]
+struct RawQuery {
+    // New format field
+    #[serde(default)]
+    criteria: Option<Vec<Criterion>>,
+    // Old format fields
+    #[serde(default)]
+    include: Option<HashSet<CategoryId>>,
+    #[serde(default)]
+    exclude: Option<HashSet<CategoryId>>,
+    // Common fields
+    #[serde(default)]
+    virtual_include: HashSet<WhenBucket>,
+    #[serde(default)]
+    virtual_exclude: HashSet<WhenBucket>,
+    #[serde(default)]
+    text_search: Option<String>,
 }
 
-impl<'de> Deserialize<'de> for Query {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct RawQuery {
-            // New format field
-            #[serde(default)]
-            criteria: Option<Vec<Criterion>>,
-            // Old format fields
-            #[serde(default)]
-            include: Option<HashSet<CategoryId>>,
-            #[serde(default)]
-            exclude: Option<HashSet<CategoryId>>,
-            // Common fields
-            #[serde(default)]
-            virtual_include: HashSet<WhenBucket>,
-            #[serde(default)]
-            virtual_exclude: HashSet<WhenBucket>,
-            #[serde(default)]
-            text_search: Option<String>,
-        }
-
-        let raw = RawQuery::deserialize(deserializer)?;
-
-        let criteria = if let Some(criteria) = raw.criteria {
-            criteria
-        } else {
-            // Migrate from old format
-            let mut migrated = Vec::new();
-            if let Some(include) = raw.include {
-                for id in include {
-                    migrated.push(Criterion {
-                        mode: CriterionMode::And,
-                        category_id: id,
-                    });
-                }
-            }
-            if let Some(exclude) = raw.exclude {
-                for id in exclude {
-                    migrated.push(Criterion {
-                        mode: CriterionMode::Not,
-                        category_id: id,
-                    });
-                }
-            }
-            migrated
-        };
-
-        Ok(Query {
+impl From<RawQuery> for Query {
+    fn from(raw: RawQuery) -> Self {
+        // Migrate the old format: include -> And, exclude -> Not.
+        let criteria = raw.criteria.unwrap_or_else(|| {
+            let include = raw
+                .include
+                .into_iter()
+                .flatten()
+                .map(|id| (CriterionMode::And, id));
+            let exclude = raw
+                .exclude
+                .into_iter()
+                .flatten()
+                .map(|id| (CriterionMode::Not, id));
+            include
+                .chain(exclude)
+                .map(|(mode, category_id)| Criterion { mode, category_id })
+                .collect()
+        });
+        Query {
             criteria,
             virtual_include: raw.virtual_include,
             virtual_exclude: raw.virtual_exclude,
             text_search: raw.text_search,
-        })
+        }
     }
 }
 
@@ -1483,6 +1344,15 @@ impl Item {
             recurrence_rule: None,
             recurrence_series_id: None,
             recurrence_parent_item_id: None,
+        }
+    }
+
+    /// `"done"` or `"open"`, the status word every item rendering shows.
+    pub fn status_label(&self) -> &'static str {
+        if self.is_done {
+            "done"
+        } else {
+            "open"
         }
     }
 }

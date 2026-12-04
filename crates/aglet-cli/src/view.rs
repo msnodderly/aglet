@@ -28,7 +28,6 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 );
             }
             println!("hint: use `aglet view show \"<name>\"` to see view contents");
-            Ok(())
         }
         ViewCommand::Show {
             name,
@@ -49,46 +48,27 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                             .into(),
                     );
                 }
-                let (view, items, categories, category_names, blocked_item_ids) =
-                    ready_queue_data(store)?;
-                let sort_keys = parse_sort_specs(&sort, &categories)?;
-                print_items_for_view(
-                    &view,
-                    &items,
-                    &categories,
-                    &category_names,
-                    &sort_keys,
-                    format,
-                    &blocked_item_ids,
-                    TableStyle::Verbose,
-                )?;
-            } else {
-                let categories = store.get_hierarchy()?;
-                let category_names = category_name_map(&categories);
-                let all_items = store.list_items()?;
-                let blocked_item_ids = blocked_item_ids(store, &all_items)?;
-                let mut items = all_items;
-                if let Some(filter) = dependency_state_filter_from_flags(blocked, not_blocked) {
-                    retain_items_by_dependency_state(
-                        store,
-                        &mut items,
-                        filter == DependencyStateFilter::Blocked,
-                    )?;
-                }
-                let view = view_by_name(store, &name)?;
-                let sort_keys = parse_sort_specs(&sort, &categories)?;
-                print_items_for_view(
-                    &view,
-                    &items,
-                    &categories,
-                    &category_names,
-                    &sort_keys,
-                    format,
-                    &blocked_item_ids,
-                    TableStyle::Verbose,
-                )?;
+                return cmd_ready(store, sort, format);
             }
-            Ok(())
+            let categories = store.get_hierarchy()?;
+            let category_names = category_name_map(&categories);
+            let mut items = store.list_items()?;
+            let blocked_item_ids = blocked_item_ids(store, &items)?;
+            if let Some(blocked) = dependency_state_filter_from_flags(blocked, not_blocked) {
+                retain_items_by_dependency_state(store, &mut items, blocked)?;
+            }
+            let view = view_by_name(store, &name)?;
+            let sort_keys = parse_sort_specs(&sort, &categories)?;
+            print_items_for_view(
+                &view,
+                &items,
+                &categories,
+                &category_names,
+                &sort_keys,
+                format,
+                &blocked_item_ids,
+                TableStyle::Verbose,
+            )?;
         }
         ViewCommand::Create {
             name,
@@ -104,31 +84,22 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             view.hide_dependent_items = hide_dependent_items;
             view.criteria =
                 query_from_category_names(&categories, &include, &or_include, &exclude)?;
-
             store.create_view(&view)?;
             println!("created view {}", view.name);
-            Ok(())
         }
         ViewCommand::Edit {
             name,
             hide_unmatched,
             hide_dependent_items,
         } => {
-            if name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
-                return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
-            }
+            ensure_not_ready_queue(&name)?;
             let mut view = view_by_name(store, &name)?;
-            let mut changed = false;
+            let before = (view.show_unmatched, view.hide_dependent_items);
             if let Some(hide_unmatched) = hide_unmatched {
-                let next_show_unmatched = !hide_unmatched;
-                changed = changed || view.show_unmatched != next_show_unmatched;
-                view.show_unmatched = next_show_unmatched;
+                view.show_unmatched = !hide_unmatched;
             }
-            if let Some(hide_dependent_items) = hide_dependent_items {
-                changed = changed || view.hide_dependent_items != hide_dependent_items;
-                view.hide_dependent_items = hide_dependent_items;
-            }
-            if !changed {
+            view.hide_dependent_items = hide_dependent_items.unwrap_or(view.hide_dependent_items);
+            if before == (view.show_unmatched, view.hide_dependent_items) {
                 return Err(
                     "no editable view changes requested (pass --hide-unmatched and/or --hide-dependent-items)"
                         .into(),
@@ -136,38 +107,27 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             }
             store.update_view(&view)?;
             println!("updated view {}", view.name);
-            Ok(())
         }
         ViewCommand::Clone {
             source_name,
             new_name,
         } => {
-            if source_name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
-                return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
-            }
+            ensure_not_ready_queue(&source_name)?;
             let source = view_by_name(store, &source_name)?;
             let cloned = store.clone_view(source.id, new_name)?;
             println!("cloned view {} -> {}", source_name, cloned.name);
-            Ok(())
         }
         ViewCommand::Rename { name, new_name } => {
-            if name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
-                return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
-            }
+            ensure_not_ready_queue(&name)?;
             let mut view = view_by_name(store, &name)?;
             view.name = new_name.clone();
             store.update_view(&view)?;
-            println!("renamed view {} -> {}", name, new_name);
-            Ok(())
+            println!("renamed view {name} -> {new_name}");
         }
         ViewCommand::Delete { name } => {
-            if name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
-                return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
-            }
-            let view = view_by_name(store, &name)?;
-            store.delete_view(view.id)?;
-            println!("deleted view {}", name);
-            Ok(())
+            ensure_not_ready_queue(&name)?;
+            store.delete_view(view_by_name(store, &name)?.id)?;
+            println!("deleted view {name}");
         }
         ViewCommand::SetSummary {
             name,
@@ -175,47 +135,25 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             column,
             func,
         } => {
-            let mut view = view_by_name(store, &name)?;
-            ensure_mutable_view(&view)?;
-            let num_sections = view.sections.len();
-            if section >= num_sections {
-                return Err(format!(
-                    "section index {} out of range (view has {} sections)",
-                    section, num_sections
-                )
-                .into());
-            }
+            let mut view = mutable_view_by_name(store, &name)?;
+            let category_names = category_name_map(&store.get_hierarchy()?);
             let col_lower = column.to_lowercase();
-            let category_names: HashMap<CategoryId, String> = store
-                .get_hierarchy()?
-                .into_iter()
-                .map(|c| (c.id, c.name))
-                .collect();
-            let col_idx = view.sections[section]
+            let column_ref = section_mut(&mut view, section)?
                 .columns
-                .iter()
-                .position(|c| {
-                    category_names
-                        .get(&c.heading)
-                        .map(|n| n.to_lowercase() == col_lower)
-                        .unwrap_or(false)
+                .iter_mut()
+                .find(|c| {
+                    let name = category_names.get(&c.heading);
+                    name.is_some_and(|name| name.to_lowercase() == col_lower)
                 })
-                .ok_or_else(|| format!("column '{}' not found in section {}", column, section))?;
-            let heading_id = view.sections[section].columns[col_idx].heading;
-            view.sections[section].columns[col_idx].summary_fn = Some(func.to_model());
+                .ok_or_else(|| format!("column '{column}' not found in section {section}"))?;
+            column_ref.summary_fn = Some(func.into_model());
+            let col_name = &category_names[&column_ref.heading];
             store.update_view(&view)?;
-            let col_name = category_names
-                .get(&heading_id)
-                .cloned()
-                .unwrap_or_else(|| "?".to_string());
             println!(
-                "set summary on view '{}' section {} column '{}' to {}",
+                "set summary on view '{}' section {section} column '{col_name}' to {}",
                 view.name,
-                section,
-                col_name,
-                func.to_model().label()
+                func.into_model().label()
             );
-            Ok(())
         }
         ViewCommand::Section { command } => match command {
             ViewSectionCommand::Add {
@@ -227,50 +165,27 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 show_children,
             } => {
                 let categories = store.get_hierarchy()?;
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                let section = Section {
-                    title,
+                let mut view = mutable_view_by_name(store, &name)?;
+                view.sections.push(Section {
+                    title: title.clone(),
                     criteria: query_from_category_names(
                         &categories,
                         &include,
                         &or_include,
                         &exclude,
                     )?,
-                    columns: Vec::new(),
-                    item_column_index: 0,
-                    on_insert_assign: HashSet::new(),
-                    on_remove_unassign: HashSet::new(),
                     show_children,
-                    board_display_mode_override: None,
-                };
-                view.sections.push(section);
+                    ..Section::default()
+                });
                 store.update_view(&view)?;
-                println!(
-                    "added section {} to view {}",
-                    view.sections
-                        .last()
-                        .map(|section| section.title.as_str())
-                        .unwrap_or("?"),
-                    view.name
-                );
-                Ok(())
+                println!("added section {title} to view {}", view.name);
             }
             ViewSectionCommand::Remove { name, section } => {
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                if section >= view.sections.len() {
-                    return Err(format!(
-                        "section index {} out of range (view has {} sections)",
-                        section,
-                        view.sections.len()
-                    )
-                    .into());
-                }
+                let mut view = mutable_view_by_name(store, &name)?;
+                section_mut(&mut view, section)?;
                 let removed = view.sections.remove(section);
                 store.update_view(&view)?;
                 println!("removed section {} from view {}", removed.title, view.name);
-                Ok(())
             }
             ViewSectionCommand::Update {
                 name,
@@ -283,8 +198,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 show_children,
             } => {
                 let categories = store.get_hierarchy()?;
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
+                let mut view = mutable_view_by_name(store, &name)?;
                 let has_criteria_flags = clear_criteria
                     || !include.is_empty()
                     || !or_include.is_empty()
@@ -297,133 +211,112 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                     section_ref.criteria =
                         query_from_category_names(&categories, &include, &or_include, &exclude)?;
                 }
-                if let Some(show_children) = show_children {
-                    section_ref.show_children = show_children;
-                }
+                section_ref.show_children = show_children.unwrap_or(section_ref.show_children);
                 store.update_view(&view)?;
-                println!("updated section {} in view {}", section, view.name);
-                Ok(())
+                println!("updated section {section} in view {}", view.name);
             }
         },
-        ViewCommand::Column { command } => match command {
-            ViewColumnCommand::Add {
-                name,
-                section,
-                column,
-                kind,
-                width,
-                summary,
-            } => {
-                let categories = store.get_hierarchy()?;
-                let category_names = category_name_map(&categories);
-                let heading = category_id_by_name(&categories, &column)?;
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                let section_ref = section_mut(&mut view, section)?;
-                let default_kind = if column.eq_ignore_ascii_case("When") {
-                    CliColumnKind::When
-                } else {
-                    CliColumnKind::Standard
-                };
-                let _ = &category_names;
-                section_ref.columns.push(Column {
-                    kind: kind.unwrap_or(default_kind).to_model(),
-                    heading,
-                    width: width.unwrap_or(12),
-                    summary_fn: summary.map(CliSummaryFn::to_model),
-                });
-                store.update_view(&view)?;
-                println!(
-                    "added column {} to view {} section {}",
-                    column, view.name, section
-                );
-                Ok(())
-            }
-            ViewColumnCommand::Remove {
-                name,
-                section,
-                column,
-            } => {
-                let categories = store.get_hierarchy()?;
-                let category_names = category_name_map(&categories);
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                let section_ref = section_mut(&mut view, section)?;
-                let column_index = find_column_index(section_ref, &category_names, &column)?;
-                section_ref.columns.remove(column_index);
-                store.update_view(&view)?;
-                println!(
-                    "removed column {} from view {} section {}",
-                    column, view.name, section
-                );
-                Ok(())
-            }
-            ViewColumnCommand::Update {
-                name,
-                section,
-                column,
-                kind,
-                width,
-                summary,
-            } => {
-                let categories = store.get_hierarchy()?;
-                let category_names = category_name_map(&categories);
-                if kind.is_none() && width.is_none() && summary.is_none() {
-                    return Err(
-                        "nothing to update: specify --kind, --width, and/or --summary".into(),
+        ViewCommand::Column { command } => {
+            let categories = store.get_hierarchy()?;
+            let category_names = category_name_map(&categories);
+            match command {
+                ViewColumnCommand::Add {
+                    name,
+                    section,
+                    column,
+                    kind,
+                    width,
+                    summary,
+                } => {
+                    let heading = category_id_by_name(&categories, &column)?;
+                    let mut view = mutable_view_by_name(store, &name)?;
+                    let default_kind = if column.eq_ignore_ascii_case("When") {
+                        ColumnKind::When
+                    } else {
+                        ColumnKind::Standard
+                    };
+                    section_mut(&mut view, section)?.columns.push(Column {
+                        kind: kind.map_or(default_kind, CliColumnKind::into_model),
+                        heading,
+                        width: width.unwrap_or(12),
+                        summary_fn: summary.map(CliSummaryFn::into_model),
+                    });
+                    store.update_view(&view)?;
+                    println!(
+                        "added column {column} to view {} section {section}",
+                        view.name
                     );
                 }
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                let section_ref = section_mut(&mut view, section)?;
-                let column_index = find_column_index(section_ref, &category_names, &column)?;
-                let column_ref = &mut section_ref.columns[column_index];
-                if let Some(kind) = kind {
-                    column_ref.kind = kind.to_model();
+                ViewColumnCommand::Remove {
+                    name,
+                    section,
+                    column,
+                } => {
+                    let mut view = mutable_view_by_name(store, &name)?;
+                    let section_ref = section_mut(&mut view, section)?;
+                    let column_index = find_column_index(section_ref, &category_names, &column)?;
+                    section_ref.columns.remove(column_index);
+                    store.update_view(&view)?;
+                    println!(
+                        "removed column {column} from view {} section {section}",
+                        view.name
+                    );
                 }
-                if let Some(width) = width {
-                    column_ref.width = width;
+                ViewColumnCommand::Update {
+                    name,
+                    section,
+                    column,
+                    kind,
+                    width,
+                    summary,
+                } => {
+                    if kind.is_none() && width.is_none() && summary.is_none() {
+                        return Err(
+                            "nothing to update: specify --kind, --width, and/or --summary".into(),
+                        );
+                    }
+                    let mut view = mutable_view_by_name(store, &name)?;
+                    let section_ref = section_mut(&mut view, section)?;
+                    let column_index = find_column_index(section_ref, &category_names, &column)?;
+                    let column_ref = &mut section_ref.columns[column_index];
+                    if let Some(kind) = kind {
+                        column_ref.kind = kind.into_model();
+                    }
+                    column_ref.width = width.unwrap_or(column_ref.width);
+                    if let Some(summary) = summary {
+                        column_ref.summary_fn = Some(summary.into_model());
+                    }
+                    store.update_view(&view)?;
+                    println!(
+                        "updated column {column} in view {} section {section}",
+                        view.name
+                    );
                 }
-                if let Some(summary) = summary {
-                    column_ref.summary_fn = Some(summary.to_model());
+            }
+        }
+        ViewCommand::Alias { command } => {
+            let categories = store.get_hierarchy()?;
+            match command {
+                ViewAliasCommand::Set {
+                    name,
+                    category,
+                    alias,
+                } => {
+                    let category_id = category_id_by_name(&categories, &category)?;
+                    let mut view = mutable_view_by_name(store, &name)?;
+                    view.category_aliases.insert(category_id, alias.clone());
+                    store.update_view(&view)?;
+                    println!("set alias for {category} in view {} to {alias}", view.name);
                 }
-                store.update_view(&view)?;
-                println!(
-                    "updated column {} in view {} section {}",
-                    column, view.name, section
-                );
-                Ok(())
+                ViewAliasCommand::Clear { name, category } => {
+                    let category_id = category_id_by_name(&categories, &category)?;
+                    let mut view = mutable_view_by_name(store, &name)?;
+                    view.category_aliases.remove(&category_id);
+                    store.update_view(&view)?;
+                    println!("cleared alias for {category} in view {}", view.name);
+                }
             }
-        },
-        ViewCommand::Alias { command } => match command {
-            ViewAliasCommand::Set {
-                name,
-                category,
-                alias,
-            } => {
-                let categories = store.get_hierarchy()?;
-                let category_id = category_id_by_name(&categories, &category)?;
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                view.category_aliases.insert(category_id, alias.clone());
-                store.update_view(&view)?;
-                println!(
-                    "set alias for {} in view {} to {}",
-                    category, view.name, alias
-                );
-                Ok(())
-            }
-            ViewAliasCommand::Clear { name, category } => {
-                let categories = store.get_hierarchy()?;
-                let category_id = category_id_by_name(&categories, &category)?;
-                let mut view = view_by_name(store, &name)?;
-                ensure_mutable_view(&view)?;
-                view.category_aliases.remove(&category_id);
-                store.update_view(&view)?;
-                println!("cleared alias for {} in view {}", category, view.name);
-                Ok(())
-            }
-        },
+        }
         ViewCommand::SetItemLabel { name, label, clear } => {
             if clear && label.is_some() {
                 return Err("--clear and <label> are mutually exclusive".into());
@@ -431,12 +324,10 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             if !clear && label.is_none() {
                 return Err("provide a label or pass --clear".into());
             }
-            let mut view = view_by_name(store, &name)?;
-            ensure_mutable_view(&view)?;
-            view.item_column_label = if clear { None } else { label };
+            let mut view = mutable_view_by_name(store, &name)?;
+            view.item_column_label = label;
             store.update_view(&view)?;
             println!("updated item column label for view {}", view.name);
-            Ok(())
         }
         ViewCommand::SetRemoveFromView {
             name,
@@ -450,18 +341,12 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 return Err("provide one or more categories or pass --clear".into());
             }
             let hierarchy = store.get_hierarchy()?;
-            let mut view = view_by_name(store, &name)?;
-            ensure_mutable_view(&view)?;
-            view.remove_from_view_unassign = if clear {
-                HashSet::new()
-            } else {
-                names_to_category_ids(&hierarchy, &categories)?
-            };
+            let mut view = mutable_view_by_name(store, &name)?;
+            // With --clear there are no names, so this yields the empty set.
+            view.remove_from_view_unassign = names_to_category_ids(&hierarchy, &categories)?;
             store.update_view(&view)?;
             println!("updated remove-from-view categories for view {}", view.name);
-            Ok(())
         }
-
         ViewCommand::CreateDatebook {
             name,
             period,
@@ -474,8 +359,6 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 interval: interval.into_model(),
                 anchor: anchor.into_model(),
                 date_source: date_source.into_model(),
-                browse_offset: 0,
-                browse_interval_offset: 0,
                 ..Default::default()
             };
             if !config.is_valid() {
@@ -490,37 +373,44 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             view.datebook_config = Some(config);
             store.create_view(&view)?;
             println!("created datebook view \"{}\"", view.name);
-            Ok(())
         }
-
         ViewCommand::DatebookBrowse { name, offset, step } => {
-            let mut view = view_by_name(store, &name)?;
-            ensure_mutable_view(&view)?;
-            if view.datebook_config.is_none() {
+            let mut view = mutable_view_by_name(store, &name)?;
+            let Some(config) = view.datebook_config.as_mut() else {
                 return Err(format!("\"{}\" is not a datebook view", view.name).into());
+            };
+            match (offset, step) {
+                (0, _) => (config.browse_offset, config.browse_interval_offset) = (0, 0),
+                (_, BrowseStepArg::Window) => config.browse_offset += offset,
+                (_, BrowseStepArg::Bucket) => config.browse_interval_offset += offset,
             }
-            let config = view.datebook_config.as_mut().unwrap();
-            if offset == 0 {
-                config.browse_offset = 0;
-                config.browse_interval_offset = 0;
-            } else {
-                match step {
-                    BrowseStepArg::Window => config.browse_offset += offset,
-                    BrowseStepArg::Bucket => config.browse_interval_offset += offset,
-                }
-            }
-            let new_offset = config.browse_offset;
-            let new_interval_offset = config.browse_interval_offset;
+            let (window_offset, bucket_offset) =
+                (config.browse_offset, config.browse_interval_offset);
             store.update_view(&view)?;
-            if new_interval_offset == 0 {
-                println!("browse offset for \"{}\" set to {}", view.name, new_offset);
-            } else {
-                println!(
-                    "browse offset for \"{}\" set to {} (bucket offset {})",
-                    view.name, new_offset, new_interval_offset
-                );
-            }
-            Ok(())
+            let bucket_note = match bucket_offset {
+                0 => String::new(),
+                _ => format!(" (bucket offset {bucket_offset})"),
+            };
+            println!(
+                "browse offset for \"{}\" set to {window_offset}{bucket_note}",
+                view.name
+            );
         }
     }
+    Ok(())
+}
+
+/// Rejects edits to the Ready Queue system view by name.
+fn ensure_not_ready_queue(name: &str) -> CliResult {
+    if name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
+        return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
+    }
+    Ok(())
+}
+
+/// Loads a view for authoring, rejecting the system views.
+fn mutable_view_by_name(store: &Store, name: &str) -> CliResult<View> {
+    let view = view_by_name(store, name)?;
+    ensure_mutable_view(&view)?;
+    Ok(view)
 }

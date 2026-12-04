@@ -7,100 +7,83 @@ pub(crate) fn cmd_category(
     store: &Store,
     command: CategoryCommand,
 ) -> CliResult {
-    match command {
-        CategoryCommand::List => {
-            let categories = store.get_hierarchy()?;
-            print_category_tree(&categories);
-            Ok(())
-        }
-        CategoryCommand::Show { name } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let category = store.get_category(category_id)?;
-            let category_names = category_name_map(&categories);
+    let categories = store.get_hierarchy()?;
+    let names = category_name_map(&categories);
+    let lookup = |name: &str| category_id_by_name(&categories, name);
+    let load = |name: &str| -> CliResult<Category> { Ok(store.get_category(lookup(name)?)?) };
+    // Saves `category`, then prints `{message} (processed_items=N, affected_items=M)`
+    // and any re-evaluation warnings.
+    let save = |category: &Category, message: String| -> CliResult {
+        let result = aglet.update_category(category)?;
+        println!("{message} ({})", bulk_counts(&result));
+        print_warnings(&result.warnings);
+        Ok(())
+    };
+    let name_of = |id: CategoryId| {
+        names
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "(deleted)".to_string())
+    };
 
+    match command {
+        CategoryCommand::List => print_category_tree(&categories),
+        CategoryCommand::Show { name } => {
+            let category = load(&name)?;
+            let parent = category.parent.and_then(|id| names.get(&id));
             println!("id:              {}", category.id);
             println!("name:            {}", category.name);
-            let parent_label = category
-                .parent
-                .and_then(|id| category_names.get(&id))
-                .map(|s| s.as_str())
-                .unwrap_or("(root)");
-            println!("parent:          {}", parent_label);
             println!(
-                "type:            {}",
-                category_value_kind_label(category.value_kind)
+                "parent:          {}",
+                parent.map_or("(root)", String::as_str)
             );
+            println!("type:            {}", category.value_kind.label());
             println!("exclusive:       {}", category.is_exclusive);
             println!("actionable:      {}", category.is_actionable);
             println!("implicit_string: {}", category.enable_implicit_string);
             if category.value_kind == CategoryValueKind::Numeric {
                 if let Some(format) = &category.numeric_format {
+                    let currency = format.currency_symbol.as_deref().unwrap_or("(none)");
                     println!("numeric.decimals: {}", format.decimal_places);
-                    println!(
-                        "numeric.currency: {}",
-                        format.currency_symbol.as_deref().unwrap_or("(none)")
-                    );
-                    println!(
-                        "numeric.thousands_separator: {}",
-                        format.use_thousands_separator
-                    );
+                    println!("numeric.currency: {currency}");
+                    let thousands = format.use_thousands_separator;
+                    println!("numeric.thousands_separator: {thousands}");
                 }
             }
             if let Some(note) = &category.note {
-                println!("note:            {}", note);
+                println!("note:            {note}");
             }
             if !category.children.is_empty() {
-                let child_names: Vec<&str> = category
+                let children: Vec<&str> = category
                     .children
                     .iter()
-                    .filter_map(|id| category_names.get(id).map(|s| s.as_str()))
+                    .filter_map(|id| names.get(id).map(String::as_str))
                     .collect();
-                println!("children:        {}", child_names.join(", "));
+                println!("children:        {}", children.join(", "));
             }
             if !category.conditions.is_empty() {
                 println!("conditions:");
-                let resolve = |id: CategoryId| {
-                    category_names
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_else(|| "(deleted)".to_string())
+            }
+            for (i, condition) in category.conditions.iter().enumerate() {
+                let kind = match condition {
+                    Condition::ImplicitString => "ImplicitString",
+                    Condition::Profile { .. } => "Profile",
+                    Condition::Date { .. } => "Date",
+                    Condition::Numeric { .. } => "Numeric",
                 };
-                for (i, condition) in category.conditions.iter().enumerate() {
-                    let kind = match condition {
-                        aglet_core::model::Condition::ImplicitString => "ImplicitString",
-                        aglet_core::model::Condition::Profile { .. } => "Profile",
-                        aglet_core::model::Condition::Date { .. } => "Date",
-                        aglet_core::model::Condition::Numeric { .. } => "Numeric",
-                    };
-                    println!(
-                        "  {}. [{}] {} -> {}",
-                        i + 1,
-                        kind,
-                        condition.render(&resolve),
-                        category.name
-                    );
-                }
+                let rendered = condition.render(&name_of);
+                println!("  {}. [{kind}] {rendered} -> {}", i + 1, category.name);
             }
             if !category.actions.is_empty() {
                 println!("actions:");
-                for (index, action) in category.actions.iter().enumerate() {
-                    println!(
-                        "  {}",
-                        indexed_category_action_row(index, action, &category_names)
-                    );
-                }
+            }
+            for (index, action) in category.actions.iter().enumerate() {
+                println!("  {}", indexed_category_action_row(index, action, &names));
             }
             println!("created_at:      {}", category.created_at);
             println!("modified_at:     {}", category.modified_at);
-            println!(
-                "condition_mode:  {}",
-                match category.condition_match_mode {
-                    ConditionMatchMode::Any => "any",
-                    ConditionMatchMode::All => "all",
-                }
-            );
-            Ok(())
+            let mode = category.condition_match_mode.label().to_ascii_lowercase();
+            println!("condition_mode:  {mode}");
         }
         CategoryCommand::Create {
             name,
@@ -109,90 +92,52 @@ pub(crate) fn cmd_category(
             disable_implicit_string,
             category_type,
         } => {
-            let categories = store.get_hierarchy()?;
-            let requested_name = name.clone();
-            let mut category = Category::new(name);
-            category.parent = parent
-                .as_deref()
-                .map(|parent_name| category_id_by_name(&categories, parent_name))
-                .transpose()?;
+            let mut category = Category::new(name.clone());
+            category.parent = parent.as_deref().map(lookup).transpose()?;
             category.is_exclusive = exclusive;
             category.enable_implicit_string = !disable_implicit_string;
             if let Some(category_type) = category_type {
                 category.value_kind = category_type.into_model();
             }
-
-            let result = match aglet.create_category(&category) {
-                Ok(result) => result,
-                Err(AgletError::DuplicateName {
-                    name: duplicate_name,
-                }) => {
-                    let existing_id = categories
+            let result = aglet.create_category(&category).map_err(|err| match err {
+                AgletError::DuplicateName { name: duplicate } => {
+                    let existing = categories
                         .iter()
-                        .find(|existing| existing.name.eq_ignore_ascii_case(&duplicate_name))
-                        .map(|existing| existing.id);
-                    return Err(duplicate_category_create_error(
-                        &requested_name,
-                        parent.as_deref(),
-                        existing_id,
-                    )
-                    .into());
+                        .find(|existing| existing.name.eq_ignore_ascii_case(&duplicate));
+                    let existing_id = existing.map(|existing| existing.id);
+                    duplicate_category_create_error(&name, parent.as_deref(), existing_id).into()
                 }
-                Err(other) => return Err(other.into()),
-            };
+                other => CliError::from(other),
+            })?;
             println!(
-                "created category {} (type={}, processed_items={}, affected_items={})",
+                "created category {} (type={}, {})",
                 category.name,
-                category_value_kind_label(category.value_kind),
-                result.processed_items,
-                result.affected_items
+                category.value_kind.label(),
+                bulk_counts(&result)
             );
-            print_bulk_warnings(&result);
-            Ok(())
+            print_warnings(&result.warnings);
         }
         CategoryCommand::Delete { name } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            store.delete_category(category_id)?;
-            println!("deleted category {}", name);
-            Ok(())
+            store.delete_category(lookup(&name)?)?;
+            println!("deleted category {name}");
         }
         CategoryCommand::Rename { name, new_name } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
+            let mut category = load(&name)?;
             category.name = new_name.clone();
-            let result = aglet.update_category(&category)?;
-            println!(
-                "renamed {} -> {} (processed_items={}, affected_items={})",
-                name, new_name, result.processed_items, result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            save(&category, format!("renamed {name} -> {new_name}"))?;
         }
         CategoryCommand::Reparent { name, parent, root } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
-            if root {
-                category.parent = None;
-            } else if let Some(parent_name) = parent {
-                category.parent = Some(category_id_by_name(&categories, &parent_name)?);
-            } else {
-                return Err("specify --parent <name> or --root to make top-level".into());
-            }
-            let result = aglet.update_category(&category)?;
-            let new_parent = category
-                .parent
-                .and_then(|id| categories.iter().find(|c| c.id == id))
-                .map(|c| c.name.as_str())
-                .unwrap_or("(root)");
-            println!(
-                "reparented {} under {} (processed_items={}, affected_items={})",
-                name, new_parent, result.processed_items, result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            let mut category = load(&name)?;
+            category.parent = match (root, parent) {
+                (true, _) => None,
+                (false, Some(parent_name)) => Some(lookup(&parent_name)?),
+                (false, None) => {
+                    return Err("specify --parent <name> or --root to make top-level".into())
+                }
+            };
+            let new_parent = category.parent.and_then(|id| names.get(&id));
+            let new_parent = new_parent.map_or("(root)", String::as_str);
+            save(&category, format!("reparented {name} under {new_parent}"))?;
         }
         CategoryCommand::Update {
             name,
@@ -203,9 +148,7 @@ pub(crate) fn cmd_category(
             clear_note,
             category_type,
         } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
+            let mut category = load(&name)?;
             if exclusive.is_none()
                 && actionable.is_none()
                 && implicit_string.is_none()
@@ -215,79 +158,53 @@ pub(crate) fn cmd_category(
             {
                 return Err("nothing to update: specify --exclusive, --actionable, --implicit-string, --type, --note, or --clear-note".into());
             }
-            if let Some(val) = exclusive {
-                category.is_exclusive = val;
-            }
-            if let Some(val) = actionable {
-                category.is_actionable = val;
-            }
-            if let Some(val) = implicit_string {
-                category.enable_implicit_string = val;
-            }
+            category.is_exclusive = exclusive.unwrap_or(category.is_exclusive);
+            category.is_actionable = actionable.unwrap_or(category.is_actionable);
+            category.enable_implicit_string =
+                implicit_string.unwrap_or(category.enable_implicit_string);
             if clear_note {
                 category.note = None;
-            } else if let Some(new_note) = note {
-                category.note = if new_note.is_empty() {
-                    None
-                } else {
-                    Some(new_note)
-                };
+            } else if let Some(note) = note {
+                category.note = Some(note).filter(|note| !note.is_empty());
             }
             if let Some(category_type) = category_type {
                 category.value_kind = category_type.into_model();
             }
             let result = aglet.update_category(&category)?;
             println!(
-                "updated {} (type={}, exclusive={}, actionable={}, implicit_string={}, processed_items={}, affected_items={})",
+                "updated {} (type={}, exclusive={}, actionable={}, implicit_string={}, {})",
                 category.name,
-                category_value_kind_label(category.value_kind),
+                category.value_kind.label(),
                 category.is_exclusive,
                 category.is_actionable,
                 category.enable_implicit_string,
-                result.processed_items,
-                result.affected_items
+                bulk_counts(&result)
             );
-            print_bulk_warnings(&result);
-            Ok(())
+            print_warnings(&result.warnings);
         }
         CategoryCommand::Assign {
             item_id,
             category_name,
         } => {
             let item_id = resolve_item_id(&item_id, store)?;
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &category_name)?;
-            let category = categories
-                .iter()
-                .find(|c| c.id == category_id)
-                .ok_or_else(|| format!("category not found: {category_name}"))?;
-
+            let category = category_by_name(&categories, &category_name)?;
             if category_name.eq_ignore_ascii_case("Done") {
                 aglet.mark_item_done(item_id)?;
                 println!(
-                    "assigned item {} to category Done (is_done and done_date updated)",
-                    item_id
+                    "assigned item {item_id} to category Done (is_done and done_date updated)"
                 );
                 return Ok(());
             }
             if category.value_kind == CategoryValueKind::Numeric {
                 return Err(format!(
-                    "category '{}' is Numeric; use `aglet category set-value <item-id> \"{}\" <number>`",
-                    category.name, category.name
+                    "category '{0}' is Numeric; use `aglet category set-value <item-id> \"{0}\" <number>`",
+                    category.name
                 ).into());
             }
-
-            let result = aglet.assign_item_manual(
-                item_id,
-                category_id,
-                Some("manual:cli.assign".to_string()),
-            )?;
-            println!("assigned item {} to category {}", item_id, category_name);
-            if !result.new_assignments.is_empty() {
-                println!("new_assignments={}", result.new_assignments.len());
-            }
-            print_process_warnings(&result);
-            Ok(())
+            let origin = Some("manual:cli.assign".to_string());
+            let result = aglet.assign_item_manual(item_id, category.id, origin)?;
+            println!("assigned item {item_id} to category {category_name}");
+            print_process_result(&result);
         }
         CategoryCommand::SetValue {
             item_id,
@@ -295,24 +212,12 @@ pub(crate) fn cmd_category(
             value,
         } => {
             let item_id = resolve_item_id(&item_id, store)?;
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &category_name)?;
-            let numeric_value = parse_decimal_value(&value)?;
-            let result = aglet.assign_item_numeric_manual(
-                item_id,
-                category_id,
-                numeric_value,
-                Some("manual:cli.set-value".to_string()),
-            )?;
-            println!(
-                "set value for item {} category {} = {}",
-                item_id, category_name, numeric_value
-            );
-            if !result.new_assignments.is_empty() {
-                println!("new_assignments={}", result.new_assignments.len());
-            }
-            print_process_warnings(&result);
-            Ok(())
+            let category_id = lookup(&category_name)?;
+            let value = parse_decimal_value(&value)?;
+            let origin = Some("manual:cli.set-value".to_string());
+            let result = aglet.assign_item_numeric_manual(item_id, category_id, value, origin)?;
+            println!("set value for item {item_id} category {category_name} = {value}");
+            print_process_result(&result);
         }
         CategoryCommand::Format {
             name,
@@ -337,92 +242,59 @@ pub(crate) fn cmd_category(
                 return Err("--currency and --clear-currency are mutually exclusive".into());
             }
 
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
+            let mut category = load(&name)?;
             if category.value_kind != CategoryValueKind::Numeric {
                 return Err(format!(
                     "category '{}' is not Numeric; numeric formatting only applies to Numeric categories",
                     category.name
                 ).into());
             }
-
-            let mut format = category.numeric_format.clone().unwrap_or_default();
-            if let Some(decimals) = decimals {
-                format.decimal_places = decimals;
+            let format = category.numeric_format.get_or_insert_with(Default::default);
+            format.decimal_places = decimals.unwrap_or(format.decimal_places);
+            if currency.is_some() || clear_currency {
+                format.currency_symbol = currency.filter(|currency| !currency.is_empty());
             }
-            if let Some(currency) = currency {
-                format.currency_symbol = if currency.is_empty() {
-                    None
-                } else {
-                    Some(currency)
-                };
-            } else if clear_currency {
-                format.currency_symbol = None;
+            if thousands || no_thousands {
+                format.use_thousands_separator = thousands;
             }
-            if thousands {
-                format.use_thousands_separator = true;
-            } else if no_thousands {
-                format.use_thousands_separator = false;
-            }
-            category.numeric_format = Some(format.clone());
+            let format = format.clone();
             let result = aglet.update_category(&category)?;
             println!(
-                "updated numeric format for {} (decimals={}, currency={}, thousands={}, processed_items={}, affected_items={})",
+                "updated numeric format for {} (decimals={}, currency={}, thousands={}, {})",
                 category.name,
                 format.decimal_places,
                 format.currency_symbol.as_deref().unwrap_or("(none)"),
                 format.use_thousands_separator,
-                result.processed_items,
-                result.affected_items
+                bulk_counts(&result)
             );
-            print_bulk_warnings(&result);
-            Ok(())
+            print_warnings(&result.warnings);
         }
         CategoryCommand::Unassign {
             item_id,
             category_name,
         } => {
             let item_id = resolve_item_id(&item_id, store)?;
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &category_name)?;
-
-            if category_name.eq_ignore_ascii_case("Done") {
-                let item = store.get_item(item_id)?;
-                if item.is_done {
-                    aglet.toggle_item_done(item_id)?;
-                    println!(
-                        "unassigned item {} from category Done (marked not-done)",
-                        item_id
-                    );
-                    return Ok(());
-                }
+            let category_id = lookup(&category_name)?;
+            if category_name.eq_ignore_ascii_case("Done") && store.get_item(item_id)?.is_done {
+                aglet.toggle_item_done(item_id)?;
+                println!("unassigned item {item_id} from category Done (marked not-done)");
+                return Ok(());
             }
-
             aglet.unassign_item_manual(item_id, category_id)?;
             let vetoed = store.get_vetoes_for_item(item_id)?.contains(&category_id);
-            if vetoed {
-                println!(
-                    "unassigned item {} from category {} (vetoed: will not be auto-assigned again; clear with `category clear-veto`)",
-                    item_id, category_name
-                );
+            let veto_note = if vetoed {
+                " (vetoed: will not be auto-assigned again; clear with `category clear-veto`)"
             } else {
-                println!(
-                    "unassigned item {} from category {}",
-                    item_id, category_name
-                );
-            }
-            Ok(())
+                ""
+            };
+            println!("unassigned item {item_id} from category {category_name}{veto_note}");
         }
         CategoryCommand::ListVetoes { item_id } => {
             let item_id = resolve_item_id(&item_id, store)?;
             let vetoes = store.get_vetoes_for_item(item_id)?;
             if vetoes.is_empty() {
                 println!("no vetoes for item {item_id}");
-                return Ok(());
             }
-            let categories = store.get_hierarchy()?;
-            let names = category_name_map(&categories);
             let mut labels: Vec<String> = vetoes
                 .iter()
                 .map(|id| names.get(id).cloned().unwrap_or_else(|| id.to_string()))
@@ -431,18 +303,14 @@ pub(crate) fn cmd_category(
             for label in labels {
                 println!("{label}");
             }
-            Ok(())
         }
         CategoryCommand::ClearVeto {
             item_id,
             category_name,
         } => {
             let item_id = resolve_item_id(&item_id, store)?;
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &category_name)?;
-            store.remove_assignment_veto(item_id, category_id)?;
+            store.remove_assignment_veto(item_id, lookup(&category_name)?)?;
             println!("cleared veto on {category_name} for item {item_id}");
-            Ok(())
         }
         CategoryCommand::AddCondition {
             name,
@@ -453,33 +321,18 @@ pub(crate) fn cmd_category(
             if and_categories.is_empty() && not_categories.is_empty() && or_categories.is_empty() {
                 return Err("at least one criterion required: use --and, --not, or --or".into());
             }
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
-
+            let mut category = load(&name)?;
             let mut criteria = Vec::new();
-            for cat_name in &and_categories {
-                let id = category_id_by_name(&categories, cat_name)?;
-                criteria.push(Criterion {
-                    mode: CriterionMode::And,
-                    category_id: id,
-                });
+            for (mode, category_names) in [
+                (CriterionMode::And, &and_categories),
+                (CriterionMode::Not, &not_categories),
+                (CriterionMode::Or, &or_categories),
+            ] {
+                for category_name in category_names {
+                    let category_id = lookup(category_name)?;
+                    criteria.push(Criterion { mode, category_id });
+                }
             }
-            for cat_name in &not_categories {
-                let id = category_id_by_name(&categories, cat_name)?;
-                criteria.push(Criterion {
-                    mode: CriterionMode::Not,
-                    category_id: id,
-                });
-            }
-            for cat_name in &or_categories {
-                let id = category_id_by_name(&categories, cat_name)?;
-                criteria.push(Criterion {
-                    mode: CriterionMode::Or,
-                    category_id: id,
-                });
-            }
-
             let query = Query {
                 criteria,
                 ..Query::default()
@@ -487,15 +340,11 @@ pub(crate) fn cmd_category(
             category.conditions.push(Condition::Profile {
                 criteria: Box::new(query),
             });
-            let result = aglet.update_category(&category)?;
-
-            let condition_index = category.conditions.len();
-            println!(
-                "added profile condition #{} to {} (processed_items={}, affected_items={})",
-                condition_index, name, result.processed_items, result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            let index = category.conditions.len();
+            save(
+                &category,
+                format!("added profile condition #{index} to {name}"),
+            )?;
         }
         CategoryCommand::AddDateCondition {
             name,
@@ -508,37 +357,25 @@ pub(crate) fn cmd_category(
             from,
             through,
         } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
-
-            let matcher = build_date_matcher_from_args(
-                on,
-                before,
-                after,
-                at_or_before,
-                at_or_after,
-                from,
-                through,
+            let mut category = load(&name)?;
+            let compares = [
+                (DateCompareOp::On, on),
+                (DateCompareOp::Before, before),
+                (DateCompareOp::After, after),
+                (DateCompareOp::AtOrBefore, at_or_before),
+                (DateCompareOp::AtOrAfter, at_or_after),
+            ];
+            let matcher = build_date_matcher(compares, from, through)?;
+            let source = source.into_model();
+            let rendered = render_date_condition(source, &matcher);
+            category
+                .conditions
+                .push(Condition::Date { source, matcher });
+            let index = category.conditions.len();
+            save(
+                &category,
+                format!("added date condition #{index} to {name}: {rendered}"),
             )?;
-            let condition = Condition::Date {
-                source: source.into_model(),
-                matcher: matcher.clone(),
-            };
-            category.conditions.push(condition);
-            let result = aglet.update_category(&category)?;
-
-            let condition_index = category.conditions.len();
-            println!(
-                "added date condition #{} to {}: {} (processed_items={}, affected_items={})",
-                condition_index,
-                name,
-                render_date_condition(source.into_model(), &matcher),
-                result.processed_items,
-                result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
         }
         CategoryCommand::AddNumericCondition {
             name,
@@ -547,104 +384,58 @@ pub(crate) fn cmd_category(
             max,
             outside,
         } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let numeric_category_id = category_id_by_name(&categories, &numeric_category)?;
-            let target = store.get_category(numeric_category_id)?;
-            if target.value_kind != aglet_core::model::CategoryValueKind::Numeric {
+            let category_id = lookup(&name)?;
+            let target = load(&numeric_category)?;
+            if target.value_kind != CategoryValueKind::Numeric {
                 return Err(format!("category '{}' is not Numeric", target.name).into());
             }
-
-            let parse_bound = |label: &str, raw: &Option<String>| -> CliResult<Option<Decimal>> {
-                raw.as_deref()
-                    .map(|value| {
-                        value
-                            .parse::<Decimal>()
-                            .map_err(|_| format!("invalid {label} value: {value}").into())
-                    })
-                    .transpose()
+            let parse_bound = |label: &str, raw: Option<String>| {
+                raw.map(|value| {
+                    value
+                        .parse::<Decimal>()
+                        .map_err(|_| format!("invalid {label} value: {value}"))
+                })
+                .transpose()
             };
-            let min = parse_bound("--min", &min)?;
-            let max = parse_bound("--max", &max)?;
-            if let (Some(low), Some(high)) = (min, max) {
-                if low > high {
-                    return Err(format!("--min {low} is greater than --max {high}").into());
-                }
+            let min = parse_bound("--min", min)?;
+            let max = parse_bound("--max", max)?;
+            if let Some((low, high)) = min.zip(max).filter(|(low, high)| low > high) {
+                return Err(format!("--min {low} is greater than --max {high}").into());
             }
             if outside && min.is_none() && max.is_none() {
                 return Err("--outside requires --min and/or --max".into());
             }
 
             let mut category = store.get_category(category_id)?;
-            let condition = Condition::Numeric {
-                category_id: numeric_category_id,
+            category.conditions.push(Condition::Numeric {
+                category_id: target.id,
                 min,
                 max,
                 outside,
-            };
-            category.conditions.push(condition);
-            let result = aglet.update_category(&category)?;
-
-            println!(
-                "added numeric condition #{} to {}: {} (processed_items={}, affected_items={})",
-                category.conditions.len(),
-                name,
-                aglet_core::model::render_numeric_condition(&target.name, min, max, outside),
-                result.processed_items,
-                result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            });
+            let index = category.conditions.len();
+            let rendered =
+                aglet_core::model::render_numeric_condition(&target.name, min, max, outside);
+            save(
+                &category,
+                format!("added numeric condition #{index} to {name}: {rendered}"),
+            )?;
         }
         CategoryCommand::SetConditionMode { name, mode } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
+            let mut category = load(&name)?;
             category.condition_match_mode = mode.into_model();
-            let result = aglet.update_category(&category)?;
-            println!(
-                "set condition mode on {} to {} (processed_items={}, affected_items={})",
-                name,
-                match category.condition_match_mode {
-                    ConditionMatchMode::Any => "any",
-                    ConditionMatchMode::All => "all",
-                },
-                result.processed_items,
-                result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            let mode = category.condition_match_mode.label().to_ascii_lowercase();
+            save(&category, format!("set condition mode on {name} to {mode}"))?;
         }
         CategoryCommand::RemoveCondition { name, index } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
-
-            if index == 0 || index > category.conditions.len() {
-                return Err(format!(
-                    "condition index {} out of range: {} has {} condition(s)",
-                    index,
-                    name,
-                    category.conditions.len()
-                )
-                .into());
-            }
+            let mut category = load(&name)?;
+            check_one_based_index(index, category.conditions.len(), "condition", &name)?;
             let removed = category.conditions.remove(index - 1);
-            let result = aglet.update_category(&category)?;
-
-            let category_names = category_name_map(&categories);
-            let desc = removed.render(&|id: CategoryId| {
-                category_names
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_else(|| "(deleted)".to_string())
-            });
-            println!(
-                "removed condition #{} ({}) from {} (processed_items={}, affected_items={})",
-                index, desc, name, result.processed_items, result.affected_items
-            );
-            print_bulk_warnings(&result);
-            Ok(())
+            let desc = removed.render(&name_of);
+            save(
+                &category,
+                format!("removed condition #{index} ({desc}) from {name}"),
+            )?;
         }
         CategoryCommand::AddAction {
             name,
@@ -656,73 +447,56 @@ pub(crate) fn cmd_category(
             mark_done,
             delete,
         } => {
-            let kinds_requested = usize::from(!assign_categories.is_empty())
-                + usize::from(!remove_categories.is_empty())
-                + usize::from(assign_numeric.is_some())
-                + usize::from(set_when.is_some())
-                + usize::from(mark_done)
-                + usize::from(delete);
-            if kinds_requested != 1 {
+            let kinds_requested = [
+                !assign_categories.is_empty(),
+                !remove_categories.is_empty(),
+                assign_numeric.is_some(),
+                set_when.is_some(),
+                mark_done,
+                delete,
+            ];
+            if kinds_requested
+                .iter()
+                .filter(|requested| **requested)
+                .count()
+                != 1
+            {
                 return Err(
                     "specify exactly one action kind: --assign, --remove, --assign-numeric, --set-when, --mark-done, or --delete"
                         .into(),
                 );
             }
 
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-
-            let (action, action_kind) =
-                if !assign_categories.is_empty() || !remove_categories.is_empty() {
-                    let assign_requested = !assign_categories.is_empty();
-                    let target_names = if assign_requested {
-                        &assign_categories
-                    } else {
-                        &remove_categories
-                    };
-                    let mut targets = HashSet::new();
-                    for target_name in target_names {
-                        let target_id = category_id_by_name(&categories, target_name)?;
-                        targets.insert(target_id);
-                    }
-                    if assign_requested {
-                        (Action::Assign { targets }, "assign")
-                    } else {
-                        (Action::Remove { targets }, "remove")
-                    }
-                } else if let Some(numeric_name) = &assign_numeric {
-                    let target_id = category_id_by_name(&categories, numeric_name)?;
-                    let raw = value.as_deref().expect("clap enforces --value");
-                    let parsed = raw
-                        .parse::<Decimal>()
-                        .map_err(|_| format!("invalid --value: {raw}"))?;
-                    (
-                        Action::AssignNumeric {
-                            target: target_id,
-                            value: parsed,
-                        },
-                        "assign-numeric",
-                    )
-                } else if let Some(expr) = &set_when {
-                    let parsed = parse_date_value_expr(expr)?;
-                    (Action::SetWhen { value: parsed }, "set-when")
-                } else if mark_done {
-                    (Action::MarkDone, "mark-done")
-                } else {
-                    (Action::Delete, "delete")
-                };
+            let category_id = lookup(&name)?;
+            let (action, action_kind) = if !assign_categories.is_empty() {
+                let targets = names_to_category_ids(&categories, &assign_categories)?;
+                (Action::Assign { targets }, "assign")
+            } else if !remove_categories.is_empty() {
+                let targets = names_to_category_ids(&categories, &remove_categories)?;
+                (Action::Remove { targets }, "remove")
+            } else if let Some(numeric_name) = &assign_numeric {
+                let target = lookup(numeric_name)?;
+                let raw = value.as_deref().expect("clap enforces --value");
+                let value = raw
+                    .parse::<Decimal>()
+                    .map_err(|_| format!("invalid --value: {raw}"))?;
+                (Action::AssignNumeric { target, value }, "assign-numeric")
+            } else if let Some(expr) = &set_when {
+                let value = parse_date_value_expr(expr)?;
+                (Action::SetWhen { value }, "set-when")
+            } else if mark_done {
+                (Action::MarkDone, "mark-done")
+            } else {
+                (Action::Delete, "delete")
+            };
 
             let (action_index, result) = aglet.add_category_action(category_id, action)?;
             println!(
-                "added {} action #{} to {} (processed_items={}, affected_items={})",
-                action_kind,
+                "added {action_kind} action #{} to {name} ({})",
                 action_index + 1,
-                name,
-                result.processed_items,
-                result.affected_items
+                bulk_counts(&result)
             );
-            print_bulk_warnings(&result);
-            Ok(())
+            print_warnings(&result.warnings);
         }
         CategoryCommand::SetAllowDelete { name, enabled } => {
             let enabled = match enabled.to_ascii_lowercase().as_str() {
@@ -730,41 +504,72 @@ pub(crate) fn cmd_category(
                 "false" | "off" | "no" | "0" => false,
                 other => return Err(format!("expected true/false, got '{other}'").into()),
             };
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let mut category = store.get_category(category_id)?;
+            let mut category = load(&name)?;
             category.allow_delete_action = enabled;
             aglet.update_category(&category)?;
-            println!(
-                "allow_delete_action on {} is now {}",
-                name,
-                if enabled { "enabled" } else { "disabled" }
-            );
-            Ok(())
+            let state = if enabled { "enabled" } else { "disabled" };
+            println!("allow_delete_action on {name} is now {state}");
         }
         CategoryCommand::RemoveAction { name, index } => {
-            let categories = store.get_hierarchy()?;
-            let category_id = category_id_by_name(&categories, &name)?;
-            let category = store.get_category(category_id)?;
-
-            if index == 0 || index > category.actions.len() {
-                return Err(format!(
-                    "action index {} out of range: {} has {} action(s)",
-                    index,
-                    name,
-                    category.actions.len()
-                )
-                .into());
-            }
-            let (removed, result) = aglet.remove_category_action(category_id, index - 1)?;
-            let category_names = category_name_map(&categories);
-            let desc = describe_category_action(&removed, &category_names);
+            let category = load(&name)?;
+            check_one_based_index(index, category.actions.len(), "action", &name)?;
+            let (removed, result) = aglet.remove_category_action(category.id, index - 1)?;
+            let desc = describe_category_action(&removed, &names);
             println!(
-                "removed action #{} ({}) from {} (processed_items={}, affected_items={})",
-                index, desc, name, result.processed_items, result.affected_items
+                "removed action #{index} ({desc}) from {name} ({})",
+                bulk_counts(&result)
             );
-            print_bulk_warnings(&result);
-            Ok(())
+            print_warnings(&result.warnings);
         }
+    }
+    Ok(())
+}
+
+/// Rejects a 1-based `index` outside `1..=len` for `category show` rows.
+fn check_one_based_index(index: usize, len: usize, what: &str, name: &str) -> CliResult {
+    if index == 0 || index > len {
+        let message = format!("{what} index {index} out of range: {name} has {len} {what}(s)");
+        return Err(message.into());
+    }
+    Ok(())
+}
+
+/// Builds a date matcher from exactly one compare flag (`--on`, `--before`,
+/// ...) or a `--from`/`--through` range.
+pub(crate) fn build_date_matcher(
+    compares: [(DateCompareOp, Option<String>); 5],
+    from: Option<String>,
+    through: Option<String>,
+) -> CliResult<DateMatcher> {
+    let mut given = compares
+        .into_iter()
+        .filter_map(|(op, value)| Some((op, value?)));
+    let first = given.next();
+    let compare_count = usize::from(first.is_some()) + given.count();
+
+    if from.is_some() || through.is_some() {
+        if compare_count > 0 {
+            return Err(
+                "use either a compare flag (--on/--before/--after/--at-or-before/--at-or-after) or a range (--from/--through), not both"
+                    .into(),
+            );
+        }
+        let from = from.ok_or("--from requires a value")?;
+        let through = through.ok_or("--from also requires --through")?;
+        return Ok(DateMatcher::Range {
+            from: parse_date_value_expr(&from)?,
+            through: parse_date_value_expr(&through)?,
+        });
+    }
+
+    match (first, compare_count) {
+        (Some((op, value)), 1) => Ok(DateMatcher::Compare {
+            op,
+            value: parse_date_value_expr(&value)?,
+        }),
+        _ => Err(
+            "specify exactly one of --on, --before, --after, --at-or-before, --at-or-after, or --from/--through"
+                .into(),
+        ),
     }
 }

@@ -1,81 +1,39 @@
 use crate::*;
 
+/// The sections-pane key each section details field (by
+/// `section_details_field_index`) forwards Enter to; fields 6 to 8 act directly.
+const SECTION_FIELD_KEYS: [char; 6] = ['e', 'f', 'c', 'm', 'a', 'r'];
+const SECTION_FIELD_COUNT: usize = 9;
+
 impl App {
-    pub(crate) fn toggle_view_edit_section_show_children(&mut self, section_index: usize) {
-        if let Some(state) = &mut self.view_edit_state {
-            if let Some(section) = state.draft.sections.get_mut(section_index) {
-                section.show_children = !section.show_children;
-                state.dirty = true;
-                state.discard_confirm = false;
-            }
-        }
-    }
-
     pub(crate) fn view_edit_section_layout_value(&self, section: &Section) -> String {
-        if section.show_children {
-            if self
-                .view_edit_section_split_unavailable_reason(section)
-                .is_some()
-            {
-                "Split by direct child category (inactive)".to_string()
-            } else {
-                "Split by direct child category".to_string()
-            }
-        } else {
+        if !section.show_children {
             "Flat (single section)".to_string()
+        } else if self.view_edit_section_can_split(section) {
+            "Split by direct child category".to_string()
+        } else {
+            "Split by direct child category (inactive)".to_string()
         }
     }
 
-    pub(crate) fn view_edit_section_split_unavailable_reason(
-        &self,
-        section: &Section,
-    ) -> Option<String> {
-        if !section.criteria.virtual_include.is_empty()
-            || !section.criteria.virtual_exclude.is_empty()
-            || section.criteria.text_search.is_some()
-        {
-            return Some("Split unavailable: remove date/text filters.".to_string());
-        }
-
-        let and_ids: Vec<CategoryId> = section.criteria.and_category_ids().collect();
-        if and_ids.len() != 1 {
-            return Some("Split unavailable: requires exactly one Include category.".to_string());
-        }
-
-        if section.criteria.not_category_ids().count() > 0
-            || section.criteria.or_category_ids().count() > 0
-        {
-            return Some("Split unavailable: remove Exclude/Match-any criteria.".to_string());
-        }
-
-        let parent_id = and_ids[0];
-        let Some(parent) = self
-            .categories
-            .iter()
-            .find(|category| category.id == parent_id)
-        else {
-            return Some("Split unavailable: selected category no longer exists.".to_string());
-        };
-
-        if parent.children.is_empty() {
-            return Some(format!(
-                "Split unavailable: \"{}\" has no child categories.",
-                parent.name
-            ));
-        }
-
-        None
+    /// Whether a section can split into child lanes: no date/text filters, no
+    /// Exclude/Or criteria, and exactly one Include category that has children.
+    fn view_edit_section_can_split(&self, section: &Section) -> bool {
+        let criteria = &section.criteria;
+        let and_ids: Vec<CategoryId> = criteria.and_category_ids().collect();
+        criteria.virtual_include.is_empty()
+            && criteria.virtual_exclude.is_empty()
+            && criteria.text_search.is_none()
+            && criteria.not_category_ids().count() == 0
+            && criteria.or_category_ids().count() == 0
+            && and_ids.len() == 1
+            && self
+                .categories
+                .iter()
+                .any(|category| category.id == and_ids[0] && !category.children.is_empty())
     }
 
-    fn begin_view_edit_section_title_input(&mut self, section_index: usize) {
-        self.begin_view_edit_section_title_input_inner(section_index, false);
-    }
-
-    fn begin_view_edit_new_section_title_input(&mut self, section_index: usize) {
-        self.begin_view_edit_section_title_input_inner(section_index, true);
-    }
-
-    fn begin_view_edit_section_title_input_inner(&mut self, section_index: usize, is_new: bool) {
+    fn begin_view_edit_section_title_input(&mut self, section_index: usize, is_new: bool) {
         if let Some(state) = &mut self.view_edit_state {
             if let Some(section) = state.draft.sections.get(section_index) {
                 state.region = ViewEditRegion::Sections;
@@ -94,52 +52,39 @@ impl App {
         }
     }
 
-    fn insert_view_edit_section(&mut self, insert_index: usize) -> Option<usize> {
-        let mut new_index = None;
-        if let Some(state) = &mut self.view_edit_state {
-            let idx = insert_index.min(state.draft.sections.len());
-            state.draft.sections.insert(
-                idx,
-                Self::view_edit_default_section(Self::DEFAULT_VIEW_EDIT_SECTION_TITLE),
-            );
-            state.section_index = idx;
-            state.sections_view_row_selected = false;
-            state.section_details_field_index = 0;
-            new_index = Some(idx);
-        }
-        if new_index.is_some() {
-            self.set_view_edit_dirty();
-        }
-        new_index
+    /// Inserts a default section at `insert_index` (clamped) and starts
+    /// editing its title.
+    fn insert_view_edit_section(&mut self, insert_index: usize) {
+        let Some(state) = &mut self.view_edit_state else {
+            return;
+        };
+        let idx = insert_index.min(state.draft.sections.len());
+        state.draft.sections.insert(
+            idx,
+            Self::view_edit_default_section(Self::DEFAULT_VIEW_EDIT_SECTION_TITLE),
+        );
+        state.mark_dirty();
+        self.begin_view_edit_section_title_input(idx, true);
     }
 
     pub(crate) fn request_view_edit_section_delete(&mut self, section_index: usize) {
         if let Some(state) = &mut self.view_edit_state {
-            if section_index < state.draft.sections.len() {
+            if let Some(section) = state.draft.sections.get(section_index) {
+                self.status = format!("Delete section \"{}\"? y/n", section.title);
                 state.section_delete_confirm = Some(section_index);
                 state.discard_confirm = false;
-                let title = state.draft.sections[section_index].title.clone();
-                self.status = format!("Delete section \"{title}\"? y/n");
             }
         }
     }
 
     pub(crate) fn confirm_view_edit_section_delete(&mut self) {
-        let Some(idx) = self
-            .view_edit_state
-            .as_ref()
-            .and_then(|s| s.section_delete_confirm)
-        else {
+        let Some(state) = &mut self.view_edit_state else {
             return;
         };
-
-        if let Some(state) = &mut self.view_edit_state {
-            state.section_delete_confirm = None;
-            if idx >= state.draft.sections.len() {
-                self.status = Self::view_edit_default_status();
-                return;
-            }
-
+        let Some(idx) = state.section_delete_confirm.take() else {
+            return;
+        };
+        if idx < state.draft.sections.len() {
             state.draft.sections.remove(idx);
             let new_len = state.draft.sections.len();
             if state.section_index >= new_len && new_len > 0 {
@@ -149,92 +94,57 @@ impl App {
                 state.sections_view_row_selected = true;
                 state.section_details_field_index = 0;
             }
-            state.dirty = true;
-            state.discard_confirm = false;
+            state.mark_dirty();
         }
-        self.status = Self::view_edit_default_status();
+        self.status = Self::VIEW_EDIT_STATUS.to_string();
     }
 
     pub(crate) fn handle_view_edit_section_details_key(
         &mut self,
         key: KeyEvent,
     ) -> TuiResult<bool> {
-        let code = key.code;
-        let field_count = 9usize;
-        let section_index = self
-            .view_edit_state
-            .as_ref()
-            .map(|s| s.section_index)
-            .unwrap_or(0);
-        let current_index = self
-            .view_edit_state
-            .as_ref()
-            .map(|s| {
-                s.section_details_field_index
-                    .min(field_count.saturating_sub(1))
-            })
-            .unwrap_or(0);
-
-        match code {
+        let Some(state) = &mut self.view_edit_state else {
+            return self.handle_view_edit_sections_key(key);
+        };
+        let current = state
+            .section_details_field_index
+            .min(SECTION_FIELD_COUNT - 1);
+        match key.code {
             KeyCode::Char('j') | KeyCode::Down => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.section_details_field_index =
-                        (current_index + 1).min(field_count.saturating_sub(1));
-                }
+                state.section_details_field_index = (current + 1).min(SECTION_FIELD_COUNT - 1);
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.section_details_field_index = current_index.saturating_sub(1);
-                }
+                state.section_details_field_index = current.saturating_sub(1);
             }
-            KeyCode::Char(' ') | KeyCode::Enter => match current_index {
-                0 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('e').into());
-                }
-                1 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('f').into());
-                }
-                2 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('c').into());
-                }
-                3 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('m').into());
-                }
-                4 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('a').into());
-                }
-                5 => {
-                    return self.handle_view_edit_sections_key(KeyCode::Char('r').into());
-                }
+            KeyCode::Char(' ') | KeyCode::Enter => match current {
                 6 => {
-                    self.toggle_view_edit_section_show_children(section_index);
-                    return Ok(true);
-                }
-                7 => {
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::BucketPicker {
-                            target: BucketEditTarget::SectionVirtualInclude,
-                        });
-                        state.picker_index = 0;
+                    if let Some(section) = state.draft.sections.get_mut(state.section_index) {
+                        section.show_children = !section.show_children;
+                        state.mark_dirty();
                     }
-                    return Ok(true);
                 }
-                8 => {
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::BucketPicker {
-                            target: BucketEditTarget::SectionVirtualExclude,
-                        });
-                        state.picker_index = 0;
-                    }
-                    return Ok(true);
+                7 => self.open_view_edit_bucket_picker(BucketEditTarget::SectionVirtualInclude),
+                8 => self.open_view_edit_bucket_picker(BucketEditTarget::SectionVirtualExclude),
+                _ => {
+                    let key = KeyCode::Char(SECTION_FIELD_KEYS[current]);
+                    return self.handle_view_edit_sections_key(key.into());
                 }
-                _ => {}
             },
-            _ => {
-                return self.handle_view_edit_sections_key(key);
-            }
+            _ => return self.handle_view_edit_sections_key(key),
         }
         Ok(true)
+    }
+
+    /// Opens a category picker for the selected section, if there is one.
+    fn open_view_edit_section_picker(&mut self, target: CategoryEditTarget, status: &str) {
+        let has_section = self
+            .view_edit_state
+            .as_ref()
+            .is_some_and(|state| state.section_index < state.draft.sections.len());
+        if has_section {
+            self.open_view_edit_category_picker(target);
+            self.status = status.to_string();
+        }
     }
 
     pub(crate) fn handle_view_edit_sections_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
@@ -248,6 +158,17 @@ impl App {
         let selecting_view_row = state.sections_view_row_selected;
         let visible_indices = self.view_edit_visible_section_indices(state);
         let current_visible_pos = visible_indices.iter().position(|&i| i == idx);
+
+        // Section-only keys do nothing while the view row is selected.
+        let section_key = matches!(
+            code,
+            KeyCode::Char(
+                'x' | '[' | 'K' | ']' | 'J' | 't' | 'e' | 'f' | 'a' | 'c' | 'C' | 'm' | 'M'
+            )
+        );
+        if selecting_view_row && section_key {
+            return Ok(true);
+        }
 
         match code {
             KeyCode::Char('j') | KeyCode::Down => {
@@ -276,19 +197,16 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => {
                 if let Some(state) = &mut self.view_edit_state {
                     if !state.sections_view_row_selected {
-                        let at_first_visible = current_visible_pos.map(|p| p == 0).unwrap_or(true);
-                        if at_first_visible || visible_indices.is_empty() {
-                            state.sections_view_row_selected = false;
-                            state.region = ViewEditRegion::Criteria;
-                            state.pane_focus = ViewEditPaneFocus::Details;
-                        } else {
-                            state.region = ViewEditRegion::Sections;
-                            if let Some(pos) = current_visible_pos {
-                                state.section_index = visible_indices[pos.saturating_sub(1)];
-                            } else {
-                                state.section_index = visible_indices[0];
+                        match current_visible_pos {
+                            Some(pos) if pos > 0 => {
+                                state.region = ViewEditRegion::Sections;
+                                state.section_index = visible_indices[pos - 1];
+                                state.section_details_field_index = 0;
                             }
-                            state.section_details_field_index = 0;
+                            _ => {
+                                state.region = ViewEditRegion::Criteria;
+                                state.pane_focus = ViewEditPaneFocus::Details;
+                            }
                         }
                     }
                 }
@@ -298,181 +216,82 @@ impl App {
                     "Datebook sections are auto-generated; edit Period/Interval in details"
                         .to_string();
             }
-            KeyCode::Char('n') => {
-                let filter_active = self
-                    .view_edit_state
-                    .as_ref()
-                    .map(Self::view_edit_filter_is_active)
-                    .unwrap_or(false);
-                if filter_active {
+            KeyCode::Char(c @ ('n' | 'N')) => {
+                if Self::view_edit_filter_is_active(state) {
                     self.clear_view_edit_section_filter();
                 }
                 let insert_index = if selecting_view_row || len == 0 {
                     0
-                } else {
+                } else if c == 'n' {
                     (idx + 1).min(len)
-                };
-                if let Some(new_index) = self.insert_view_edit_section(insert_index) {
-                    self.begin_view_edit_new_section_title_input(new_index);
-                }
-            }
-            KeyCode::Char('N') => {
-                let filter_active = self
-                    .view_edit_state
-                    .as_ref()
-                    .map(Self::view_edit_filter_is_active)
-                    .unwrap_or(false);
-                if filter_active {
-                    self.clear_view_edit_section_filter();
-                }
-                let insert_index = if selecting_view_row || len == 0 {
-                    0
                 } else {
                     idx.min(len)
                 };
-                if let Some(new_index) = self.insert_view_edit_section(insert_index) {
-                    self.begin_view_edit_new_section_title_input(new_index);
-                }
+                self.insert_view_edit_section(insert_index);
             }
-            KeyCode::Char('x') if is_datebook => {}
-            KeyCode::Char('x') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                self.request_view_edit_section_delete(idx);
-            }
-            KeyCode::Char('[') | KeyCode::Char('K') if is_datebook => {}
-            KeyCode::Char('[') | KeyCode::Char('K') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if let Some(state) = &mut self.view_edit_state {
-                    if idx > 0 && idx < state.draft.sections.len() {
-                        state.draft.sections.swap(idx, idx - 1);
-                        state.section_index = idx - 1;
-                        state.dirty = true;
-                        state.discard_confirm = false;
-                    }
-                }
-            }
-            KeyCode::Char(']') | KeyCode::Char('J') if is_datebook => {}
-            KeyCode::Char(']') | KeyCode::Char('J') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if let Some(state) = &mut self.view_edit_state {
-                    if idx + 1 < state.draft.sections.len() {
-                        state.draft.sections.swap(idx, idx + 1);
-                        state.section_index = idx + 1;
-                        state.dirty = true;
-                        state.discard_confirm = false;
+            KeyCode::Char('x' | '[' | 'K' | ']' | 'J') if is_datebook => {}
+            KeyCode::Char('x') => self.request_view_edit_section_delete(idx),
+            KeyCode::Char(c @ ('[' | 'K' | ']' | 'J')) => {
+                let target = if matches!(c, '[' | 'K') {
+                    idx.checked_sub(1)
+                } else {
+                    Some(idx + 1)
+                };
+                if let (Some(state), Some(target)) = (&mut self.view_edit_state, target) {
+                    if idx < len && target < len {
+                        state.draft.sections.swap(idx, target);
+                        state.section_index = target;
+                        state.mark_dirty();
                     }
                 }
             }
             KeyCode::Enter => {
-                if selecting_view_row {
-                    if let Some(state) = &mut self.view_edit_state {
+                if let Some(state) = &mut self.view_edit_state {
+                    if selecting_view_row {
                         state.region = ViewEditRegion::Criteria;
                         state.pane_focus = ViewEditPaneFocus::Details;
-                    }
-                    return Ok(true);
-                }
-                if let Some(state) = &mut self.view_edit_state {
-                    if idx < len {
+                    } else if idx < len {
                         state.pane_focus = ViewEditPaneFocus::Details;
                         state.section_details_field_index = 0;
                     }
                 }
             }
             KeyCode::Char('t') | KeyCode::Char('e') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
                 if let Some(state) = &mut self.view_edit_state {
                     state.section_details_field_index = 0;
                 }
-                self.begin_view_edit_section_title_input(idx);
+                self.begin_view_edit_section_title_input(idx, false);
             }
-            KeyCode::Char('f') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if idx < len {
-                    let first = first_non_reserved_category_index(&self.category_rows);
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                            target: CategoryEditTarget::SectionCriteria,
-                        });
-                        state.picker_index = first;
-                    }
-                    self.status = "Section criteria: Space:cycle  +/1:require  -/2:exclude  3:or  0:clear  Enter/Tab:done"
-                        .to_string();
-                }
+            KeyCode::Char('f') => self.open_view_edit_section_picker(
+                CategoryEditTarget::SectionCriteria,
+                "Section criteria: Space:cycle  +/1:require  -/2:exclude  3:or  0:clear  Enter/Tab:done",
+            ),
+            KeyCode::Char('a') => self.open_view_edit_section_picker(
+                CategoryEditTarget::SectionOnInsertAssign,
+                "Edit on-insert assign: j/k select  Space/Enter:toggle  Esc:done",
+            ),
+            KeyCode::Char('c') | KeyCode::Char('C') => self.open_view_edit_section_picker(
+                CategoryEditTarget::SectionColumns,
+                "Edit section columns: j/k select  Space/Enter:toggle  Esc:done",
+            ),
+            KeyCode::Char('r') | KeyCode::Char('R') if selecting_view_row => {
+                self.begin_view_edit_name_input();
             }
-            KeyCode::Char('a') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if idx < len {
-                    let first = first_non_reserved_category_index(&self.category_rows);
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                            target: CategoryEditTarget::SectionOnInsertAssign,
-                        });
-                        state.picker_index = first;
-                    }
-                    self.status = "Edit on-insert assign: j/k select  Space/Enter:toggle  Esc:done"
-                        .to_string();
-                }
-            }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if idx < len {
-                    let first = first_non_reserved_category_index(&self.category_rows);
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                            target: CategoryEditTarget::SectionColumns,
-                        });
-                        state.picker_index = first;
-                    }
-                    self.status = "Edit section columns: j/k select  Space/Enter:toggle  Esc:done"
-                        .to_string();
-                }
-            }
-            KeyCode::Char('r') | KeyCode::Char('R') => {
-                if selecting_view_row {
-                    self.begin_view_edit_name_input();
-                    return Ok(true);
-                }
-                if idx < len {
-                    let first = first_non_reserved_category_index(&self.category_rows);
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.overlay = Some(ViewEditOverlay::CategoryPicker {
-                            target: CategoryEditTarget::SectionOnRemoveUnassign,
-                        });
-                        state.picker_index = first;
-                    }
-                    self.status =
-                        "Edit on-remove unassign: j/k select  Space/Enter:toggle  Esc:done"
-                            .to_string();
-                }
-            }
+            KeyCode::Char('r') | KeyCode::Char('R') => self.open_view_edit_section_picker(
+                CategoryEditTarget::SectionOnRemoveUnassign,
+                "Edit on-remove unassign: j/k select  Space/Enter:toggle  Esc:done",
+            ),
             KeyCode::Char('m') | KeyCode::Char('M') => {
-                if selecting_view_row {
-                    return Ok(true);
-                }
-                if idx < len {
-                    if let Some(state) = &mut self.view_edit_state {
-                        if let Some(section) = state.draft.sections.get_mut(idx) {
-                            section.board_display_mode_override =
-                                Self::cycle_section_board_display_mode_override(
-                                    section.board_display_mode_override,
-                                );
-                            state.dirty = true;
-                            state.discard_confirm = false;
-                        }
+                if let Some(state) = &mut self.view_edit_state {
+                    if let Some(section) = state.draft.sections.get_mut(idx) {
+                        use BoardDisplayMode::{MultiLine, SingleLine};
+                        let mode = &mut section.board_display_mode_override;
+                        *mode = match *mode {
+                            None => Some(SingleLine),
+                            Some(SingleLine) => Some(MultiLine),
+                            Some(MultiLine) => None,
+                        };
+                        state.mark_dirty();
                     }
                 }
             }

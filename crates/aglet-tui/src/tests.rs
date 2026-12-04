@@ -2549,7 +2549,11 @@ fn board_add_column_picker_rejects_creating_new_leaf_heading() {
     app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("attempt create");
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("must already have subcategories"),
         "unexpected status: {}",
@@ -2626,7 +2630,11 @@ fn board_add_column_picker_does_not_reuse_child_category_name_as_column_heading(
         .expect("attempt insert/create");
 
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("exists under 'Status'"),
         "unexpected status: {}",
@@ -2721,7 +2729,11 @@ fn board_add_column_picker_excludes_existing_section_columns() {
     app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("attempt duplicate section column");
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("already exists in this section"),
         "unexpected status: {}",
@@ -7706,7 +7718,7 @@ fn auto_refresh_timer_reloads_in_normal_mode_when_due() {
     app.refresh(&store).expect("initial refresh");
     app.mode = Mode::Normal;
     app.auto_refresh_interval = AutoRefreshInterval::OneSecond;
-    app.auto_refresh_last_tick = Instant::now() - Duration::from_secs(2);
+    app.auto_refresh_last_tick = super::Tick(Instant::now() - Duration::from_secs(2));
 
     let external = Item::new("Externally added by timer".to_string());
     store.create_item(&external).expect("create external item");
@@ -7746,7 +7758,7 @@ fn auto_refresh_timer_skips_text_entry_modes() {
     app.refresh(&store).expect("initial refresh");
     app.mode = Mode::InputPanel;
     app.auto_refresh_interval = AutoRefreshInterval::OneSecond;
-    app.auto_refresh_last_tick = Instant::now() - Duration::from_secs(2);
+    app.auto_refresh_last_tick = super::Tick(Instant::now() - Duration::from_secs(2));
 
     let external = Item::new("Should remain hidden while editing".to_string());
     store.create_item(&external).expect("create external item");
@@ -8028,7 +8040,7 @@ fn readme_keymap_cheatsheet_matches_keymap_table() {
 
 #[test]
 fn keymap_rows_are_documented_or_footer_only() {
-    for binding in super::NORMAL_KEYMAP {
+    for binding in super::normal_bindings() {
         assert!(
             !binding.desc.is_empty() || binding.hint.is_some(),
             "keymap row with keys {:?} has neither documentation nor a footer hint",
@@ -8047,7 +8059,7 @@ fn keymap_rows_are_documented_or_footer_only() {
 #[test]
 fn keymap_stable_footer_hints_have_no_duplicate_keys() {
     let mut seen = std::collections::HashSet::new();
-    for binding in super::NORMAL_KEYMAP {
+    for binding in super::normal_bindings() {
         if binding.context == super::KeyContext::Always {
             if let Some((key, _)) = binding.hint {
                 assert!(seen.insert(key), "duplicate stable footer hint key: {key}");
@@ -8338,9 +8350,9 @@ fn g_question_opens_suggestion_review_with_pending() {
     assert!(app.classification.suggestion_review.is_some());
     let state = app.classification.suggestion_review.as_ref().unwrap();
     assert!(!state.items.is_empty());
-    assert!(!state.items[0].suggestions.is_empty());
+    assert!(!state.items[0].review.suggestions.is_empty());
     // Default to accepted in bulk triage
-    assert!(state.items[0].suggestions.iter().all(|s| s.accepted));
+    assert!(state.items[0].accepted.iter().all(|&accepted| accepted));
 }
 
 #[test]
@@ -8436,9 +8448,7 @@ fn suggestion_review_space_toggles_and_esc_cancels() {
     // Toggle first suggestion off
     app.handle_key(KeyCode::Char(' ').into(), &aglet)
         .expect("toggle suggestion");
-    assert!(
-        !app.classification.suggestion_review.as_ref().unwrap().items[0].suggestions[0].accepted
-    );
+    assert!(!app.classification.suggestion_review.as_ref().unwrap().items[0].accepted[0]);
 
     // Esc cancels without applying
     app.handle_key(KeyCode::Esc.into(), &aglet).expect("cancel");
@@ -16646,7 +16656,7 @@ fn board_layout_helpers_fit_columns_within_slot_width() {
     ];
 
     let slot_width = 64u16;
-    let dynamic = compute_board_layout(&columns, &categories, &names, "Item", slot_width);
+    let dynamic = compute_board_layout(&columns, &categories, &names, slot_width);
     let dynamic_used = dynamic.marker
         + dynamic.note
         + dynamic.item

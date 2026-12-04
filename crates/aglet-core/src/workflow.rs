@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::error::Result;
 use crate::model::{
-    CategoryId, CategoryValueKind, Item, ItemId, Query, Section, View, RESERVED_CATEGORY_NAMES,
+    is_reserved_category_name, Category, CategoryId, CategoryValueKind, Item, ItemId, Section, View,
 };
 use crate::store::Store;
 
@@ -55,43 +55,35 @@ pub fn workflow_setup_error_message() -> &'static str {
 
 pub fn resolve_workflow_config(store: &Store) -> Result<Option<ResolvedWorkflowConfig>> {
     let config = store.get_workflow_config()?;
-    let Some(ready_category_id) = config.ready_category_id else {
-        return Ok(None);
-    };
-    let Some(claim_category_id) = config.claim_category_id else {
+    let (Some(ready_category_id), Some(claim_category_id)) =
+        (config.ready_category_id, config.claim_category_id)
+    else {
         return Ok(None);
     };
     if ready_category_id == claim_category_id {
         return Ok(None);
     }
-
-    let ready = match store.get_category(ready_category_id) {
-        Ok(category) => category,
-        Err(_) => return Ok(None),
-    };
-    let claim = match store.get_category(claim_category_id) {
-        Ok(category) => category,
-        Err(_) => return Ok(None),
-    };
-    if RESERVED_CATEGORY_NAMES.iter().any(|name| {
-        name.eq_ignore_ascii_case(&ready.name) || name.eq_ignore_ascii_case(&claim.name)
-    }) {
+    let (Ok(ready), Ok(claim)) = (
+        store.get_category(ready_category_id),
+        store.get_category(claim_category_id),
+    ) else {
         return Ok(None);
-    }
-    if ready.value_kind == CategoryValueKind::Numeric
-        || claim.value_kind == CategoryValueKind::Numeric
-    {
-        return Ok(None);
-    }
-    Ok(Some(ResolvedWorkflowConfig {
-        ready_category_id,
-        claim_category_id,
-    }))
+    };
+    // Reserved and numeric categories cannot serve as workflow states.
+    let usable = |category: &Category| {
+        category.value_kind != CategoryValueKind::Numeric
+            && !is_reserved_category_name(&category.name)
+    };
+    Ok(
+        (usable(&ready) && usable(&claim)).then_some(ResolvedWorkflowConfig {
+            ready_category_id,
+            claim_category_id,
+        }),
+    )
 }
 
 pub fn item_is_dependency_blocked(store: &Store, item_id: ItemId) -> Result<bool> {
-    let dependency_ids = store.list_dependency_ids_for_item(item_id)?;
-    for dependency_id in dependency_ids {
+    for dependency_id in store.list_dependency_ids_for_item(item_id)? {
         if !store.get_item(dependency_id)?.is_done {
             return Ok(true);
         }
@@ -175,13 +167,7 @@ pub fn build_ready_queue_view(store: &Store, config: ResolvedWorkflowConfig) -> 
     view.show_unmatched = false;
     view.sections.push(Section {
         title: ready_category.name,
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: HashSet::new(),
-        on_remove_unassign: HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
+        ..Section::default()
     });
     Ok(view)
 }

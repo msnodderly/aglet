@@ -16,45 +16,37 @@ pub(super) fn next_index_clamped(current: usize, len: usize, delta: i32) -> usiz
     if len == 0 {
         return 0;
     }
-    match delta.cmp(&0) {
-        std::cmp::Ordering::Greater => current
-            .saturating_add(delta as usize)
-            .min(len.saturating_sub(1)),
-        std::cmp::Ordering::Less => current.saturating_sub((-delta) as usize),
-        std::cmp::Ordering::Equal => current.min(len.saturating_sub(1)),
+    if delta < 0 {
+        current.saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        current.saturating_add(delta as usize).min(len - 1)
     }
 }
 
-pub(super) fn when_bucket_options() -> &'static [WhenBucket] {
-    &[
-        WhenBucket::Overdue,
-        WhenBucket::Today,
-        WhenBucket::Tomorrow,
-        WhenBucket::ThisWeek,
-        WhenBucket::NextWeek,
-        WhenBucket::ThisMonth,
-        WhenBucket::NextMonth,
-        WhenBucket::ThisYear,
-        WhenBucket::Next12Months,
-        WhenBucket::Future,
-        WhenBucket::NoDate,
-    ]
+/// When buckets in display order, with their labels.
+const WHEN_BUCKETS: [(WhenBucket, &str); 11] = [
+    (WhenBucket::Overdue, "Overdue"),
+    (WhenBucket::Today, "Today"),
+    (WhenBucket::Tomorrow, "Tomorrow"),
+    (WhenBucket::ThisWeek, "This Week"),
+    (WhenBucket::NextWeek, "Next Week"),
+    (WhenBucket::ThisMonth, "This Month"),
+    (WhenBucket::NextMonth, "Next Month"),
+    (WhenBucket::ThisYear, "This Year"),
+    (WhenBucket::Next12Months, "Next 12 Months"),
+    (WhenBucket::Future, "Future"),
+    (WhenBucket::NoDate, "No Date"),
+];
+
+pub(super) fn when_bucket_options() -> [WhenBucket; 11] {
+    WHEN_BUCKETS.map(|(bucket, _)| bucket)
 }
 
 pub(super) fn when_bucket_label(bucket: WhenBucket) -> &'static str {
-    match bucket {
-        WhenBucket::Overdue => "Overdue",
-        WhenBucket::Today => "Today",
-        WhenBucket::Tomorrow => "Tomorrow",
-        WhenBucket::ThisWeek => "This Week",
-        WhenBucket::NextWeek => "Next Week",
-        WhenBucket::ThisMonth => "This Month",
-        WhenBucket::NextMonth => "Next Month",
-        WhenBucket::ThisYear => "This Year",
-        WhenBucket::Next12Months => "Next 12 Months",
-        WhenBucket::Future => "Future",
-        WhenBucket::NoDate => "No Date",
-    }
+    WHEN_BUCKETS
+        .iter()
+        .find(|(candidate, _)| *candidate == bucket)
+        .map_or("", |(_, label)| label)
 }
 
 pub(super) fn bucket_target_set_mut(
@@ -116,8 +108,8 @@ pub(super) fn format_action_targets(
         .map(|id| {
             category_names
                 .get(id)
-                .cloned()
-                .unwrap_or_else(|| "(deleted)".to_string())
+                .map_or("(deleted)", String::as_str)
+                .to_string()
         })
         .collect();
     names.sort();
@@ -130,10 +122,7 @@ pub(super) fn format_category_action(
 ) -> String {
     match action {
         Action::AssignNumeric { target, value } => {
-            let name = category_names
-                .get(target)
-                .cloned()
-                .unwrap_or_else(|| target.to_string());
+            let name = category_label(category_names, target);
             format!("AssignNumeric {name}={value}")
         }
         Action::SetWhen { value } => format!(
@@ -151,6 +140,17 @@ pub(super) fn format_category_action(
     }
 }
 
+/// Display name for a category id, falling back to the id itself.
+pub(super) fn category_label(
+    category_names: &HashMap<CategoryId, String>,
+    id: &CategoryId,
+) -> String {
+    category_names
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| id.to_string())
+}
+
 pub(super) fn item_assignment_labels(
     item: &Item,
     category_names: &HashMap<CategoryId, String>,
@@ -158,12 +158,7 @@ pub(super) fn item_assignment_labels(
     let mut labels: Vec<String> = item
         .assignments
         .keys()
-        .map(|category_id| {
-            category_names
-                .get(category_id)
-                .cloned()
-                .unwrap_or_else(|| category_id.to_string())
-        })
+        .map(|category_id| category_label(category_names, category_id))
         .collect();
     labels.sort_by_key(|name| name.to_ascii_lowercase());
     labels
@@ -181,28 +176,12 @@ pub(super) fn item_display_category_labels(
     let hidden = item.assignments.len().saturating_sub(ids.len());
     let labels = ids
         .iter()
-        .map(|category_id| {
-            category_names
-                .get(category_id)
-                .cloned()
-                .unwrap_or_else(|| category_id.to_string())
-        })
+        .map(|category_id| category_label(category_names, category_id))
         .collect();
     (labels, hidden)
 }
 
 pub(super) const BOARD_MULTI_CATEGORY_LINE_CAP: usize = 8;
-
-// TODO(feature): single-line compact rendering not yet used; kept alongside
-// format_category_values_multi_line for a planned compact display mode
-#[allow(dead_code)]
-pub(super) fn format_category_values_single_line(labels: &[String]) -> String {
-    if labels.is_empty() {
-        "-".to_string()
-    } else {
-        labels.join(", ")
-    }
-}
 
 pub(super) fn format_category_values_multi_line(
     labels: &[String],
@@ -226,63 +205,37 @@ pub(super) fn format_category_values_multi_line(
 }
 
 pub(super) fn wrap_text_for_board_cell(text: &str, width: usize) -> Vec<String> {
-    if width == 0 {
-        return vec![String::new()];
-    }
-    if text.is_empty() {
+    if width == 0 || text.is_empty() {
         return vec![String::new()];
     }
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
-        let current_len = current.chars().count();
         let word_len = word.chars().count();
-        if current.is_empty() {
-            if word_len <= width {
+        if !current.is_empty() {
+            if current.chars().count() + 1 + word_len <= width {
+                current.push(' ');
                 current.push_str(word);
-            } else {
-                let mut chunk = String::new();
-                for ch in word.chars() {
-                    chunk.push(ch);
-                    if chunk.chars().count() >= width {
-                        lines.push(chunk.clone());
-                        chunk.clear();
-                    }
-                }
-                if !chunk.is_empty() {
-                    current.push_str(&chunk);
-                }
+                continue;
             }
+            lines.push(std::mem::take(&mut current));
+        }
+        if word_len <= width {
+            current.push_str(word);
             continue;
         }
-        if current_len + 1 + word_len <= width {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(current);
-            current = String::new();
-            if word_len <= width {
-                current.push_str(word);
+        // Hard-break a word wider than the cell; a short remainder starts the next line.
+        for chunk in word.chars().collect::<Vec<_>>().chunks(width) {
+            let chunk: String = chunk.iter().collect();
+            if chunk.chars().count() == width {
+                lines.push(chunk);
             } else {
-                let mut chunk = String::new();
-                for ch in word.chars() {
-                    chunk.push(ch);
-                    if chunk.chars().count() >= width {
-                        lines.push(chunk.clone());
-                        chunk.clear();
-                    }
-                }
-                if !chunk.is_empty() {
-                    current.push_str(&chunk);
-                }
+                current = chunk;
             }
         }
     }
-    if !current.is_empty() {
+    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }
@@ -348,8 +301,6 @@ pub(super) struct BoardColumnLayout {
     pub(super) marker: usize,
     pub(super) note: usize,
     pub(super) item: usize,
-    #[allow(dead_code)]
-    pub(super) item_label: String,
     pub(super) columns: Vec<BoardColumnSpec>,
 }
 
@@ -406,7 +357,6 @@ pub(super) fn compute_board_layout(
     view_columns: &[Column],
     categories: &[Category],
     category_names: &HashMap<CategoryId, String>,
-    item_label: &str,
     slot_width: u16,
 ) -> BoardColumnLayout {
     let base_column_count = 2 + view_columns.len() + 1; // marker + note + configured + item
@@ -427,18 +377,14 @@ pub(super) fn compute_board_layout(
     if item_width < BOARD_DYNAMIC_ITEM_MIN_WIDTH && !configured_widths.is_empty() {
         let deficit = BOARD_DYNAMIC_ITEM_MIN_WIDTH.saturating_sub(item_width);
         let shrinkable: usize = configured_widths.iter().map(|w| w.saturating_sub(8)).sum();
-        let actual_shrink = deficit.min(shrinkable);
-        if actual_shrink > 0 {
-            let mut remaining = actual_shrink;
-            for w in configured_widths.iter_mut().rev() {
-                let can_take = w.saturating_sub(8);
-                let take = can_take.min(remaining);
-                *w -= take;
-                remaining -= take;
-                if remaining == 0 {
-                    break;
-                }
+        let mut remaining = deficit.min(shrinkable);
+        for w in configured_widths.iter_mut().rev() {
+            if remaining == 0 {
+                break;
             }
+            let take = w.saturating_sub(8).min(remaining);
+            *w -= take;
+            remaining -= take;
         }
         let new_total: usize = configured_widths.iter().sum();
         item_width = available.saturating_sub(new_total);
@@ -469,33 +415,22 @@ pub(super) fn compute_board_layout(
         .iter()
         .zip(configured_widths.iter())
         .map(|(col, &width)| {
-            let label = category_names
-                .get(&col.heading)
-                .cloned()
-                .unwrap_or_else(|| "(deleted)".to_string());
-            let child_ids = match col.kind {
-                ColumnKind::Standard => cat_by_id
-                    .get(&col.heading)
-                    .map(|c| c.children.clone())
-                    .unwrap_or_default(),
-                ColumnKind::When => Vec::new(),
-            };
-            let heading_value_kind = cat_by_id
-                .get(&col.heading)
-                .map(|c| c.value_kind)
-                .unwrap_or_default();
-            let numeric_format = cat_by_id
-                .get(&col.heading)
-                .and_then(|c| c.numeric_format.clone());
+            let heading = cat_by_id.get(&col.heading);
             BoardColumnSpec {
-                label,
+                label: category_names
+                    .get(&col.heading)
+                    .cloned()
+                    .unwrap_or_else(|| "(deleted)".to_string()),
                 width,
                 kind: col.kind,
-                child_ids,
+                child_ids: match (col.kind, heading) {
+                    (ColumnKind::Standard, Some(c)) => c.children.clone(),
+                    _ => Vec::new(),
+                },
                 heading_id: col.heading,
-                heading_value_kind,
+                heading_value_kind: heading.map(|c| c.value_kind).unwrap_or_default(),
                 summary_fn: col.summary_fn.unwrap_or(SummaryFn::None),
-                numeric_format,
+                numeric_format: heading.and_then(|c| c.numeric_format.clone()),
             }
         })
         .collect();
@@ -504,7 +439,6 @@ pub(super) fn compute_board_layout(
         marker,
         note,
         item: item_width,
-        item_label: item_label.to_string(),
         columns,
     }
 }
@@ -517,12 +451,7 @@ pub(super) fn standard_column_value(
     let mut matches: Vec<String> = child_ids
         .iter()
         .filter(|cid| item.assignments.contains_key(cid))
-        .map(|cid| {
-            category_names
-                .get(cid)
-                .cloned()
-                .unwrap_or_else(|| cid.to_string())
-        })
+        .map(|cid| category_label(category_names, cid))
         .collect();
     if matches.is_empty() {
         return "\u{2013}".to_string();
@@ -531,44 +460,7 @@ pub(super) fn standard_column_value(
     matches.join(", ")
 }
 
-pub(super) use aglet_core::numeric_format::format_numeric_cell;
-
-/// Aggregate numeric values across items for a given column.
-#[derive(Default, Clone, Debug)]
-pub(super) struct NumericAggregate {
-    pub(super) count: usize,
-    pub(super) sum: rust_decimal::Decimal,
-    pub(super) min: Option<rust_decimal::Decimal>,
-    pub(super) max: Option<rust_decimal::Decimal>,
-}
-
-impl NumericAggregate {
-    pub(super) fn push(&mut self, v: rust_decimal::Decimal) {
-        self.count += 1;
-        self.sum += v;
-        self.min = Some(self.min.map(|current| current.min(v)).unwrap_or(v));
-        self.max = Some(self.max.map(|current| current.max(v)).unwrap_or(v));
-    }
-
-    pub(super) fn avg(&self) -> Option<rust_decimal::Decimal> {
-        if self.count > 0 {
-            Some(self.sum / rust_decimal::Decimal::from(self.count as u32))
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn value_for(&self, summary_fn: SummaryFn) -> Option<rust_decimal::Decimal> {
-        match summary_fn {
-            SummaryFn::None => None,
-            SummaryFn::Sum => (self.count > 0).then_some(self.sum),
-            SummaryFn::Avg => self.avg(),
-            SummaryFn::Min => self.min,
-            SummaryFn::Max => self.max,
-            SummaryFn::Count => Some(rust_decimal::Decimal::from(self.count as u32)),
-        }
-    }
-}
+pub(super) use aglet_core::numeric_format::{format_numeric_cell, NumericAggregate};
 
 /// Compute per-column aggregates for numeric columns from a list of items.
 pub(super) fn compute_column_aggregates(
@@ -624,7 +516,7 @@ pub(super) fn format_board_header_cell(
 }
 
 pub(super) fn has_note_text(note: Option<&str>) -> bool {
-    note.map(|text| !text.trim().is_empty()).unwrap_or(false)
+    note.is_some_and(|text| !text.trim().is_empty())
 }
 
 pub(super) fn with_note_marker(label: String, has_note: bool) -> String {
@@ -645,20 +537,15 @@ pub(super) fn item_indicator_glyphs(
     has_pending: bool,
     has_note: bool,
 ) -> String {
-    let mut glyphs = String::new();
-    if is_done {
-        glyphs.push_str(DONE_MARKER_SYMBOL);
-    }
-    if is_blocked {
-        glyphs.push_str(BLOCKED_MARKER_SYMBOL);
-    }
-    if has_pending {
-        glyphs.push_str(SUGGESTION_MARKER_SYMBOL);
-    }
-    if has_note {
-        glyphs.push_str(NOTE_MARKER_SYMBOL);
-    }
-    glyphs
+    [
+        (is_done, DONE_MARKER_SYMBOL),
+        (is_blocked, BLOCKED_MARKER_SYMBOL),
+        (has_pending, SUGGESTION_MARKER_SYMBOL),
+        (has_note, NOTE_MARKER_SYMBOL),
+    ]
+    .into_iter()
+    .filter_map(|(on, glyph)| on.then_some(glyph))
+    .collect()
 }
 
 pub(super) fn board_item_label(item: &Item) -> String {
@@ -670,16 +557,6 @@ pub(super) fn board_column_widths(slot_width: u16) -> BoardColumnWidths {
     let marker = BOARD_ROW_MARKER_WIDTH.min(total);
     let note = BOARD_NOTE_MARKER_WIDTH.min(total.saturating_sub(marker));
     let available = total.saturating_sub(marker + note);
-
-    if available == 0 {
-        return BoardColumnWidths {
-            marker,
-            note,
-            when: 0,
-            item: 0,
-            categories: 0,
-        };
-    }
 
     let mut when = BOARD_WHEN_TARGET_WIDTH.min(available);
     let mut categories = BOARD_CATEGORY_TARGET_WIDTH.min(available.saturating_sub(when));
@@ -762,11 +639,7 @@ pub(super) fn focused_cell_style() -> Style {
 }
 
 pub(super) fn build_category_rows(categories: &[Category]) -> Vec<CategoryListRow> {
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> = categories
-        .iter()
-        .map(|category| (category.id, category.parent))
-        .collect();
-
+    let parent_by_id = parent_map(categories);
     categories
         .iter()
         .map(|category| CategoryListRow {
@@ -802,7 +675,6 @@ pub(super) fn build_view_assign_rows(views: &[View]) -> Vec<ViewAssignRow> {
             continue;
         }
         rows.push(ViewAssignRow::ViewHeader {
-            view_idx,
             name: view.name.clone(),
         });
         for (section_idx, section) in view.sections.iter().enumerate() {
@@ -823,70 +695,75 @@ pub(super) fn build_view_assign_rows(views: &[View]) -> Vec<ViewAssignRow> {
     rows
 }
 
-pub(super) fn category_depth(
+/// Parent of each category, by id.
+fn parent_map(categories: &[Category]) -> HashMap<CategoryId, Option<CategoryId>> {
+    categories.iter().map(|c| (c.id, c.parent)).collect()
+}
+
+/// Ancestors of `category_id`, nearest first. Callers cap the walk with
+/// `take`, which guards against malformed parent cycles.
+fn ancestors(
+    parent_by_id: &HashMap<CategoryId, Option<CategoryId>>,
+    category_id: CategoryId,
+) -> impl Iterator<Item = CategoryId> + '_ {
+    let parent = |id: &CategoryId| parent_by_id.get(id).copied().flatten();
+    std::iter::successors(parent(&category_id), move |id| parent(id))
+}
+
+/// Number of ancestors, counting at most `max_depth + 1`.
+fn category_depth(
     category_id: CategoryId,
     parent_by_id: &HashMap<CategoryId, Option<CategoryId>>,
     max_depth: usize,
 ) -> usize {
-    let mut depth = 0usize;
-    let mut cursor = parent_by_id.get(&category_id).copied().flatten();
-
-    while let Some(parent_id) = cursor {
-        depth += 1;
-        if depth > max_depth {
-            break;
-        }
-        cursor = parent_by_id.get(&parent_id).copied().flatten();
-    }
-
-    depth
+    ancestors(parent_by_id, category_id)
+        .take(max_depth + 1)
+        .count()
 }
 
+/// The `items` whose name matches `query`: case-insensitive substring matches
+/// in input order, or fuzzy matches best first. An empty query keeps them all.
+pub(super) fn filter_by_name<T: Copy>(
+    items: Vec<T>,
+    query: &str,
+    search_mode: SearchMode,
+    name: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let query = query.trim();
+    if query.is_empty() {
+        return items;
+    }
+    if search_mode == SearchMode::Substring {
+        let query = query.to_ascii_lowercase();
+        return items
+            .into_iter()
+            .filter(|item| name(item).to_ascii_lowercase().contains(&query))
+            .collect();
+    }
+    crate::fuzzy::ranked_indices_by_label(&items, query, name)
+        .into_iter()
+        .map(|index| items[index])
+        .collect()
+}
+
+/// The known categories of `scope_ids` whose name matches `query` (see
+/// `filter_by_name`), leaving out `When` when `exclude_when` is set.
 pub(super) fn filter_category_ids_by_query(
     scope_ids: &[CategoryId],
     categories: &[Category],
     query: &str,
     search_mode: SearchMode,
-    empty_query_returns_all: bool,
     exclude_when: bool,
 ) -> Vec<CategoryId> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() && !empty_query_returns_all {
-        return Vec::new();
-    }
-    let query_lower = trimmed.to_ascii_lowercase();
-    let eligible: Vec<CategoryId> = scope_ids
+    let name = |id: &CategoryId| categories.iter().find(|c| c.id == *id).map(|c| &c.name);
+    let eligible = scope_ids
         .iter()
-        .filter(|id| {
-            categories
-                .iter()
-                .find(|c| c.id == **id)
-                .map(|c| {
-                    if exclude_when && c.name.eq_ignore_ascii_case("When") {
-                        return false;
-                    }
-                    trimmed.is_empty()
-                        || search_mode == SearchMode::Fuzzy
-                        || c.name.to_ascii_lowercase().contains(&query_lower)
-                })
-                .unwrap_or(false)
-        })
-        .cloned()
+        .copied()
+        .filter(|id| name(id).is_some_and(|n| !(exclude_when && n.eq_ignore_ascii_case("When"))))
         .collect();
-    if trimmed.is_empty() || search_mode == SearchMode::Substring {
-        return eligible;
-    }
-
-    crate::fuzzy::ranked_indices_by_label(&eligible, trimmed, |id| {
-        categories
-            .iter()
-            .find(|category| category.id == *id)
-            .map(|category| category.name.clone())
-            .unwrap_or_default()
+    filter_by_name(eligible, query, search_mode, |id| {
+        name(id).cloned().unwrap_or_default()
     })
-    .into_iter()
-    .filter_map(|index| eligible.get(index).copied())
-    .collect()
 }
 
 pub(super) fn exact_category_name_match_in_scope(
@@ -901,9 +778,7 @@ pub(super) fn exact_category_name_match_in_scope(
     scope_ids.iter().copied().find(|id| {
         categories
             .iter()
-            .find(|c| c.id == *id)
-            .map(|c| c.name.eq_ignore_ascii_case(target_name))
-            .unwrap_or(false)
+            .any(|c| c.id == *id && c.name.eq_ignore_ascii_case(target_name))
     })
 }
 
@@ -913,14 +788,10 @@ pub(super) fn filter_child_categories(
     categories: &[Category],
     query: &str,
 ) -> Vec<CategoryId> {
-    filter_category_ids_by_query(
-        child_ids,
-        categories,
-        query,
-        SearchMode::Substring,
-        false,
-        true,
-    )
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    filter_category_ids_by_query(child_ids, categories, query, SearchMode::Substring, true)
 }
 
 pub(super) fn first_non_reserved_category_index(category_rows: &[CategoryListRow]) -> usize {
@@ -931,25 +802,19 @@ pub(super) fn first_non_reserved_category_index(category_rows: &[CategoryListRow
 }
 
 pub(super) fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(area);
-
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(vertical[1]);
-
-    horizontal[1]
+    let [_, middle, _] = Layout::vertical([
+        Constraint::Percentage((100 - percent_y) / 2),
+        Constraint::Percentage(percent_y),
+        Constraint::Percentage((100 - percent_y) / 2),
+    ])
+    .areas(area);
+    let [_, center, _] = Layout::horizontal([
+        Constraint::Percentage((100 - percent_x) / 2),
+        Constraint::Percentage(percent_x),
+        Constraint::Percentage((100 - percent_x) / 2),
+    ])
+    .areas(middle);
+    center
 }
 
 pub(super) fn centered_fixed_rect(area: Rect, width: u16, height: u16) -> Rect {
@@ -958,15 +823,9 @@ pub(super) fn centered_fixed_rect(area: Rect, width: u16, height: u16) -> Rect {
     }
     let popup_width = width.min(area.width).max(1);
     let popup_height = height.min(area.height).max(1);
-    let x = area
-        .x
-        .saturating_add((area.width.saturating_sub(popup_width)) / 2);
-    let y = area
-        .y
-        .saturating_add((area.height.saturating_sub(popup_height)) / 2);
     Rect {
-        x,
-        y,
+        x: area.x.saturating_add((area.width - popup_width) / 2),
+        y: area.y.saturating_add((area.height - popup_height) / 2),
         width: popup_width,
         height: popup_height,
     }
@@ -989,6 +848,7 @@ pub(super) fn input_panel_popup_area(area: Rect, kind: crate::input_panel::Input
     }
 }
 
+#[derive(Default)]
 pub(super) struct InputPanelPopupRegions {
     /// Optional context line near text input (NumericValue/AddItem).
     pub(super) context: Option<Rect>,
@@ -1002,8 +862,6 @@ pub(super) struct InputPanelPopupRegions {
     pub(super) categories_inner: Option<Rect>,
     /// First inner line inside categories block for filter input.
     pub(super) categories_filter: Option<Rect>,
-    /// Remaining inner lines inside categories block for category rows.
-    pub(super) categories_list: Option<Rect>,
     /// Type picker field (CategoryCreate only).
     pub(super) type_picker: Option<Rect>,
     pub(super) help: Rect,
@@ -1015,212 +873,100 @@ pub(super) fn input_panel_popup_regions(
     area: Rect,
     kind: crate::input_panel::InputPanelKind,
 ) -> Option<InputPanelPopupRegions> {
+    use crate::input_panel::InputPanelKind;
+    use Constraint::{Length, Min};
+
     if area.width < 3 || area.height < 3 {
         return None;
     }
     let inner = Rect {
         x: area.x.saturating_add(1),
         y: area.y.saturating_add(1),
-        width: area.width.saturating_sub(2),
-        height: area.height.saturating_sub(2),
+        width: area.width - 2,
+        height: area.height - 2,
     };
-
-    if inner.width == 0 {
+    // Each layout needs at least one row per fixed line.
+    let min_height = match kind {
+        InputPanelKind::NameInput => 2,
+        InputPanelKind::NumericValue | InputPanelKind::CategoryCreate => 3,
+        InputPanelKind::WhenDate => 4,
+        InputPanelKind::AddItem | InputPanelKind::EditItem => 7,
+    };
+    if inner.height < min_height {
         return None;
     }
 
-    use crate::input_panel::InputPanelKind;
-    match kind {
+    Some(match kind {
         InputPanelKind::NameInput => {
-            // text + help = 2 lines minimum
-            if inner.height < 2 {
-                return None;
+            let [text, _, help] = Layout::vertical([Length(1), Min(0), Length(1)]).areas(inner);
+            InputPanelPopupRegions {
+                text,
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Min(0),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: None,
-                text: chunks[0],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: None,
-            })
         }
         InputPanelKind::NumericValue => {
-            // context + value text + help = 3 lines minimum
-            if inner.height < 3 {
-                return None;
+            let [context, text, help, _spacer] =
+                Layout::vertical([Length(1), Length(1), Length(1), Min(0)]).areas(inner);
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // context
-                    Constraint::Length(1), // value input
-                    Constraint::Length(1), // help
-                    Constraint::Min(0),    // spacer
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[0]),
-                text: chunks[1],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: None,
-            })
         }
         InputPanelKind::WhenDate => {
-            // context + datetime text + key hints + format hints = 4 lines minimum
-            if inner.height < 4 {
-                return None;
+            // context (item label), datetime input, key hints, format hints
+            let [context, text, help, help2, _spacer] =
+                Layout::vertical([Length(1), Length(1), Length(1), Length(1), Min(0)]).areas(inner);
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                help,
+                help2: Some(help2),
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // context (item label)
-                    Constraint::Length(1), // datetime input
-                    Constraint::Length(1), // key hints (Enter/Tab/Esc)
-                    Constraint::Length(1), // format hints (supported phrases)
-                    Constraint::Min(0),    // spacer
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[0]),
-                text: chunks[1],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: Some(chunks[3]),
-            })
         }
         InputPanelKind::CategoryCreate => {
-            // name(1) + type(1) + help(1) = 3 min
-            if inner.height < 3 {
-                return None;
+            let [text, type_picker, _spacer, help] =
+                Layout::vertical([Length(1), Length(1), Min(0), Length(1)]).areas(inner);
+            InputPanelPopupRegions {
+                text,
+                type_picker: Some(type_picker),
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // name
-                    Constraint::Length(1), // type picker
-                    Constraint::Min(0),    // spacer
-                    Constraint::Length(1), // help
-                ])
-                .split(inner);
-            Some(InputPanelPopupRegions {
-                context: None,
-                text: chunks[0],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                type_picker: Some(chunks[1]),
-
-                help: chunks[3],
-                help2: None,
-                categories_filter: None,
-                categories_list: None,
-            })
         }
         InputPanelKind::AddItem | InputPanelKind::EditItem => {
-            // text + when + context + [note | categories] (horizontal split) + help
-            // Minimum: text(1) + when(1) + context(1) + middle(3) + help(1) = 7
-            if inner.height < 7 {
-                return None;
-            }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // text (+ inline preview context)
-                    Constraint::Length(1), // when-date input
-                    Constraint::Length(1), // static context
-                    Constraint::Min(3),    // middle: note | categories side-by-side
-                    Constraint::Length(1), // help
-                ])
-                .split(inner);
-
+            // text, when-date input, static context, note | categories, help
+            let [text, when, context, middle, help] =
+                Layout::vertical([Length(1), Length(1), Length(1), Min(3), Length(1)]).areas(inner);
             // Split the middle row horizontally: note (left) | categories (right)
-            let middle = chunks[3];
-            let halves = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Percentage(73), // note
-                    Constraint::Percentage(27), // side pane
-                ])
-                .split(middle);
-
-            let note = halves[0];
-            let cat = halves[1];
+            let [note, cat] =
+                Layout::horizontal([Constraint::Percentage(73), Constraint::Percentage(27)])
+                    .areas(middle);
             let cat_inner = Rect {
                 x: cat.x.saturating_add(1),
                 y: cat.y.saturating_add(1),
                 width: cat.width.saturating_sub(2),
                 height: cat.height.saturating_sub(2),
             };
-            let cat_filter = if cat_inner.width > 0 && cat_inner.height > 0 {
-                Some(Rect {
-                    x: cat_inner.x,
-                    y: cat_inner.y,
-                    width: cat_inner.width,
-                    height: 1,
-                })
-            } else {
-                None
-            };
-            let cat_list = if cat_inner.width > 0 && cat_inner.height > 1 {
-                Some(Rect {
-                    x: cat_inner.x,
-                    y: cat_inner.y.saturating_add(1),
-                    width: cat_inner.width,
-                    height: cat_inner.height.saturating_sub(1),
-                })
-            } else {
-                None
-            };
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[2]),
-                text: chunks[0],
-                when: Some(chunks[1]),
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                when: Some(when),
                 note: Some(note),
                 categories: Some(cat),
                 categories_inner: Some(cat_inner),
-                categories_filter: cat_filter,
-                categories_list: cat_list,
-                type_picker: None,
-
-                help: chunks[4],
-                help2: None,
-            })
+                categories_filter: (cat_inner.width > 0 && cat_inner.height > 0).then_some(Rect {
+                    height: 1,
+                    ..cat_inner
+                }),
+                help,
+                ..Default::default()
+            }
         }
-    }
+    })
 }
 
 /// True when any of a section's auto-assign-on-add categories is neither one
@@ -1239,21 +985,12 @@ pub(super) fn auto_assign_outside_criteria(
         .and_category_ids()
         .chain(criteria.or_category_ids())
         .collect();
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> =
-        categories.iter().map(|c| (c.id, c.parent)).collect();
+    let parent_by_id = parent_map(categories);
     on_insert_assign.iter().any(|&start| {
-        let mut id = start;
-        // Hop guard against malformed parent cycles.
-        for _ in 0..64 {
-            if include_ids.contains(&id) {
-                return false;
-            }
-            match parent_by_id.get(&id).copied().flatten() {
-                Some(parent) => id = parent,
-                None => return true,
-            }
-        }
-        true
+        !std::iter::once(start)
+            .chain(ancestors(&parent_by_id, start))
+            .take(64)
+            .any(|id| include_ids.contains(&id))
     })
 }
 
@@ -1265,22 +1002,13 @@ pub(super) fn category_breadcrumb(
     category_id: CategoryId,
     categories: &[Category],
 ) -> Option<String> {
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> =
-        categories.iter().map(|c| (c.id, c.parent)).collect();
+    let parent_by_id = parent_map(categories);
     let name_by_id: HashMap<CategoryId, &str> =
         categories.iter().map(|c| (c.id, c.name.as_str())).collect();
-
-    let mut path: Vec<&str> = Vec::new();
-    let mut current = parent_by_id.get(&category_id).copied().flatten();
-    // Hop guard against malformed parent cycles.
-    for _ in 0..64 {
-        let Some(id) = current else { break };
-        match name_by_id.get(&id) {
-            Some(name) => path.push(name),
-            None => break,
-        }
-        current = parent_by_id.get(&id).copied().flatten();
-    }
+    let mut path: Vec<&str> = ancestors(&parent_by_id, category_id)
+        .take(64)
+        .map_while(|id| name_by_id.get(&id).copied())
+        .collect();
     if path.is_empty() {
         return None;
     }

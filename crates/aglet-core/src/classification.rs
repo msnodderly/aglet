@@ -15,7 +15,7 @@ use crate::dates::{BasicDateParser, DateParser};
 use crate::error::{AgletError, Result};
 use crate::matcher::{Classifier, ImplicitMatchSource};
 use crate::model::{
-    AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId, RESERVED_CATEGORY_NAMES,
+    is_reserved_category_name, AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId,
 };
 use crate::store::Store;
 
@@ -53,35 +53,26 @@ pub struct ClassificationConfig {
     pub run_on_category_change: bool,
     pub enabled_providers: Vec<ProviderConfig>,
     pub ollama: OllamaProviderSettings,
-    pub openrouter: OpenRouterProviderSettings,
-    pub openai: OpenAiProviderSettings,
+    pub openrouter: HostedProviderSettings,
+    pub openai: HostedProviderSettings,
 }
 
 impl Default for ClassificationConfig {
     fn default() -> Self {
-        Self {
+        let mut config = Self {
             enabled: true,
             literal_mode: LiteralClassificationMode::AutoApply,
             semantic_mode: SemanticClassificationMode::Off,
             semantic_provider: SemanticProviderKind::Ollama,
             run_on_item_save: true,
             run_on_category_change: true,
-            enabled_providers: vec![
-                ProviderConfig {
-                    provider_id: PROVIDER_ID_IMPLICIT_STRING.to_string(),
-                    enabled: true,
-                    mode: ProviderMode::InlineIfCheap,
-                },
-                ProviderConfig {
-                    provider_id: PROVIDER_ID_WHEN_PARSER.to_string(),
-                    enabled: true,
-                    mode: ProviderMode::InlineIfCheap,
-                },
-            ],
+            enabled_providers: Vec::new(),
             ollama: OllamaProviderSettings::default(),
-            openrouter: OpenRouterProviderSettings::default(),
-            openai: OpenAiProviderSettings::default(),
-        }
+            openrouter: HostedProviderSettings::new("nvidia/llama-3.3-nemotron-super-49b-v1:free"),
+            openai: HostedProviderSettings::new("gpt-5.4-nano"),
+        };
+        config.ensure_provider_defaults();
+        config
     }
 }
 
@@ -96,8 +87,8 @@ struct ClassificationConfigWire {
     run_on_category_change: Option<bool>,
     enabled_providers: Option<Vec<ProviderConfig>>,
     ollama: Option<OllamaProviderSettings>,
-    openrouter: Option<OpenRouterProviderSettings>,
-    openai: Option<OpenAiProviderSettings>,
+    openrouter: Option<HostedProviderSettings>,
+    openai: Option<HostedProviderSettings>,
 }
 
 impl<'de> Deserialize<'de> for ClassificationConfig {
@@ -106,43 +97,29 @@ impl<'de> Deserialize<'de> for ClassificationConfig {
         D: Deserializer<'de>,
     {
         let wire = ClassificationConfigWire::deserialize(deserializer)?;
-        let mut config = ClassificationConfig::default();
-
-        if let Some(enabled) = wire.enabled {
-            config.enabled = enabled;
-        }
-        if let Some(mode) = wire.literal_mode {
-            config.literal_mode = mode;
-        }
-        if let Some(mode) = wire.semantic_mode {
-            config.semantic_mode = mode;
-        }
-        if let Some(provider) = wire.semantic_provider {
-            config.semantic_provider = provider;
-        }
-        if let Some(legacy) = wire.continuous_mode {
-            let (literal_mode, semantic_mode) = legacy.into_modes();
-            config.literal_mode = literal_mode;
-            config.semantic_mode = semantic_mode;
-        }
-        if let Some(run_on_item_save) = wire.run_on_item_save {
-            config.run_on_item_save = run_on_item_save;
-        }
-        if let Some(run_on_category_change) = wire.run_on_category_change {
-            config.run_on_category_change = run_on_category_change;
-        }
-        if let Some(enabled_providers) = wire.enabled_providers {
-            config.enabled_providers = enabled_providers;
-        }
-        if let Some(ollama) = wire.ollama {
-            config.ollama = ollama;
-        }
-        if let Some(openrouter) = wire.openrouter {
-            config.openrouter = openrouter;
-        }
-        if let Some(openai) = wire.openai {
-            config.openai = openai;
-        }
+        let defaults = ClassificationConfig::default();
+        let (literal_mode, semantic_mode) = match wire.continuous_mode {
+            // The legacy single mode overrides the split modes.
+            Some(legacy) => legacy.into_modes(),
+            None => (
+                wire.literal_mode.unwrap_or(defaults.literal_mode),
+                wire.semantic_mode.unwrap_or(defaults.semantic_mode),
+            ),
+        };
+        let mut config = ClassificationConfig {
+            enabled: wire.enabled.unwrap_or(defaults.enabled),
+            literal_mode,
+            semantic_mode,
+            semantic_provider: wire.semantic_provider.unwrap_or(defaults.semantic_provider),
+            run_on_item_save: wire.run_on_item_save.unwrap_or(defaults.run_on_item_save),
+            run_on_category_change: wire
+                .run_on_category_change
+                .unwrap_or(defaults.run_on_category_change),
+            enabled_providers: wire.enabled_providers.unwrap_or(defaults.enabled_providers),
+            ollama: wire.ollama.unwrap_or(defaults.ollama),
+            openrouter: wire.openrouter.unwrap_or(defaults.openrouter),
+            openai: wire.openai.unwrap_or(defaults.openai),
+        };
 
         config.ensure_provider_defaults();
         config.sync_enabled_flag();
@@ -161,8 +138,7 @@ impl ClassificationConfig {
         self.enabled_providers
             .iter()
             .find(|cfg| cfg.provider_id == provider_id)
-            .map(|cfg| cfg.enabled)
-            .unwrap_or(false)
+            .is_some_and(|cfg| cfg.enabled)
     }
 
     pub fn set_provider_enabled(&mut self, provider_id: &str, enabled: bool) {
@@ -186,24 +162,16 @@ impl ClassificationConfig {
             || self.semantic_mode != SemanticClassificationMode::Off;
     }
 
+    /// Add the built-in literal providers, enabled, when the list lacks them.
     fn ensure_provider_defaults(&mut self) {
         for provider_id in [PROVIDER_ID_IMPLICIT_STRING, PROVIDER_ID_WHEN_PARSER] {
-            if self
+            if !self
                 .enabled_providers
                 .iter()
                 .any(|cfg| cfg.provider_id == provider_id)
             {
-                continue;
+                self.set_provider_enabled(provider_id, true);
             }
-            let enabled = matches!(
-                provider_id,
-                PROVIDER_ID_IMPLICIT_STRING | PROVIDER_ID_WHEN_PARSER
-            );
-            self.enabled_providers.push(ProviderConfig {
-                provider_id: provider_id.to_string(),
-                enabled,
-                mode: ProviderMode::InlineIfCheap,
-            });
         }
     }
 }
@@ -286,31 +254,18 @@ impl Default for OllamaProviderSettings {
     }
 }
 
+/// Model and timeout for a hosted API (OpenRouter, OpenAI).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OpenRouterProviderSettings {
+pub struct HostedProviderSettings {
     pub model: String,
     pub timeout_secs: u64,
 }
 
-impl Default for OpenRouterProviderSettings {
-    fn default() -> Self {
+impl HostedProviderSettings {
+    /// `model` with the default 60 s timeout.
+    fn new(model: &str) -> Self {
         Self {
-            model: "nvidia/llama-3.3-nemotron-super-49b-v1:free".to_string(),
-            timeout_secs: 60,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OpenAiProviderSettings {
-    pub model: String,
-    pub timeout_secs: u64,
-}
-
-impl Default for OpenAiProviderSettings {
-    fn default() -> Self {
-        Self {
-            model: "gpt-5.4-nano".to_string(),
+            model: model.to_string(),
             timeout_secs: 60,
         }
     }
@@ -333,10 +288,7 @@ pub struct ClassificationRequest {
     pub text: String,
     pub note: Option<String>,
     pub when_date: Option<DateTime>,
-    pub manual_category_ids: Vec<CategoryId>,
     pub current_category_ids: Vec<CategoryId>,
-    pub visible_view_name: Option<String>,
-    pub visible_section_title: Option<String>,
     pub numeric_values: Vec<(CategoryId, Decimal)>,
     pub literal_candidate_categories: Vec<CategoryDescriptor>,
     pub semantic_candidate_categories: Vec<CategoryDescriptor>,
@@ -439,12 +391,7 @@ impl ClassificationSuggestion {
             candidate.provider,
             candidate.assignment.stable_key()
         );
-        let decided_at = match status {
-            SuggestionStatus::Accepted
-            | SuggestionStatus::Rejected
-            | SuggestionStatus::Superseded => Some(Timestamp::now()),
-            SuggestionStatus::Pending => None,
-        };
+        let decided_at = (status != SuggestionStatus::Pending).then(Timestamp::now);
         Self {
             id: Uuid::new_v5(&Uuid::NAMESPACE_OID, identity.as_bytes()),
             item_id: candidate.item_id,
@@ -465,9 +412,6 @@ impl ClassificationSuggestion {
 pub trait ClassificationProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult>;
-    fn is_cheap(&self) -> bool {
-        false
-    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -568,30 +512,27 @@ struct OllamaModelListResponse {
     data: Vec<OllamaModelEntry>,
 }
 
+fn storage_error(err: reqwest::Error) -> AgletError {
+    AgletError::StorageError {
+        source: Box::new(err),
+    }
+}
+
 /// Queries the Ollama API for available models.
 pub fn list_ollama_models(settings: &OllamaProviderSettings) -> Result<Vec<String>> {
     let client = Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
-        .map_err(|err| AgletError::StorageError {
-            source: Box::new(err),
-        })?;
+        .map_err(storage_error)?;
     let url = format!("{}/models", settings.base_url.trim_end_matches('/'));
-    let response = client
+    let parsed: OllamaModelListResponse = client
         .get(url)
         .send()
-        .map_err(|err| AgletError::StorageError {
-            source: Box::new(err),
-        })?;
-    let response = response
+        .map_err(storage_error)?
         .error_for_status()
-        .map_err(|err| AgletError::StorageError {
-            source: Box::new(err),
-        })?;
-    let parsed: OllamaModelListResponse =
-        response.json().map_err(|err| AgletError::StorageError {
-            source: Box::new(err),
-        })?;
+        .map_err(storage_error)?
+        .json()
+        .map_err(storage_error)?;
     let mut models: Vec<String> = parsed.data.into_iter().map(|entry| entry.id).collect();
     models.sort();
     Ok(models)
@@ -608,9 +549,6 @@ impl ChatTransport for ReqwestChatTransport {
         system_prompt: &str,
         user_prompt: &str,
     ) -> Result<Option<ChatCompletion>> {
-        let storage_error = |err: reqwest::Error| AgletError::StorageError {
-            source: Box::new(err),
-        };
         let client = Client::builder()
             .timeout(Duration::from_secs(endpoint.timeout_secs))
             .build()
@@ -701,10 +639,6 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
         PROVIDER_ID_IMPLICIT_STRING
     }
 
-    fn is_cheap(&self) -> bool {
-        true
-    }
-
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
         let match_text = request.match_text();
         let mut out = Vec::new();
@@ -717,28 +651,40 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
             ) else {
                 continue;
             };
-            let rationale = match matched.source {
-                ImplicitMatchSource::CategoryName => {
-                    format!("matched category name '{}'", matched.matched_term)
-                }
-                ImplicitMatchSource::AlsoMatch => {
-                    format!("matched also-match term '{}'", matched.matched_term)
-                }
+            let term_kind = match matched.source {
+                ImplicitMatchSource::CategoryName => "category name",
+                ImplicitMatchSource::AlsoMatch => "also-match term",
             };
-            out.push(ClassificationCandidate {
-                item_id: request.item_id,
-                assignment: CandidateAssignment::Category(category.id),
-                provider: self.id().to_string(),
-                model: None,
-                confidence: Some(1.0),
-                rationale: Some(rationale),
-                context_hash: "request:v1".to_string(),
-            });
+            let rationale = format!("matched {term_kind} '{}'", matched.matched_term);
+            out.push(literal_candidate(
+                request,
+                self.id(),
+                CandidateAssignment::Category(category.id),
+                rationale,
+            ));
         }
         Ok(ProviderClassificationResult {
             candidates: out,
             debug_summary: None,
         })
+    }
+}
+
+/// A certain (confidence 1.0) candidate from a non-LLM provider.
+fn literal_candidate(
+    request: &ClassificationRequest,
+    provider: &str,
+    assignment: CandidateAssignment,
+    rationale: String,
+) -> ClassificationCandidate {
+    ClassificationCandidate {
+        item_id: request.item_id,
+        assignment,
+        provider: provider.to_string(),
+        model: None,
+        confidence: Some(1.0),
+        rationale: Some(rationale),
+        context_hash: "request:v1".to_string(),
     }
 }
 
@@ -752,10 +698,6 @@ impl ClassificationProvider for WhenParserProvider {
         PROVIDER_ID_WHEN_PARSER
     }
 
-    fn is_cheap(&self) -> bool {
-        true
-    }
-
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
         let Some(parsed) = self.parser.parse(&request.text, self.reference_date) else {
             return Ok(ProviderClassificationResult::default());
@@ -767,15 +709,12 @@ impl ClassificationProvider for WhenParserProvider {
             .to_string();
 
         Ok(ProviderClassificationResult {
-            candidates: vec![ClassificationCandidate {
-                item_id: request.item_id,
-                assignment: CandidateAssignment::When(parsed.datetime),
-                provider: self.id().to_string(),
-                model: None,
-                confidence: Some(1.0),
-                rationale: Some(format!("parsed date expression '{}'", matched_text)),
-                context_hash: "request:v1".to_string(),
-            }],
+            candidates: vec![literal_candidate(
+                request,
+                self.id(),
+                CandidateAssignment::When(parsed.datetime),
+                format!("parsed date expression '{}'", matched_text),
+            )],
             debug_summary: None,
         })
     }
@@ -894,6 +833,7 @@ const SEMANTIC_NOTE_CHAR_LIMIT: usize = 500;
 
 fn build_semantic_user_prompt(request: &ClassificationRequest) -> String {
     let name_map = &request.all_category_names;
+    let name_of = |id: &CategoryId| name_map.get(id).cloned().unwrap_or_else(|| id.to_string());
 
     // Identify which categories are parents (have children in the list).
     let parent_ids: HashSet<CategoryId> = request
@@ -949,16 +889,8 @@ fn build_semantic_user_prompt(request: &ClassificationRequest) -> String {
     }
 
     if !request.current_category_ids.is_empty() {
-        let mut current_names: Vec<String> = request
-            .current_category_ids
-            .iter()
-            .map(|id| {
-                name_map
-                    .get(id)
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| id.to_string())
-            })
-            .collect();
+        let mut current_names: Vec<String> =
+            request.current_category_ids.iter().map(name_of).collect();
         current_names.sort();
         lines.push(format!("Already assigned: {}", current_names.join(", ")));
     }
@@ -966,13 +898,7 @@ fn build_semantic_user_prompt(request: &ClassificationRequest) -> String {
         let mut nv: Vec<String> = request
             .numeric_values
             .iter()
-            .map(|(id, value)| {
-                let name = name_map
-                    .get(id)
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| id.to_string());
-                format!("{name}={value}")
-            })
+            .map(|(id, value)| format!("{}={value}", name_of(id)))
             .collect();
         nv.sort();
         lines.push(format!("Numeric: {}", nv.join(", ")));
@@ -1213,13 +1139,6 @@ impl<'a> ClassificationService<'a> {
 
     fn build_request(&self, item: &Item) -> Result<ClassificationRequest> {
         let categories = self.store.get_hierarchy()?;
-        let manual_category_ids = item
-            .assignments
-            .iter()
-            .filter_map(|(category_id, assignment)| {
-                (assignment.source() == AssignmentSource::Manual).then_some(*category_id)
-            })
-            .collect();
         let current_category_ids = item.assignments.keys().copied().collect();
         let numeric_values = item
             .assignments
@@ -1237,10 +1156,7 @@ impl<'a> ClassificationService<'a> {
         let mut literal_candidate_categories = Vec::new();
         let mut semantic_candidate_categories = Vec::new();
         for category in categories {
-            if RESERVED_CATEGORY_NAMES
-                .iter()
-                .any(|reserved| reserved.eq_ignore_ascii_case(&category.name))
-            {
+            if is_reserved_category_name(&category.name) {
                 continue;
             }
             let descriptor = CategoryDescriptor {
@@ -1270,10 +1186,7 @@ impl<'a> ClassificationService<'a> {
             text: item.text.clone(),
             note: item.note.clone(),
             when_date: item.when_date,
-            manual_category_ids,
             current_category_ids,
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values,
             literal_candidate_categories,
             semantic_candidate_categories,
@@ -1318,17 +1231,14 @@ pub fn execute_providers(
         }
     }
 
-    candidates.sort_by(|left, right| {
-        left.provider.cmp(&right.provider).then_with(|| {
-            left.assignment
-                .stable_key()
-                .cmp(&right.assignment.stable_key())
-        })
-    });
-    candidates.dedup_by(|left, right| {
-        left.provider == right.provider
-            && left.assignment.stable_key() == right.assignment.stable_key()
-    });
+    let identity = |candidate: &ClassificationCandidate| {
+        (
+            candidate.provider.clone(),
+            candidate.assignment.stable_key(),
+        )
+    };
+    candidates.sort_by_key(identity);
+    candidates.dedup_by_key(|candidate| identity(candidate));
 
     Ok((candidates, debug_summaries))
 }
@@ -1431,10 +1341,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![category_a.clone(), category_b.clone()],
@@ -1492,10 +1399,7 @@ mod tests {
             text: "fix crash on startup".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![
@@ -1540,10 +1444,7 @@ mod tests {
             text: "Refine TUI assignment UX".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: vec![high.id],
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![high.clone()],
@@ -1557,7 +1458,7 @@ mod tests {
 
     #[test]
     fn openai_provider_defaults_to_gpt_5_4_nano() {
-        let settings = OpenAiProviderSettings::default();
+        let settings = ClassificationConfig::default().openai;
         assert_eq!(settings.model, "gpt-5.4-nano");
     }
 
@@ -1587,10 +1488,7 @@ mod tests {
             text: "Investigate caching".to_string(),
             note: Some(long_note),
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: vec![child.id],
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![parent.clone(), child.clone()],
@@ -1668,10 +1566,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![CategoryDescriptor {
@@ -1727,10 +1622,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: Some("Need a hotel near the conference".to_string()),
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![travel.clone()],
@@ -1784,10 +1676,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![CategoryDescriptor {

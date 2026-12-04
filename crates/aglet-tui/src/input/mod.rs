@@ -6,14 +6,23 @@ pub(crate) fn is_ctrl_s(key: KeyEvent) -> bool {
         && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
+/// List movement step: +1 for Down or `j`, -1 for anything else (Up or `k`
+/// in callers that matched those four keys).
+pub(crate) fn down_or_up_delta(code: KeyCode) -> i32 {
+    if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
+        1
+    } else {
+        -1
+    }
+}
+
 impl App {
     pub(crate) fn handle_key_event(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<bool> {
-        self.clear_expired_transient_status();
-        self.clear_transient_status_on_key(key);
+        self.transient.status = None;
         if self.mode == Mode::Normal {
             return self.handle_normal_key_event(key, aglet);
         }
-        self.normal_mode_prefix = None;
+        self.normal_mode_g_prefix = false;
         self.handle_key(key, aglet)
     }
 
@@ -65,23 +74,17 @@ impl App {
         self.input.clear();
     }
 
-    pub(crate) fn clamped_input_cursor(&self) -> usize {
-        self.input.cursor()
-    }
-
     pub(crate) fn handle_text_input_key(&mut self, key: KeyEvent) -> bool {
         self.input.handle_key_event(key, false)
     }
 
     pub(crate) fn selected_category_is_reserved(&self) -> bool {
         self.selected_category_row()
-            .map(|row| row.is_reserved)
-            .unwrap_or(false)
+            .is_some_and(|row| row.is_reserved)
     }
 
     pub(crate) fn selected_category_is_numeric(&self) -> bool {
         self.selected_category_row()
-            .map(|row| row.value_kind == CategoryValueKind::Numeric)
-            .unwrap_or(false)
+            .is_some_and(|row| row.value_kind == CategoryValueKind::Numeric)
     }
 }
