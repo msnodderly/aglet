@@ -265,35 +265,28 @@ impl App {
             self.status = "View edit failed: no draft".to_string();
             return Ok(false);
         };
-        let view_name = draft.name.clone();
+        let view_name = &draft.name;
         let save_result = if is_new_view {
             aglet.store().create_view(&draft)
         } else {
             aglet.store().update_view(&draft)
         };
-        match save_result {
-            Ok(()) => {
-                self.refresh(aglet.store())?;
-                self.set_view_selection_by_name(&view_name);
-                self.reset_section_filters();
-                self.view_edit_state = None;
-                self.mode = if is_new_view {
-                    Mode::Normal
-                } else {
-                    // Saving selected the edited view; the picker follows it.
-                    Mode::ViewPicker {
-                        index: self.view_index,
-                    }
-                };
-                self.status = if is_new_view {
-                    format!("Created and switched to view \"{view_name}\"")
-                } else {
-                    format!("Saved view \"{view_name}\"")
-                };
-            }
-            Err(err) => {
-                self.status = format!("View save failed: {err}");
-            }
+        if let Err(err) = save_result {
+            self.status = format!("View save failed: {err}");
+            return Ok(true);
+        }
+        self.refresh(aglet.store())?;
+        self.set_view_selection_by_name(view_name);
+        self.reset_section_filters();
+        self.view_edit_state = None;
+        if is_new_view {
+            self.mode = Mode::Normal;
+            self.status = format!("Created and switched to view \"{view_name}\"");
+        } else {
+            // Saving selected the edited view; the picker follows it.
+            let index = self.view_index;
+            self.mode = Mode::ViewPicker { index };
+            self.status = format!("Saved view \"{view_name}\"");
         }
         Ok(true)
     }
