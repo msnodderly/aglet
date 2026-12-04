@@ -380,13 +380,10 @@ struct App {
     item_assign_preview: AssignmentPreview,
     /// Vetoed categories for the item under the assign picker / inspector —
     /// rendered as `[-]` rows (Agenda's negative assignment marker).
-    item_assign_vetoes: std::collections::HashSet<aglet_core::model::CategoryId>,
+    item_assign_vetoes: HashSet<CategoryId>,
     /// All vetoes by item, refreshed with the board — powers the Preview
     /// Info provenance panel's veto line.
-    vetoes_by_item: std::collections::HashMap<
-        aglet_core::model::ItemId,
-        std::collections::HashSet<aglet_core::model::CategoryId>,
-    >,
+    vetoes_by_item: HashMap<ItemId, HashSet<CategoryId>>,
     item_assign_return_target: Option<ItemAssignReturnTarget>,
     input_panel: Option<input_panel::InputPanel>,
     link_wizard: Option<LinkWizardState>,
