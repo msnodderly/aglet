@@ -113,7 +113,7 @@ impl App {
         } else {
             self.search_mode.prev()
         };
-        self.persist_search_mode(store)?;
+        store.set_app_setting(Self::SEARCH_MODE_SETTING_KEY, self.search_mode.label())?;
         self.refresh(store)?;
         self.status = format!("Search mode: {}", self.search_mode_label());
         Ok(())
@@ -144,17 +144,12 @@ impl App {
         Ok(())
     }
 
-    pub(crate) fn load_show_note_glyphs(&mut self, store: &Store) -> TuiResult<()> {
-        let persisted = store.get_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY)?;
-        self.show_note_glyphs = persisted.as_deref() == Some("on");
-        Ok(())
-    }
-
     /// Loads every persisted display setting: auto-refresh, borders, glyphs, search.
     fn load_display_settings(&mut self, store: &Store) -> TuiResult<()> {
         self.load_auto_refresh_interval(store)?;
         self.load_section_border_mode(store)?;
-        self.load_show_note_glyphs(store)?;
+        let glyphs = store.get_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY)?;
+        self.show_note_glyphs = glyphs.as_deref() == Some("on");
         self.load_search_mode(store)
     }
 
@@ -171,11 +166,6 @@ impl App {
     pub(crate) fn persist_show_note_glyphs(&self, store: &Store) -> TuiResult<()> {
         let value = self.show_note_glyphs_label();
         Ok(store.set_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY, value)?)
-    }
-
-    pub(crate) fn persist_search_mode(&self, store: &Store) -> TuiResult<()> {
-        let value = self.search_mode.label();
-        Ok(store.set_app_setting(Self::SEARCH_MODE_SETTING_KEY, value)?)
     }
 
     pub(crate) fn load_last_view_name(&mut self, store: &Store) -> TuiResult<()> {
@@ -581,32 +571,21 @@ impl App {
         self.column_index = self.current_slot_item_column_index();
     }
 
-    /// When EmptySections::Hide is active, advance slot_index past empty slots
-    /// in the direction of `delta`. If no non-empty slot is reachable, stay put.
+    /// When EmptySections::Hide is active, move slot_index to the nearest
+    /// non-empty slot (the current one included) in the direction of `delta`.
+    /// If no non-empty slot is reachable, stay put.
     fn skip_hidden_slots(&mut self, delta: i32) {
-        let step = if delta > 0 { 1i32 } else { -1i32 };
-        let start = self.slot_index;
-        for _ in 0..self.slots.len() {
-            if self
-                .slots
-                .get(self.slot_index)
-                .is_none_or(|s| !s.items.is_empty())
-            {
-                return; // landed on a non-empty slot (or out of range)
-            }
-            let next = next_index_clamped(self.slot_index, self.slots.len(), step);
-            if next == self.slot_index {
-                break; // hit edge, can't advance further
-            }
-            self.slot_index = next;
+        if self.slot_index >= self.slots.len() {
+            return;
         }
-        // If we couldn't find a non-empty slot, revert.
-        if self
-            .slots
-            .get(self.slot_index)
-            .is_none_or(|s| s.items.is_empty())
-        {
-            self.slot_index = start;
+        let non_empty = |index: &usize| !self.slots[*index].items.is_empty();
+        let found = if delta > 0 {
+            (self.slot_index..self.slots.len()).find(non_empty)
+        } else {
+            (0..=self.slot_index).rev().find(non_empty)
+        };
+        if let Some(index) = found {
+            self.slot_index = index;
         }
     }
 
@@ -1069,47 +1048,42 @@ impl App {
     /// the selected item, e.g. `via Sheffield Financial` for subsumption or
     /// `via "maybe"` for an implicit text match (UX audit P2-4).
     pub(crate) fn selected_item_assignment_via(&self, category_id: CategoryId) -> Option<String> {
+        use AssignmentExplanation as E;
         let assignment = self.selected_item_assignment(category_id)?;
-        match &assignment.explanation {
-            AssignmentExplanation::Subsumption {
-                via_child_category_name,
-                ..
-            } => Some(format!("via {via_child_category_name}")),
-            AssignmentExplanation::ImplicitMatch { matched_term, .. } => {
-                Some(format!("via \"{matched_term}\""))
-            }
-            AssignmentExplanation::Action {
-                trigger_category_name,
-                ..
-            } => Some(format!("via {trigger_category_name}")),
-            AssignmentExplanation::ProfileCondition {
-                owner_category_name,
+        Some(match &assignment.explanation {
+            E::Subsumption {
+                via_child_category_name: name,
                 ..
             }
-            | AssignmentExplanation::DateCondition {
-                owner_category_name,
+            | E::Action {
+                trigger_category_name: name,
+                ..
+            } => format!("via {name}"),
+            E::ImplicitMatch { matched_term, .. } => format!("via \"{matched_term}\""),
+            E::ProfileCondition {
+                owner_category_name: name,
                 ..
             }
-            | AssignmentExplanation::NumericCondition {
-                owner_category_name,
+            | E::DateCondition {
+                owner_category_name: name,
                 ..
             }
-            | AssignmentExplanation::ConditionGroup {
-                owner_category_name,
+            | E::NumericCondition {
+                owner_category_name: name,
                 ..
-            } => Some(format!("via {owner_category_name} rule")),
-            AssignmentExplanation::AutoClassified { provider_id, .. }
-                if provider_id == PROVIDER_ID_IMPLICIT_STRING =>
-            {
-                // Normalized with ImplicitMatch to one UX string (AGENTS.md).
-                Some("via text match".to_string())
             }
-            AssignmentExplanation::AutoClassified { provider_id, .. } => {
-                Some(format!("via {provider_id}"))
+            | E::ConditionGroup {
+                owner_category_name: name,
+                ..
+            } => format!("via {name} rule"),
+            // Normalized with ImplicitMatch to one UX string (AGENTS.md).
+            E::AutoClassified { provider_id, .. } if provider_id == PROVIDER_ID_IMPLICIT_STRING => {
+                "via text match".to_string()
             }
-            AssignmentExplanation::SuggestionAccepted { .. } => Some("via suggestion".to_string()),
-            AssignmentExplanation::Manual { .. } | AssignmentExplanation::Legacy { .. } => None,
-        }
+            E::AutoClassified { provider_id, .. } => format!("via {provider_id}"),
+            E::SuggestionAccepted { .. } => "via suggestion".to_string(),
+            E::Manual { .. } | E::Legacy { .. } => return None,
+        })
     }
 
     pub(crate) fn selected_item_has_actionable_assignment(&self) -> bool {
@@ -1467,11 +1441,20 @@ impl App {
                     Err(_) => return,
                 };
 
+                // Membership is per item, so each view's current placement
+                // resolves once from the unchanged item list.
+                let resolve = |items: &[Item], view| {
+                    resolve_view(view, items, &self.categories, reference_date)
+                };
+                let current: Vec<_> = self
+                    .views
+                    .iter()
+                    .map(|view| resolve(&self.all_items, view))
+                    .collect();
                 for item_id in &action_ids {
-                    let Some(item) = self.item_by_id(*item_id) else {
-                        continue;
-                    };
-                    let Some(hypothetical) = hypotheticals.remove(item_id) else {
+                    let (Some(item), Some(hypothetical)) =
+                        (self.item_by_id(*item_id), hypotheticals.remove(item_id))
+                    else {
                         continue;
                     };
                     let current_assignments: HashSet<_> =
@@ -1485,17 +1468,11 @@ impl App {
                         .cat_to_remove
                         .extend(current_assignments.difference(&hypothetical_assignments));
 
-                    // Build item lists: current and hypothetical.
-                    let other_items = self.all_items.iter().filter(|i| i.id != *item_id);
-                    let current_items: Vec<Item> =
-                        other_items.clone().chain([item]).cloned().collect();
-                    let hyp_items: Vec<Item> = other_items.cloned().chain([hypothetical]).collect();
-
-                    for (view_idx, view) in self.views.iter().enumerate() {
-                        let cur =
-                            resolve_view(view, &current_items, &self.categories, reference_date);
-                        let hyp = resolve_view(view, &hyp_items, &self.categories, reference_date);
-                        let cur_section = Self::item_membership_in_view_result(*item_id, &cur);
+                    let others = self.all_items.iter().filter(|i| i.id != *item_id);
+                    let hyp_items: Vec<Item> = others.cloned().chain([hypothetical]).collect();
+                    for (view_idx, (view, cur)) in self.views.iter().zip(&current).enumerate() {
+                        let hyp = resolve(&hyp_items, view);
+                        let cur_section = Self::item_membership_in_view_result(*item_id, cur);
                         let hyp_section = Self::item_membership_in_view_result(*item_id, &hyp);
                         if cur_section != hyp_section {
                             let at_view = |slot| (view_idx, slot);
