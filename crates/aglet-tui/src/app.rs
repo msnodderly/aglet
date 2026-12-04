@@ -16,6 +16,18 @@ pub(crate) fn parse_external_editor_command(editor: &str) -> Result<(String, Vec
     Ok((command.clone(), args.to_vec()))
 }
 
+/// `? N pending suggestion(s)`.
+fn pending_suggestions_label(count: usize) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("? {count} pending suggestion{plural}")
+}
+
+fn debug_log_classification(aglet: &Aglet<'_>, message: &str) {
+    if aglet.debug_enabled() {
+        aglet_core::classification::append_classification_debug_log(message);
+    }
+}
+
 impl App {
     const AUTO_REFRESH_STATUS_TTL: Duration = Duration::from_millis(2_000);
     const AUTO_REFRESH_SETTING_KEY: &'static str = "tui.auto_refresh_interval";
@@ -213,38 +225,37 @@ impl App {
         Ok(due)
     }
 
-    pub(crate) fn effective_section_flow(&self) -> SectionFlow {
-        self.current_view()
-            .map(|view| view.section_flow)
-            .unwrap_or(SectionFlow::Vertical)
-    }
-
     pub(crate) fn is_horizontal_section_flow(&self) -> bool {
-        self.effective_section_flow() == SectionFlow::Horizontal
+        self.current_view()
+            .is_some_and(|view| view.section_flow == SectionFlow::Horizontal)
     }
 
-    fn clamp_horizontal_slot_item_indices(&mut self) {
-        if self.horizontal_slot_item_indices.len() != self.slots.len() {
-            self.horizontal_slot_item_indices = vec![0; self.slots.len()];
-        }
-        for (slot_index, slot) in self.slots.iter().enumerate() {
-            let max_index = slot.items.len().saturating_sub(1);
-            if let Some(stored) = self.horizontal_slot_item_indices.get_mut(slot_index) {
-                *stored = (*stored).min(max_index);
-            }
+    /// Clamps each per-slot index to its slot's last item.
+    fn clamp_to_slot_items(indices: &mut [usize], slots: &[Slot]) {
+        for (stored, slot) in indices.iter_mut().zip(slots) {
+            *stored = (*stored).min(slot.items.len().saturating_sub(1));
         }
     }
 
-    fn clamp_horizontal_slot_scroll_offsets(&self) {
-        let mut offsets = self.horizontal_slot_scroll_offsets.borrow_mut();
-        if offsets.len() != self.slots.len() {
-            offsets.resize(self.slots.len(), 0);
-        }
-        for (slot_index, slot) in self.slots.iter().enumerate() {
-            let max_index = slot.items.len().saturating_sub(1);
-            if let Some(stored) = offsets.get_mut(slot_index) {
-                *stored = (*stored).min(max_index);
-            }
+    /// Index of the current slot's last item (0 when it is empty or missing).
+    fn current_slot_last_item_index(&self) -> usize {
+        self.current_slot()
+            .map_or(0, |slot| slot.items.len().saturating_sub(1))
+    }
+
+    /// The item index remembered for the current slot, clamped to its items.
+    fn remembered_item_index(&self) -> usize {
+        let stored = self.horizontal_slot_item_indices.get(self.slot_index);
+        stored
+            .copied()
+            .unwrap_or(0)
+            .min(self.current_slot_last_item_index())
+    }
+
+    /// Records `item_index` as the current slot's remembered selection.
+    fn remember_item_index(&mut self) {
+        if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
+            *stored = self.item_index;
         }
     }
 
@@ -314,46 +325,31 @@ impl App {
         self.views = projection::load_views_with_ready_queue(store)?;
         self.workflow_config = store.get_workflow_config()?;
         self.vetoes_by_item = store.list_assignment_vetoes()?;
-        if let Some(active_view_name) = self.active_view_name.clone() {
-            if let Some(index) = self
-                .views
-                .iter()
-                .position(|view| view.name.eq_ignore_ascii_case(&active_view_name))
-            {
-                self.view_index = index;
-            }
+        let active_view = self.active_view_name.as_deref();
+        if let Some(index) = active_view.and_then(|name| self.view_index_by_name(name)) {
+            self.view_index = index;
         }
         self.categories = store.get_hierarchy()?;
         self.category_rows = build_category_rows(&self.categories);
-        if let Some(category_id) = self
-            .category_manager
-            .as_ref()
+        let manager_selection = self.category_manager.as_ref();
+        if let Some(index) = manager_selection
             .and_then(|state| state.selected_category_id)
+            .and_then(|id| self.category_rows.iter().position(|row| row.id == id))
         {
-            if let Some(index) = self
-                .category_rows
-                .iter()
-                .position(|row| row.id == category_id)
-            {
-                self.category_index = index;
-            }
+            self.category_index = index;
         }
         self.category_index = self
             .category_index
             .min(self.category_rows.len().saturating_sub(1));
-        if self.category_manager.is_some() {
-            // Keep visible-row projection in sync with rebuilt category_rows.
-            self.rebuild_category_manager_visible_rows();
-        }
+        // Keep visible-row projection in sync with rebuilt category_rows.
+        self.rebuild_category_manager_visible_rows();
         self.sync_category_manager_state_from_selection();
         let items = store.list_items()?;
         self.all_items = items.clone();
         self.blocked_item_ids = blocked_item_ids(store, &items)?;
         self.category_assignment_counts.clear();
-        for item in &items {
-            for cat_id in item.assignments.keys() {
-                *self.category_assignment_counts.entry(*cat_id).or_insert(0) += 1;
-            }
+        for cat_id in items.iter().flat_map(|item| item.assignments.keys()) {
+            *self.category_assignment_counts.entry(*cat_id).or_insert(0) += 1;
         }
         // Every item gets an entry, linked or not, as readers expect.
         let mut links_by_item = store.list_item_links_by_item()?;
@@ -361,77 +357,49 @@ impl App {
             .iter()
             .map(|item| (item.id, links_by_item.remove(&item.id).unwrap_or_default()))
             .collect();
-        let slots = projection::project_slots(self, store, &items)?;
+        self.slots = projection::project_slots(self, store, &items)?;
 
-        self.slots = slots;
         self.prune_selected_items_to_visible_slots();
-        self.clamp_horizontal_slot_item_indices();
-        self.clamp_horizontal_slot_scroll_offsets();
-        self.slot_index = self.slot_index.min(self.slots.len().saturating_sub(1));
-        self.board_scroll_offset = self
-            .board_scroll_offset
-            .min(self.slots.len().saturating_sub(1));
+        if self.horizontal_slot_item_indices.len() != self.slots.len() {
+            self.horizontal_slot_item_indices = vec![0; self.slots.len()];
+        }
+        Self::clamp_to_slot_items(&mut self.horizontal_slot_item_indices, &self.slots);
+        let offsets = self.horizontal_slot_scroll_offsets.get_mut();
+        offsets.resize(self.slots.len(), 0);
+        Self::clamp_to_slot_items(offsets, &self.slots);
+        let last_slot = self.slots.len().saturating_sub(1);
+        self.slot_index = self.slot_index.min(last_slot);
+        self.board_scroll_offset = self.board_scroll_offset.min(last_slot);
         // If Hide mode landed us on an empty slot, advance to the nearest non-empty.
         if self.effective_empty_sections() == EmptySections::Hide {
             self.skip_hidden_slots(1);
         }
         if self.is_horizontal_section_flow() {
-            self.item_index = self
-                .horizontal_slot_item_indices
-                .get(self.slot_index)
-                .copied()
-                .unwrap_or(0)
-                .min(
-                    self.current_slot()
-                        .map(|slot| slot.items.len().saturating_sub(1))
-                        .unwrap_or(0),
-                );
-        } else {
-            self.item_index = self.item_index.min(
-                self.current_slot()
-                    .map(|slot| slot.items.len().saturating_sub(1))
-                    .unwrap_or(0),
-            );
-            if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
-                *stored = self.item_index;
-            }
-        }
-        if self.is_horizontal_section_flow() {
+            self.item_index = self.remembered_item_index();
             self.column_index = self.current_slot_item_column_index();
         } else {
+            self.item_index = self.item_index.min(self.current_slot_last_item_index());
+            self.remember_item_index();
             self.column_index = self.column_index.min(self.current_slot_column_count());
         }
-        let provenance_len = self.preview_info_line_count_for_selected_item();
-        let summary_len = self
+        let provenance_last = self
+            .preview_info_line_count_for_selected_item()
+            .saturating_sub(1);
+        let summary_last = self
             .selected_item()
-            .map(|item| self.item_details_lines_for_item(item).len())
-            .unwrap_or(0);
-        self.inspect_assignment_index = self
-            .inspect_assignment_index
-            .min(provenance_len.saturating_sub(1));
-        self.preview_provenance_scroll = self
-            .preview_provenance_scroll
-            .min(provenance_len.saturating_sub(1));
-        self.preview_summary_scroll = self
-            .preview_summary_scroll
-            .min(summary_len.saturating_sub(1));
-        self.rebuild_classification_ui(store)?;
-
-        Ok(())
+            .map_or(0, |item| self.item_details_lines_for_item(item).len())
+            .saturating_sub(1);
+        self.inspect_assignment_index = self.inspect_assignment_index.min(provenance_last);
+        self.preview_provenance_scroll = self.preview_provenance_scroll.min(provenance_last);
+        self.preview_summary_scroll = self.preview_summary_scroll.min(summary_last);
+        self.rebuild_classification_ui(store)
     }
 
     fn rebuild_classification_ui(&mut self, store: &Store) -> TuiResult<()> {
         let config = store.get_classification_config()?;
-        let mut pending = store.list_pending_suggestions()?;
-        pending.sort_by(|left, right| {
-            left.item_id
-                .cmp(&right.item_id)
-                .then_with(|| left.created_at.cmp(&right.created_at))
-        });
-
         let category_names = category_name_map(&self.categories);
         let mut grouped: HashMap<ItemId, Vec<ClassificationSuggestion>> = HashMap::new();
-        for suggestion in pending {
+        for suggestion in store.list_pending_suggestions()? {
             grouped
                 .entry(suggestion.item_id)
                 .or_default()
@@ -441,42 +409,31 @@ impl App {
         let mut review_items: Vec<ClassificationReviewItem> = grouped
             .into_iter()
             .map(|(item_id, mut suggestions)| {
-                suggestions.sort_by_key(|left| left.created_at);
-                if let Some(item) = self.all_items.iter().find(|item| item.id == item_id) {
-                    ClassificationReviewItem {
-                        item_id,
-                        item_text: item.text.clone(),
-                        note_excerpt: item
-                            .note
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|note| !note.is_empty())
-                            .map(|note| note.lines().next().unwrap_or(note).to_string()),
-                        current_assignments: item_assignment_labels(item, &category_names),
-                        suggestions,
-                    }
-                } else {
-                    ClassificationReviewItem {
-                        item_id,
-                        item_text: format!("Missing item {item_id}"),
-                        note_excerpt: None,
-                        current_assignments: Vec::new(),
-                        suggestions,
-                    }
+                suggestions.sort_by_key(|suggestion| suggestion.created_at);
+                let item = self.all_items.iter().find(|item| item.id == item_id);
+                ClassificationReviewItem {
+                    item_id,
+                    item_text: item.map_or_else(
+                        || format!("Missing item {item_id}"),
+                        |item| item.text.clone(),
+                    ),
+                    note_excerpt: item
+                        .and_then(|item| item.note.as_deref())
+                        .map(str::trim)
+                        .filter(|note| !note.is_empty())
+                        .map(|note| note.lines().next().unwrap_or(note).to_string()),
+                    current_assignments: item
+                        .map(|item| item_assignment_labels(item, &category_names))
+                        .unwrap_or_default(),
+                    suggestions,
                 }
             })
             .collect();
+        let first_created =
+            |item: &ClassificationReviewItem| item.suggestions.first().map(|s| s.created_at);
         review_items.sort_by(|left, right| {
-            right
-                .suggestions
-                .first()
-                .map(|suggestion| suggestion.created_at)
-                .cmp(
-                    &left
-                        .suggestions
-                        .first()
-                        .map(|suggestion| suggestion.created_at),
-                )
+            first_created(right)
+                .cmp(&first_created(left))
                 .then_with(|| {
                     left.item_text
                         .to_ascii_lowercase()
@@ -488,7 +445,6 @@ impl App {
             review_items.iter().map(|item| item.suggestions.len()).sum();
         self.classification.ui.config = config;
         self.classification.ui.review_items = review_items;
-
         Ok(())
     }
 
@@ -501,7 +457,7 @@ impl App {
             self.classification
                 .in_flight_classifications
                 .remove(&result.item_id);
-            self.debug_log_classification(
+            debug_log_classification(
                 aglet,
                 &format!(
                     "background_classification: finished item_id={} candidates={} debug_summaries={:?} error={:?}",
@@ -518,9 +474,8 @@ impl App {
             }
 
             // Staleness check: compare revision hash against current item state.
-            let current_item = match aglet.store().get_item(result.item_id) {
-                Ok(item) => item,
-                Err(_) => continue, // item was deleted
+            let Ok(current_item) = aglet.store().get_item(result.item_id) else {
+                continue; // item was deleted
             };
             let current_hash = aglet_core::classification::item_revision_hash(&current_item);
             if current_hash != result.item_revision_hash {
@@ -538,43 +493,35 @@ impl App {
             )?;
 
             any_applied = true;
+            let noun = if queued == 1 {
+                "suggestion"
+            } else {
+                "suggestions"
+            };
             let remaining = self.classification.in_flight_classifications.len();
-            if remaining > 0 {
+            self.status = if remaining > 0 {
                 let sug_part = if queued > 0 {
-                    format!(
-                        "{queued} new {} — ",
-                        if queued == 1 {
-                            "suggestion"
-                        } else {
-                            "suggestions"
-                        }
-                    )
+                    format!("{queued} new {noun} — ")
                 } else {
                     String::new()
                 };
-                self.status = format!(
+                format!(
                     "Classified '{}': {sug_part}{remaining} still pending…",
                     truncate_str(&current_item.text, 30)
-                );
+                )
             } else if queued > 0 {
-                let sug_word = if queued == 1 {
-                    "suggestion"
-                } else {
-                    "suggestions"
-                };
-                self.status =
-                    format!("Classification complete: {queued} new {sug_word} (Shift+C to review)");
+                format!("Classification complete: {queued} new {noun} (Shift+C to review)")
             } else {
-                let summaries = self.suppress_reported_key_warnings(result.debug_summaries.clone());
+                let summaries = self.suppress_reported_key_warnings(result.debug_summaries);
                 if summaries.is_empty() {
-                    self.status = "Classification complete: no new suggestions".to_string();
+                    "Classification complete: no new suggestions".to_string()
                 } else {
-                    self.status = format!(
+                    format!(
                         "Classification complete: no new suggestions ({})",
                         summaries.join("; ")
-                    );
+                    )
                 }
-            }
+            };
         }
 
         if any_applied {
@@ -584,109 +531,53 @@ impl App {
     }
 
     /// Submit background classification for a single item.
-    /// Returns true if a job was submitted, false if skipped.
     pub(crate) fn submit_background_classification(
         &mut self,
         aglet: &Aglet<'_>,
         item_id: ItemId,
     ) -> TuiResult<BackgroundClassificationSubmitResult> {
+        let log = |event: &str| {
+            debug_log_classification(aglet, &format!("background_classification: {event}"))
+        };
         if self
             .classification
             .in_flight_classifications
             .contains(&item_id)
         {
-            self.debug_log_classification(
-                aglet,
-                &format!(
-                    "background_classification: skip item_id={item_id} reason=already_in_flight"
-                ),
-            );
+            log(&format!("skip item_id={item_id} reason=already_in_flight"));
             return Ok(BackgroundClassificationSubmitResult::AlreadyInFlight);
         }
         let reference_date = jiff::Zoned::now().date();
-        if let Some(job) = aglet.prepare_background_classification(item_id, reference_date)? {
+        let Some(job) = aglet.prepare_background_classification(item_id, reference_date)? else {
+            log(&format!("skip item_id={item_id} reason=no_providers"));
+            return Ok(BackgroundClassificationSubmitResult::NoProvidersEnabled);
+        };
+        log(&format!(
+            "submit item_id={item_id} semantic_provider={:?}",
+            job.config.semantic_provider
+        ));
+        if self.classification.worker.submit(job) {
             self.classification
                 .in_flight_classifications
                 .insert(item_id);
-            self.debug_log_classification(
-                aglet,
-                &format!(
-                    "background_classification: submit item_id={item_id} semantic_provider={:?}",
-                    job.config.semantic_provider
-                ),
-            );
-            if self.classification.worker.submit(job) {
-                Ok(BackgroundClassificationSubmitResult::Submitted)
-            } else {
-                self.classification
-                    .in_flight_classifications
-                    .remove(&item_id);
-                self.debug_log_classification(
-                    aglet,
-                    &format!(
-                        "background_classification: submit_failed item_id={item_id} reason=worker_disconnected"
-                    ),
-                );
-                Err(std::io::Error::other("background classification worker unavailable").into())
-            }
-        } else {
-            self.debug_log_classification(
-                aglet,
-                &format!("background_classification: skip item_id={item_id} reason=no_providers"),
-            );
-            Ok(BackgroundClassificationSubmitResult::NoProvidersEnabled)
+            return Ok(BackgroundClassificationSubmitResult::Submitted);
         }
-    }
-
-    fn debug_log_classification(&self, aglet: &Aglet<'_>, message: &str) {
-        if aglet.debug_enabled() {
-            aglet_core::classification::append_classification_debug_log(message);
-        }
+        log(&format!(
+            "submit_failed item_id={item_id} reason=worker_disconnected"
+        ));
+        Err(std::io::Error::other("background classification worker unavailable").into())
     }
 
     pub(crate) fn move_slot_cursor(&mut self, delta: i32) {
         if self.slots.is_empty() {
             return;
         }
-        let hide_empty = self.effective_empty_sections() == EmptySections::Hide;
-        if self.is_horizontal_section_flow() {
-            if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
-                *stored = self.item_index;
-            }
-            self.slot_index = next_index_clamped(self.slot_index, self.slots.len(), delta);
-            if hide_empty {
-                self.skip_hidden_slots(delta);
-            }
-            self.item_index = self
-                .horizontal_slot_item_indices
-                .get(self.slot_index)
-                .copied()
-                .unwrap_or(0)
-                .min(
-                    self.current_slot()
-                        .map(|slot| slot.items.len().saturating_sub(1))
-                        .unwrap_or(0),
-                );
-            self.column_index = self.current_slot_item_column_index();
-            return;
-        }
-        if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
-            *stored = self.item_index;
-        }
+        self.remember_item_index();
         self.slot_index = next_index_clamped(self.slot_index, self.slots.len(), delta);
-        if hide_empty {
+        if self.effective_empty_sections() == EmptySections::Hide {
             self.skip_hidden_slots(delta);
         }
-        self.item_index = self
-            .horizontal_slot_item_indices
-            .get(self.slot_index)
-            .copied()
-            .unwrap_or(0)
-            .min(
-                self.current_slot()
-                    .map(|slot| slot.items.len().saturating_sub(1))
-                    .unwrap_or(0),
-            );
+        self.item_index = self.remembered_item_index();
         self.column_index = self.current_slot_item_column_index();
     }
 
@@ -723,17 +614,8 @@ impl App {
         let Some(slot) = self.current_slot() else {
             return;
         };
-        if slot.items.is_empty() {
-            self.item_index = 0;
-            if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
-                *stored = 0;
-            }
-            return;
-        }
         self.item_index = next_index_clamped(self.item_index, slot.items.len(), delta);
-        if let Some(stored) = self.horizontal_slot_item_indices.get_mut(self.slot_index) {
-            *stored = self.item_index;
-        }
+        self.remember_item_index();
     }
 
     pub(crate) fn move_category_cursor(&mut self, delta: i32) {
@@ -744,11 +626,6 @@ impl App {
                 self.set_category_manager_visible_selection(next_visible);
                 return;
             }
-        }
-        if self.category_rows.is_empty() {
-            self.category_index = 0;
-            self.sync_category_manager_state_from_selection();
-            return;
         }
         self.category_index =
             next_index_clamped(self.category_index, self.category_rows.len(), delta);
@@ -772,38 +649,21 @@ impl App {
         if self.slots.len() < 2 {
             return Ok(());
         }
+        // A selected item means the current slot exists.
         let Some(item_id) = self.selected_item_id() else {
             return Ok(());
         };
-
-        let from_index = self.slot_index;
         let to_index = next_index_clamped(self.slot_index, self.slots.len(), delta);
-        if from_index == to_index {
+        if self.slot_index == to_index {
             return Ok(());
         }
-
-        let from_context = self
-            .slots
-            .get(from_index)
-            .map(|slot| slot.context.clone())
-            .ok_or("Invalid source slot".to_string())?;
-        let to_context = self
-            .slots
-            .get(to_index)
-            .map(|slot| slot.context.clone())
-            .ok_or("Invalid target slot".to_string())?;
-        let to_title = self
-            .slots
-            .get(to_index)
-            .map(|slot| slot.title.clone())
-            .unwrap_or_else(|| "new section".to_string());
+        let to_title = self.slots[to_index].title.clone();
         let view = self
             .current_view()
             .cloned()
             .ok_or("No active view".to_string())?;
-
-        let from_section = Self::section_for_context(&view, &from_context)?;
-        let to_section = Self::section_for_context(&view, &to_context)?;
+        let from_section = Self::section_for_context(&view, &self.slots[self.slot_index].context)?;
+        let to_section = Self::section_for_context(&view, &self.slots[to_index].context)?;
         let preview =
             Aglet::preview_section_move(&view, from_section.as_ref(), to_section.as_ref());
 
@@ -836,16 +696,14 @@ impl App {
         target_title: &str,
         preview: &aglet_core::aglet::SectionMovePreview,
     ) -> String {
-        let mut removed = self.category_names_for_status(&preview.to_unassign);
-        let mut added = self.category_names_for_status(&preview.to_assign);
+        let removed = self.category_names_for_status(&preview.to_unassign);
+        let added = self.category_names_for_status(&preview.to_assign);
         if removed.is_empty() && added.is_empty() {
             return format!("Moved to {target_title}");
         }
-
-        removed.iter_mut().for_each(|name| name.insert(0, '-'));
-        added.iter_mut().for_each(|name| name.insert(0, '+'));
-        let mut changes = removed;
-        changes.extend(added);
+        let changes: Vec<String> = (removed.iter().map(|name| format!("-{name}")))
+            .chain(added.iter().map(|name| format!("+{name}")))
+            .collect();
         format!("Moved to {target_title} ({})", changes.join(" "))
     }
 
@@ -853,15 +711,18 @@ impl App {
         let mut names: Vec<String> = category_ids
             .iter()
             .map(|id| {
-                self.categories
-                    .iter()
-                    .find(|category| category.id == *id)
-                    .map(|category| category.name.clone())
-                    .unwrap_or_else(|| "(deleted)".to_string())
+                self.category_by_id(*id)
+                    .map_or("(deleted)", |category| category.name.as_str())
+                    .to_string()
             })
             .collect();
         names.sort_by_key(|name| name.to_ascii_lowercase());
         names
+    }
+
+    /// The category with `id`, if it still exists.
+    pub(crate) fn category_by_id(&self, id: CategoryId) -> Option<&Category> {
+        self.categories.iter().find(|category| category.id == id)
     }
 
     pub(crate) fn insert_into_context(
@@ -872,40 +733,33 @@ impl App {
         context: &SlotContext,
     ) -> TuiResult<()> {
         match Self::section_for_context(view, context)? {
-            Some(section) => {
-                aglet.insert_item_in_section(item_id, view, &section)?;
-            }
-            None => {
-                aglet.insert_item_in_unmatched(item_id, view)?;
-            }
-        }
+            Some(section) => aglet.insert_item_in_section(item_id, view, &section)?,
+            None => aglet.insert_item_in_unmatched(item_id, view)?,
+        };
         Ok(())
     }
 
     fn section_for_context(view: &View, context: &SlotContext) -> TuiResult<Option<Section>> {
-        match context {
-            SlotContext::Section { section_index } => view
-                .sections
-                .get(*section_index)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| "Section not found".into()),
-            SlotContext::GeneratedSection {
-                section_index,
-                on_insert_assign,
-                on_remove_unassign,
-            } => {
-                let mut section = view
-                    .sections
-                    .get(*section_index)
-                    .cloned()
-                    .ok_or("Section not found".to_string())?;
-                section.on_insert_assign = on_insert_assign.clone();
-                section.on_remove_unassign = on_remove_unassign.clone();
-                Ok(Some(section))
-            }
-            SlotContext::Unmatched => Ok(None),
+        let (SlotContext::Section { section_index }
+        | SlotContext::GeneratedSection { section_index, .. }) = context
+        else {
+            return Ok(None);
+        };
+        let mut section = view
+            .sections
+            .get(*section_index)
+            .cloned()
+            .ok_or("Section not found".to_string())?;
+        if let SlotContext::GeneratedSection {
+            on_insert_assign,
+            on_remove_unassign,
+            ..
+        } = context
+        {
+            section.on_insert_assign = on_insert_assign.clone();
+            section.on_remove_unassign = on_remove_unassign.clone();
         }
+        Ok(Some(section))
     }
 
     pub(crate) fn current_slot(&self) -> Option<&Slot> {
@@ -951,23 +805,25 @@ impl App {
         self.slot_sort_column_for_board_index(slot, self.column_index)
     }
 
+    /// The current view's section backing `slot` (none for the unmatched slot).
+    fn slot_section(&self, slot: &Slot) -> Option<&Section> {
+        let (SlotContext::Section { section_index }
+        | SlotContext::GeneratedSection { section_index, .. }) = slot.context
+        else {
+            return None;
+        };
+        self.current_view()?.sections.get(section_index)
+    }
+
     pub(crate) fn slot_sort_column_for_board_index(
         &self,
         slot: &Slot,
         board_column_index: usize,
     ) -> Option<SlotSortColumn> {
-        let item_column_index = self.slot_item_column_index(slot);
-        if board_column_index == item_column_index {
+        if board_column_index == self.slot_item_column_index(slot) {
             return Some(SlotSortColumn::ItemText);
         }
-
-        let view = self.current_view()?;
-        let section_index = match slot.context {
-            SlotContext::Section { section_index }
-            | SlotContext::GeneratedSection { section_index, .. } => section_index,
-            SlotContext::Unmatched => return None,
-        };
-        let section = view.sections.get(section_index)?;
+        let section = self.slot_section(slot)?;
         let section_column_index =
             Self::board_column_to_section_column_index(section, board_column_index)?;
         let column = section.columns.get(section_column_index)?;
@@ -982,24 +838,13 @@ impl App {
     }
 
     pub(crate) fn slot_item_column_index(&self, slot: &Slot) -> usize {
-        let Some(view) = self.current_view() else {
-            return 0;
-        };
-        match slot.context {
-            SlotContext::Section { section_index }
-            | SlotContext::GeneratedSection { section_index, .. } => view
-                .sections
-                .get(section_index)
-                .map(Self::section_item_column_index)
-                .unwrap_or(0),
-            SlotContext::Unmatched => 0,
-        }
+        self.slot_section(slot)
+            .map_or(0, Self::section_item_column_index)
     }
 
     pub(crate) fn current_slot_item_column_index(&self) -> usize {
         self.current_slot()
-            .map(|slot| self.slot_item_column_index(slot))
-            .unwrap_or(0)
+            .map_or(0, |slot| self.slot_item_column_index(slot))
     }
 
     pub(crate) fn board_column_to_section_column_index(
@@ -1030,25 +875,9 @@ impl App {
     }
 
     pub(crate) fn current_slot_column_count(&self) -> usize {
-        let Some(slot) = self.current_slot() else {
-            return 0;
-        };
-        let Some(view) = self.current_view() else {
-            return 0;
-        };
-        match slot.context {
-            SlotContext::Section { section_index }
-            | SlotContext::GeneratedSection {
-                section_index,
-                on_insert_assign: _,
-                on_remove_unassign: _,
-            } => view
-                .sections
-                .get(section_index)
-                .map(|s| s.columns.len())
-                .unwrap_or(0),
-            SlotContext::Unmatched => 0,
-        }
+        self.current_slot()
+            .and_then(|slot| self.slot_section(slot))
+            .map_or(0, |section| section.columns.len())
     }
 
     pub(crate) fn selected_item(&self) -> Option<&Item> {
@@ -1072,19 +901,8 @@ impl App {
     }
 
     pub(crate) fn classification_pending_suffix(&self) -> Option<String> {
-        if self.classification.ui.pending_count == 0 {
-            None
-        } else {
-            Some(format!(
-                "? {} pending suggestion{}",
-                self.classification.ui.pending_count,
-                if self.classification.ui.pending_count == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ))
-        }
+        let count = self.classification.ui.pending_count;
+        (count > 0).then(|| pending_suggestions_label(count))
     }
 
     pub(crate) fn assignment_event_status_summary(
@@ -1105,18 +923,13 @@ impl App {
     ) -> Option<String> {
         use aglet_core::model::{AssignmentEvent, AssignmentEventKind};
 
-        if result.assignment_events.is_empty() && result.warnings.is_empty() {
-            return None;
-        }
-
         let is_auto_added = |event: &AssignmentEvent| {
             event.kind == AssignmentEventKind::Assigned && event.summary != "Assigned manually"
         };
-        let auto_added: Vec<&AssignmentEvent> = result
+        let (auto_added, others): (Vec<&AssignmentEvent>, Vec<&AssignmentEvent>) = result
             .assignment_events
             .iter()
-            .filter(|event| is_auto_added(event))
-            .collect();
+            .partition(|event| is_auto_added(event));
 
         let mut parts: Vec<String> = Vec::new();
         if let Some(first) = auto_added.first() {
@@ -1135,12 +948,7 @@ impl App {
         }
 
         let mut other = Vec::new();
-        for event in result
-            .assignment_events
-            .iter()
-            .filter(|event| !is_auto_added(event))
-        {
-            let summary = event.concise_summary();
+        for summary in others.iter().map(|event| event.concise_summary()) {
             if !other.contains(&summary) {
                 other.push(summary);
             }
@@ -1150,15 +958,8 @@ impl App {
         if extra > 0 {
             parts.push(format!("+{extra} more"));
         }
-        for warning in &result.warnings {
-            parts.push(format!("Warning: {warning}"));
-        }
-
-        if parts.is_empty() {
-            None
-        } else {
-            Some(parts.join("; "))
-        }
+        parts.extend(result.warnings.iter().map(|w| format!("Warning: {w}")));
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 
     /// Normalizes the implicit-match explanation summaries (`Matched category
@@ -1172,18 +973,15 @@ impl App {
         let Some(term) = term else {
             return summary.to_string();
         };
-        let location = item
-            .and_then(|item| {
-                let needle = term.to_lowercase();
-                let in_text = item.text.to_lowercase().contains(&needle);
-                let in_note = item
+        let needle = term.to_lowercase();
+        let only_in_note = item.is_some_and(|item| {
+            !item.text.to_lowercase().contains(&needle)
+                && item
                     .note
                     .as_deref()
-                    .map(|note| note.to_lowercase().contains(&needle))
-                    .unwrap_or(false);
-                (!in_text && in_note).then_some(" in note")
-            })
-            .unwrap_or("");
+                    .is_some_and(|note| note.to_lowercase().contains(&needle))
+        });
+        let location = if only_in_note { " in note" } else { "" };
         format!("matched \"{term}\"{location}")
     }
 
@@ -1191,17 +989,10 @@ impl App {
     /// this session, recording new ones as reported. Other messages pass
     /// through untouched.
     pub(crate) fn suppress_reported_key_warnings(&mut self, messages: Vec<String>) -> Vec<String> {
+        let reported = &mut self.classification.reported_missing_key_warnings;
         messages
             .into_iter()
-            .filter(|msg| {
-                if msg.contains("API_KEY not set") {
-                    self.classification
-                        .reported_missing_key_warnings
-                        .insert(msg.clone())
-                } else {
-                    true
-                }
-            })
+            .filter(|msg| !msg.contains("API_KEY not set") || reported.insert(msg.clone()))
             .collect()
     }
 
@@ -1210,99 +1001,66 @@ impl App {
         item_id: ItemId,
         result: &aglet_core::engine::ProcessItemResult,
     ) -> Option<(String, bool)> {
-        let semantic_debug = if result.semantic_debug_messages.is_empty() {
-            None
-        } else {
-            let mut unique = Vec::new();
-            for msg in &result.semantic_debug_messages {
-                if !unique.contains(msg) {
-                    unique.push(msg.clone());
-                }
+        let mut unique = Vec::new();
+        for msg in &result.semantic_debug_messages {
+            if !unique.contains(msg) {
+                unique.push(msg.clone());
             }
-            let unique = self.suppress_reported_key_warnings(unique);
-            if unique.is_empty() {
-                None
-            } else {
-                Some(unique.join("; "))
-            }
+        }
+        let unique = self.suppress_reported_key_warnings(unique);
+        let semantic_debug = (!unique.is_empty()).then(|| unique.join("; "));
+        let with_debug = |message: String| match &semantic_debug {
+            Some(debug) => format!("{message} | {debug}"),
+            None => message,
         };
+
         let pending_for_item = self.pending_suggestion_count_for_item(item_id);
         if pending_for_item > 0 {
-            return Some((
-                match semantic_debug {
-                    Some(debug) => format!(
-                        "? {pending_for_item} pending suggestion{} for this item | {debug}",
-                        if pending_for_item == 1 { "" } else { "s" }
-                    ),
-                    None => format!(
-                        "? {pending_for_item} pending suggestion{} for this item",
-                        if pending_for_item == 1 { "" } else { "s" }
-                    ),
-                },
-                true,
-            ));
+            let message = format!(
+                "{} for this item",
+                pending_suggestions_label(pending_for_item)
+            );
+            return Some((with_debug(message), true));
         }
 
-        let saved_item = self.all_items.iter().find(|item| item.id == item_id);
+        let saved_item = self.item_by_id(item_id);
         if let Some(message) = self.assignment_event_status_summary_for_item(result, saved_item) {
             return Some((message, false));
         }
 
         if result.semantic_candidates_seen > 0 {
-            if result.semantic_candidates_skipped_already_assigned
-                + result.semantic_candidates_skipped_unavailable
-                == result.semantic_candidates_seen
-            {
-                let reason = match (
-                    result.semantic_candidates_skipped_already_assigned > 0,
-                    result.semantic_candidates_skipped_unavailable > 0,
-                ) {
+            let skipped_assigned = result.semantic_candidates_skipped_already_assigned;
+            let skipped_unavailable = result.semantic_candidates_skipped_unavailable;
+            let message = "semantic ran; no new review suggestions";
+            if skipped_assigned + skipped_unavailable == result.semantic_candidates_seen {
+                let reason = match (skipped_assigned > 0, skipped_unavailable > 0) {
                     (true, true) => "all already assigned or unavailable",
                     (true, false) => "all already assigned",
                     (false, true) => "all unavailable under current rules",
                     (false, false) => "no reviewable candidates",
                 };
-                return Some((
-                    match semantic_debug {
-                        Some(debug) => {
-                            format!("semantic ran; no new review suggestions ({reason}) | {debug}")
-                        }
-                        None => format!("semantic ran; no new review suggestions ({reason})"),
-                    },
-                    false,
-                ));
+                return Some((with_debug(format!("{message} ({reason})")), false));
             }
             if result.semantic_candidates_queued_review == 0 {
-                return Some((
-                    match semantic_debug {
-                        Some(debug) => {
-                            format!("semantic ran; no new review suggestions | {debug}")
-                        }
-                        None => "semantic ran; no new review suggestions".to_string(),
-                    },
-                    false,
-                ));
+                return Some((with_debug(message.to_string()), false));
             }
         }
 
-        if let Some(debug) = semantic_debug {
-            return Some((debug, false));
-        }
+        semantic_debug.map(|debug| (debug, false))
+    }
 
-        None
+    /// The item with `id` among all loaded items.
+    pub(crate) fn item_by_id(&self, id: ItemId) -> Option<&Item> {
+        self.all_items.iter().find(|item| item.id == id)
     }
 
     pub(crate) fn selected_item_has_assignment(&self, category_id: CategoryId) -> bool {
-        self.item_assign_anchor_id()
-            .and_then(|item_id| self.all_items.iter().find(|item| item.id == item_id))
-            .or_else(|| self.selected_item())
-            .map(|item| item.assignments.contains_key(&category_id))
-            .unwrap_or(false)
+        self.selected_item_assignment(category_id).is_some()
     }
 
     pub(crate) fn selected_item_assignment(&self, category_id: CategoryId) -> Option<&Assignment> {
         self.item_assign_anchor_id()
-            .and_then(|item_id| self.all_items.iter().find(|item| item.id == item_id))
+            .and_then(|item_id| self.item_by_id(item_id))
             .or_else(|| self.selected_item())
             .and_then(|item| item.assignments.get(&category_id))
     }
