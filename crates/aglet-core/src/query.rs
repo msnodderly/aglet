@@ -4,9 +4,9 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    month_name, weekday_name, AssignmentSource, Category, CategoryId, CategoryValueKind,
-    DateSource, DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, Query,
-    Section, View, WhenBucket, RESERVED_CATEGORY_NAMES,
+    AssignmentSource, Category, CategoryId, CategoryValueKind, DateSource, DatebookAnchor,
+    DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query, Section, View,
+    WhenBucket, RESERVED_CATEGORY_NAMES,
 };
 
 /// Category id to name, for rendering assignments.
@@ -291,51 +291,21 @@ pub fn section_column_cell(
 /// against a set of buckets (where buckets can overlap, e.g. `ThisMonth` ⊂ `ThisYear`),
 /// use [`bucket_contains`] instead.
 pub fn resolve_when_bucket(when_date: Option<DateTime>, reference_date: Date) -> WhenBucket {
-    let Some(when_datetime) = when_date else {
+    if when_date.is_none() {
         return WhenBucket::NoDate;
-    };
-
-    let when_day = when_datetime.date();
-
-    if when_day < reference_date {
-        return WhenBucket::Overdue;
     }
-
-    if when_day == reference_date {
-        return WhenBucket::Today;
-    }
-
-    if let Ok(tomorrow) = reference_date.checked_add(Span::new().days(1)) {
-        if when_day == tomorrow {
-            return WhenBucket::Tomorrow;
-        }
-    }
-
-    let this_week_start = start_of_iso_week(reference_date);
-    let this_week_end = this_week_start
-        .checked_add(Span::new().days(6))
-        .expect("valid week range");
-
-    if when_day > reference_date && when_day >= this_week_start && when_day <= this_week_end {
-        return WhenBucket::ThisWeek;
-    }
-
-    let next_week_start = this_week_start
-        .checked_add(Span::new().days(7))
-        .expect("valid next week start");
-    let next_week_end = next_week_start
-        .checked_add(Span::new().days(6))
-        .expect("valid next week range");
-
-    if when_day >= next_week_start && when_day <= next_week_end {
-        return WhenBucket::NextWeek;
-    }
-
-    if when_day.year() == reference_date.year() && when_day.month() == reference_date.month() {
-        return WhenBucket::ThisMonth;
-    }
-
-    WhenBucket::Future
+    // Most specific first; the first bucket that contains the date wins.
+    [
+        WhenBucket::Overdue,
+        WhenBucket::Today,
+        WhenBucket::Tomorrow,
+        WhenBucket::ThisWeek,
+        WhenBucket::NextWeek,
+        WhenBucket::ThisMonth,
+    ]
+    .into_iter()
+    .find(|bucket| bucket_contains(*bucket, when_date, reference_date))
+    .unwrap_or(WhenBucket::Future)
 }
 
 /// Returns true if `when_date` falls within the date range described by `bucket`,
@@ -351,6 +321,12 @@ pub fn bucket_contains(
         return matches!(bucket, WhenBucket::NoDate);
     };
     let when_day = when_datetime.date();
+    let in_week_from = |start: Date| {
+        let end = start
+            .checked_add(Span::new().days(6))
+            .expect("valid week range");
+        when_day >= start && when_day <= end
+    };
 
     match bucket {
         WhenBucket::NoDate => false,
@@ -358,34 +334,23 @@ pub fn bucket_contains(
         WhenBucket::Today => when_day == reference_date,
         WhenBucket::Tomorrow => reference_date
             .checked_add(Span::new().days(1))
-            .map(|d| when_day == d)
-            .unwrap_or(false),
-        WhenBucket::ThisWeek => {
-            let start = start_of_iso_week(reference_date);
-            let end = start
-                .checked_add(Span::new().days(6))
-                .expect("valid week range");
-            when_day >= start && when_day <= end
-        }
-        WhenBucket::NextWeek => {
-            let start = start_of_iso_week(reference_date)
+            .is_ok_and(|tomorrow| when_day == tomorrow),
+        WhenBucket::ThisWeek => in_week_from(start_of_iso_week(reference_date)),
+        WhenBucket::NextWeek => in_week_from(
+            start_of_iso_week(reference_date)
                 .checked_add(Span::new().days(7))
-                .expect("valid next week start");
-            let end = start
-                .checked_add(Span::new().days(6))
-                .expect("valid next week range");
-            when_day >= start && when_day <= end
-        }
+                .expect("valid next week start"),
+        ),
         WhenBucket::ThisMonth => {
             when_day.year() == reference_date.year() && when_day.month() == reference_date.month()
         }
         WhenBucket::NextMonth => {
             let (year, month) = if reference_date.month() == 12 {
-                (reference_date.year() + 1, 1u8)
+                (reference_date.year() + 1, 1)
             } else {
-                (reference_date.year(), reference_date.month() as u8 + 1)
+                (reference_date.year(), reference_date.month() + 1)
             };
-            when_day.year() == year && when_day.month() as u8 == month
+            when_day.year() == year && when_day.month() == month
         }
         WhenBucket::ThisYear => when_day.year() == reference_date.year(),
         WhenBucket::Next12Months => {
@@ -444,64 +409,72 @@ pub fn resolve_view(
     categories: &[Category],
     reference_date: Date,
 ) -> ViewResult {
-    if let Some(config) = &view.datebook_config {
-        return resolve_datebook_view(view, config, items, reference_date);
-    }
-
-    let categories_by_id: HashMap<CategoryId, &Category> = categories
-        .iter()
-        .map(|category| (category.id, category))
-        .collect();
     let view_items: Vec<Item> = evaluate_query(&view.criteria, items, reference_date)
         .into_iter()
         .cloned()
         .collect();
 
-    let mut matched_in_sections = HashSet::new();
-    let sections = view
-        .sections
+    let mut matched_ids = HashSet::new();
+    let sections = match &view.datebook_config {
+        Some(config) => datebook_sections(config, &view_items, reference_date, &mut matched_ids),
+        None => category_sections(
+            view,
+            &view_items,
+            categories,
+            reference_date,
+            &mut matched_ids,
+        ),
+    };
+
+    // Unmatched: view items that landed in no section.
+    let unmatched = view.show_unmatched.then(|| {
+        view_items
+            .into_iter()
+            .filter(|item| !matched_ids.contains(&item.id))
+            .collect()
+    });
+    ViewResult {
+        sections,
+        unmatched_label: unmatched.is_some().then(|| view.unmatched_label.clone()),
+        unmatched,
+    }
+}
+
+/// One result per configured section, recording every item placed in
+/// `matched_ids`.
+fn category_sections(
+    view: &View,
+    view_items: &[Item],
+    categories: &[Category],
+    reference_date: Date,
+    matched_ids: &mut HashSet<ItemId>,
+) -> Vec<ViewSectionResult> {
+    let categories_by_id: HashMap<CategoryId, &Category> = categories
+        .iter()
+        .map(|category| (category.id, category))
+        .collect();
+    view.sections
         .iter()
         .enumerate()
         .map(|(section_index, section)| {
-            let section_items = evaluate_query(&section.criteria, &view_items, reference_date);
-            matched_in_sections.extend(section_items.iter().map(|item| item.id));
-
-            if let Some(subsections) =
-                expand_show_children_subsections(section, &section_items, &categories_by_id)
-            {
-                return ViewSectionResult {
-                    section_index,
-                    title: section.title.clone(),
-                    items: Vec::new(),
-                    subsections,
-                };
-            }
-
+            let section_items = evaluate_query(&section.criteria, view_items, reference_date);
+            matched_ids.extend(section_items.iter().map(|item| item.id));
+            let (items, subsections) = match expand_show_children_subsections(
+                section,
+                &section_items,
+                &categories_by_id,
+            ) {
+                Some(subsections) => (Vec::new(), subsections),
+                None => (section_items.into_iter().cloned().collect(), Vec::new()),
+            };
             ViewSectionResult {
                 section_index,
                 title: section.title.clone(),
-                items: section_items.into_iter().cloned().collect(),
-                subsections: Vec::new(),
+                items,
+                subsections,
             }
         })
-        .collect();
-
-    let (unmatched, unmatched_label) = if view.show_unmatched {
-        let unmatched_items = view_items
-            .iter()
-            .filter(|item| !matched_in_sections.contains(&item.id))
-            .cloned()
-            .collect();
-        (Some(unmatched_items), Some(view.unmatched_label.clone()))
-    } else {
-        (None, None)
-    };
-
-    ViewResult {
-        sections,
-        unmatched,
-        unmatched_label,
-    }
+        .collect()
 }
 
 fn expand_show_children_subsections(
@@ -512,54 +485,44 @@ fn expand_show_children_subsections(
     let parent_id = show_children_parent_category_id(section)?;
     let parent = categories_by_id.get(&parent_id)?;
 
-    let mut child_entries = Vec::new();
-    for child_id in &parent.children {
-        if let Some(child) = categories_by_id.get(child_id) {
-            child_entries.push((*child_id, child.name.clone()));
-        }
-    }
-    if child_entries.is_empty() {
+    let children: Vec<&Category> = parent
+        .children
+        .iter()
+        .filter_map(|child_id| categories_by_id.get(child_id).copied())
+        .collect();
+    if children.is_empty() {
         // No child sections to expand into; keep the base section rendering.
         return None;
     }
 
-    let mut child_ids_in_result = HashSet::new();
-    let mut subsections = Vec::with_capacity(child_entries.len() + 1);
-    for (subsection_index, (child_id, child_name)) in child_entries.iter().enumerate() {
-        child_ids_in_result.insert(*child_id);
-        let items = section_items
+    let items_where = |keep: &dyn Fn(&Item) -> bool| -> Vec<Item> {
+        section_items
             .iter()
-            .filter(|item| item.assignments.contains_key(child_id))
-            .cloned()
-            .cloned()
-            .collect();
-        let mut on_insert_assign = section.on_insert_assign.clone();
-        on_insert_assign.insert(*child_id);
-
-        subsections.push(ViewSubsectionResult {
-            subsection_index,
-            title: child_name.clone(),
-            items,
-            on_insert_assign,
-            on_remove_unassign: section.on_remove_unassign.clone(),
-        });
-    }
-
-    let unmatched_items = section_items
+            .filter(|item| keep(item))
+            .map(|item| (*item).clone())
+            .collect()
+    };
+    let mut subsections: Vec<ViewSubsectionResult> = children
         .iter()
-        .filter(|item| {
-            !item
-                .assignments
-                .keys()
-                .any(|assigned_id| child_ids_in_result.contains(assigned_id))
+        .enumerate()
+        .map(|(subsection_index, child)| {
+            let mut on_insert_assign = section.on_insert_assign.clone();
+            on_insert_assign.insert(child.id);
+            ViewSubsectionResult {
+                subsection_index,
+                title: child.name.clone(),
+                items: items_where(&|item| item.assignments.contains_key(&child.id)),
+                on_insert_assign,
+                on_remove_unassign: section.on_remove_unassign.clone(),
+            }
         })
-        .cloned()
-        .cloned()
         .collect();
+
+    let child_ids: HashSet<CategoryId> = children.iter().map(|child| child.id).collect();
     subsections.push(ViewSubsectionResult {
         subsection_index: subsections.len(),
         title: format!("{} (Other)", parent.name),
-        items: unmatched_items,
+        items: items_where(&|item| !item.assignments.keys().any(|id| child_ids.contains(id))),
         on_insert_assign: section.on_insert_assign.clone(),
         on_remove_unassign: section.on_remove_unassign.clone(),
     });
@@ -567,28 +530,24 @@ fn expand_show_children_subsections(
     Some(subsections)
 }
 
+/// The parent category whose children a `show_children` section expands
+/// into: its criteria must be exactly one And category and nothing else.
 fn show_children_parent_category_id(section: &Section) -> Option<CategoryId> {
-    if !section.show_children {
-        return None;
-    }
-
-    if !section.criteria.virtual_include.is_empty()
-        || !section.criteria.virtual_exclude.is_empty()
-        || section.criteria.text_search.is_some()
+    let criteria = &section.criteria;
+    if !section.show_children
+        || !criteria.virtual_include.is_empty()
+        || !criteria.virtual_exclude.is_empty()
+        || criteria.text_search.is_some()
+        || criteria.not_category_ids().next().is_some()
+        || criteria.or_category_ids().next().is_some()
     {
         return None;
     }
-
-    // Exactly 1 And criterion, 0 Not, 0 Or
-    let and_ids: Vec<CategoryId> = section.criteria.and_category_ids().collect();
-    let not_count = section.criteria.not_category_ids().count();
-    let or_count = section.criteria.or_category_ids().count();
-
-    if and_ids.len() != 1 || not_count != 0 || or_count != 0 {
-        return None;
+    let mut and_ids = criteria.and_category_ids();
+    match (and_ids.next(), and_ids.next()) {
+        (Some(id), None) => Some(id),
+        _ => None,
     }
-
-    Some(and_ids[0])
 }
 
 fn item_matches_query(
@@ -597,57 +556,17 @@ fn item_matches_query(
     reference_date: Date,
     normalized_search: Option<&str>,
 ) -> bool {
-    // And: ALL And-mode categories must be present
-    let and_matches = query
-        .and_category_ids()
-        .all(|category_id| item.assignments.contains_key(&category_id));
-    if !and_matches {
-        return false;
-    }
-
-    // Not: ALL Not-mode categories must be absent
-    let not_matches = query
-        .not_category_ids()
-        .all(|category_id| !item.assignments.contains_key(&category_id));
-    if !not_matches {
-        return false;
-    }
-
-    // Or: If any Or criteria exist, at least ONE must be present
+    let assigned = |category_id: CategoryId| item.assignments.contains_key(&category_id);
+    let in_bucket = |bucket: &WhenBucket| bucket_contains(*bucket, item.when_date, reference_date);
     let mut or_ids = query.or_category_ids().peekable();
-    if or_ids.peek().is_some()
-        && !or_ids.any(|category_id| item.assignments.contains_key(&category_id))
-    {
-        return false;
-    }
 
-    if !query.virtual_include.is_empty() {
-        let any_include_match = query
-            .virtual_include
-            .iter()
-            .any(|bucket| bucket_contains(*bucket, item.when_date, reference_date));
-        if !any_include_match {
-            return false;
-        }
-    }
-
-    if !query.virtual_exclude.is_empty() {
-        let any_exclude_match = query
-            .virtual_exclude
-            .iter()
-            .any(|bucket| bucket_contains(*bucket, item.when_date, reference_date));
-        if any_exclude_match {
-            return false;
-        }
-    }
-
-    if let Some(search_term) = normalized_search {
-        if !matches_text_search(item, search_term, None) {
-            return false;
-        }
-    }
-
-    true
+    // And: all present. Not: all absent. Or: if any exist, at least one present.
+    query.and_category_ids().all(assigned)
+        && !query.not_category_ids().any(assigned)
+        && (or_ids.peek().is_none() || or_ids.any(assigned))
+        && (query.virtual_include.is_empty() || query.virtual_include.iter().any(in_bucket))
+        && !query.virtual_exclude.iter().any(in_bucket)
+        && normalized_search.is_none_or(|term| matches_text_search(item, term, None))
 }
 
 /// Check whether an item matches a text search term.
@@ -660,45 +579,26 @@ pub fn matches_text_search(
     search_term: &str,
     category_names_lower: Option<&HashMap<CategoryId, String>>,
 ) -> bool {
-    if item.text.to_ascii_lowercase().contains(search_term) {
-        return true;
-    }
-
-    if is_uuid_search_candidate(search_term) {
-        let item_id = item.id.to_string();
-        if item_id.contains(search_term) {
-            return true;
-        }
-
-        let compact_search = search_term.replace('-', "");
-        if !compact_search.is_empty() && item.id.as_simple().to_string().contains(&compact_search) {
-            return true;
-        }
-    }
-
-    if item
-        .note
-        .as_ref()
-        .map(|note| note.to_ascii_lowercase().contains(search_term))
-        .unwrap_or(false)
-    {
-        return true;
-    }
-
-    if let Some(names) = category_names_lower {
-        if item.assignments.keys().any(|category_id| {
-            names
-                .get(category_id)
-                .map(|name| name.contains(search_term))
-                .unwrap_or(false)
-        }) {
-            return true;
-        }
-    }
-
-    false
+    let lower_contains = |text: &str| text.to_ascii_lowercase().contains(search_term);
+    let id_matches = || {
+        item.id.to_string().contains(search_term)
+            || item
+                .id
+                .as_simple()
+                .to_string()
+                .contains(&search_term.replace('-', ""))
+    };
+    lower_contains(&item.text)
+        || (is_uuid_search_candidate(search_term) && id_matches())
+        || item.note.as_deref().is_some_and(lower_contains)
+        || category_names_lower.is_some_and(|names| {
+            item.assignments
+                .keys()
+                .any(|id| names.get(id).is_some_and(|name| name.contains(search_term)))
+        })
 }
 
+/// At least three hex digits, optionally with hyphens.
 fn is_uuid_search_candidate(search_term: &str) -> bool {
     let compact_len = search_term.chars().filter(|ch| *ch != '-').count();
     compact_len >= 3
@@ -732,155 +632,97 @@ pub fn generate_datebook_sections(
     let mut sections = Vec::new();
     let mut cursor = window_start;
     while cursor < window_end {
-        let next = advance_by_interval(cursor, config.interval);
-        let clamped = if next > window_end { window_end } else { next };
+        let next = cursor
+            .checked_add(interval_span(config.interval, 1))
+            .expect("interval advance overflow");
+        let range_end = next.min(window_end);
         sections.push(DatebookSection {
-            title: format_datebook_section_title(cursor, clamped, config),
+            title: format_datebook_section_title(cursor, range_end, config.interval),
             range_start: cursor,
-            range_end: clamped,
+            range_end,
         });
         cursor = next;
     }
     sections
 }
 
-/// Compute the visible time window for a datebook config.
+/// Compute the visible time window for a datebook config: the anchor,
+/// shifted by whole periods and then by whole intervals (one section at a
+/// time), spanning one period.
 pub fn compute_datebook_window(
     config: &DatebookConfig,
     reference_date: Date,
 ) -> (DateTime, DateTime) {
-    let base = resolve_datebook_anchor(&config.anchor, reference_date);
-    let shifted = apply_browse_offset(base, config.period, config.browse_offset);
-    let shifted =
-        apply_browse_interval_offset(shifted, config.interval, config.browse_interval_offset);
-    let end = advance_by_period(shifted, config.period);
-    (shifted, end)
+    let start = resolve_datebook_anchor(&config.anchor, reference_date)
+        .checked_add(period_span(config.period, config.browse_offset))
+        .expect("browse offset overflow")
+        .checked_add(interval_span(
+            config.interval,
+            config.browse_interval_offset,
+        ))
+        .expect("browse interval offset overflow");
+    let end = start
+        .checked_add(period_span(config.period, 1))
+        .expect("period advance overflow");
+    (start, end)
 }
 
 fn resolve_datebook_anchor(anchor: &DatebookAnchor, ref_date: Date) -> DateTime {
-    match anchor {
-        DatebookAnchor::Today => ref_date.at(0, 0, 0, 0),
-        DatebookAnchor::StartOfWeek => start_of_iso_week(ref_date).at(0, 0, 0, 0),
-        DatebookAnchor::StartOfMonth => Date::new(ref_date.year(), ref_date.month(), 1)
-            .expect("first of month is valid")
-            .at(0, 0, 0, 0),
+    let date = match anchor {
+        DatebookAnchor::Today => ref_date,
+        DatebookAnchor::StartOfWeek => start_of_iso_week(ref_date),
+        DatebookAnchor::StartOfMonth => ref_date.first_of_month(),
         DatebookAnchor::StartOfQuarter => {
             let q_month = ((ref_date.month() - 1) / 3) * 3 + 1;
-            Date::new(ref_date.year(), q_month, 1)
-                .expect("quarter start is valid")
-                .at(0, 0, 0, 0)
+            Date::new(ref_date.year(), q_month, 1).expect("quarter start is valid")
         }
-        DatebookAnchor::StartOfYear => Date::new(ref_date.year(), 1, 1)
-            .expect("jan 1 is valid")
-            .at(0, 0, 0, 0),
-        DatebookAnchor::Absolute(d) => d.at(0, 0, 0, 0),
+        DatebookAnchor::StartOfYear => ref_date.first_of_year(),
+        DatebookAnchor::Absolute(d) => *d,
+    };
+    date.at(0, 0, 0, 0)
+}
+
+/// `n` datebook periods.
+fn period_span(period: DatebookPeriod, n: i32) -> Span {
+    match period {
+        DatebookPeriod::Day => Span::new().days(n),
+        DatebookPeriod::Week => Span::new().weeks(n),
+        DatebookPeriod::Month => Span::new().months(n),
+        DatebookPeriod::Quarter => Span::new().months(n * 3),
+        DatebookPeriod::Year => Span::new().years(n),
     }
 }
 
-fn advance_by_period(dt: DateTime, period: DatebookPeriod) -> DateTime {
-    let span = match period {
-        DatebookPeriod::Day => Span::new().days(1),
-        DatebookPeriod::Week => Span::new().weeks(1),
-        DatebookPeriod::Month => Span::new().months(1),
-        DatebookPeriod::Quarter => Span::new().months(3),
-        DatebookPeriod::Year => Span::new().years(1),
-    };
-    dt.checked_add(span).expect("period advance overflow")
-}
-
-fn advance_by_interval(dt: DateTime, interval: DatebookInterval) -> DateTime {
-    let span = match interval {
-        DatebookInterval::Hourly => Span::new().hours(1),
-        DatebookInterval::Daily => Span::new().days(1),
-        DatebookInterval::Weekly => Span::new().weeks(1),
-        DatebookInterval::Monthly => Span::new().months(1),
-    };
-    dt.checked_add(span).expect("interval advance overflow")
-}
-
-/// Shift the window start by whole bucket intervals (one section at a time).
-fn apply_browse_interval_offset(
-    base: DateTime,
-    interval: DatebookInterval,
-    offset: i32,
-) -> DateTime {
-    if offset == 0 {
-        return base;
+/// `n` datebook intervals (sections).
+fn interval_span(interval: DatebookInterval, n: i32) -> Span {
+    match interval {
+        DatebookInterval::Hourly => Span::new().hours(n),
+        DatebookInterval::Daily => Span::new().days(n),
+        DatebookInterval::Weekly => Span::new().weeks(n),
+        DatebookInterval::Monthly => Span::new().months(n),
     }
-    let span = match interval {
-        DatebookInterval::Hourly => Span::new().hours(i64::from(offset)),
-        DatebookInterval::Daily => Span::new().days(i64::from(offset)),
-        DatebookInterval::Weekly => Span::new().weeks(i64::from(offset)),
-        DatebookInterval::Monthly => Span::new().months(offset),
-    };
-    base.checked_add(span)
-        .expect("browse interval offset overflow")
 }
 
-fn apply_browse_offset(base: DateTime, period: DatebookPeriod, offset: i32) -> DateTime {
-    if offset == 0 {
-        return base;
-    }
-    let span = match period {
-        DatebookPeriod::Day => Span::new().days(i64::from(offset)),
-        DatebookPeriod::Week => Span::new().weeks(i64::from(offset)),
-        DatebookPeriod::Month => Span::new().months(offset),
-        DatebookPeriod::Quarter => Span::new().months(offset * 3),
-        DatebookPeriod::Year => Span::new().years(offset),
-    };
-    base.checked_add(span).expect("browse offset overflow")
-}
-
+/// Section title per interval: "Apr 7, 09:00" hourly, "Mon, Apr 7" daily,
+/// "Apr 7 - Apr 13" weekly, "April 2026" monthly.
 fn format_datebook_section_title(
     start: DateTime,
     end: DateTime,
-    config: &DatebookConfig,
+    interval: DatebookInterval,
 ) -> String {
-    match config.interval {
-        DatebookInterval::Hourly => {
-            // "Mon Apr 7, 09:00"
-            format!(
-                "{}, {:02}:{:02}",
-                format_date_short(start.date()),
-                start.hour(),
-                start.minute()
-            )
-        }
-        DatebookInterval::Daily => {
-            // "Mon, Apr 7"
-            format_date_with_weekday(start.date())
-        }
+    match interval {
+        DatebookInterval::Hourly => start.strftime("%b %-d, %H:%M").to_string(),
+        DatebookInterval::Daily => start.strftime("%a, %b %-d").to_string(),
         DatebookInterval::Weekly => {
-            // "Apr 7 - Apr 13"
-            let end_date = end.checked_sub(Span::new().days(1)).unwrap_or(end).date();
+            let last_day = end.checked_sub(Span::new().days(1)).unwrap_or(end);
             format!(
                 "{} - {}",
-                format_date_short(start.date()),
-                format_date_short(end_date)
+                start.strftime("%b %-d"),
+                last_day.strftime("%b %-d")
             )
         }
-        DatebookInterval::Monthly => {
-            // "April 2026"
-            format!(
-                "{} {}",
-                month_name(start.date().month() as u8),
-                start.date().year()
-            )
-        }
+        DatebookInterval::Monthly => format!("{} {}", start.strftime("%B"), start.year()),
     }
-}
-
-/// Short date: "Apr 7" or "Apr 7, 2027" if year differs from section start context.
-fn format_date_short(date: Date) -> String {
-    let month_abbr = &month_name(date.month() as u8)[..3];
-    format!("{} {}", month_abbr, date.day())
-}
-
-/// Date with weekday: "Mon, Apr 7"
-fn format_date_with_weekday(date: Date) -> String {
-    let wd = &weekday_name(date.weekday())[..3];
-    let month_abbr = &month_name(date.month() as u8)[..3];
-    format!("{}, {} {}", wd, month_abbr, date.day())
 }
 
 /// Extract the relevant date from an item based on the configured date source.
@@ -895,62 +737,35 @@ pub fn extract_item_date(item: &Item, source: DateSource) -> Option<DateTime> {
     }
 }
 
-/// Resolve a datebook view into ordered section groups.
-fn resolve_datebook_view(
-    view: &View,
+/// One section per datebook interval, holding the view items whose date
+/// falls in it; every item placed is recorded in `matched_ids`.
+fn datebook_sections(
     config: &DatebookConfig,
-    items: &[Item],
+    view_items: &[Item],
     reference_date: Date,
-) -> ViewResult {
-    // 1. Apply view-level criteria filter
-    let view_items: Vec<Item> = evaluate_query(&view.criteria, items, reference_date)
+    matched_ids: &mut HashSet<ItemId>,
+) -> Vec<ViewSectionResult> {
+    generate_datebook_sections(config, reference_date)
         .into_iter()
-        .cloned()
-        .collect();
-
-    // 2. Generate time-interval sections
-    let db_sections = generate_datebook_sections(config, reference_date);
-
-    // 3. Bucket items into sections by date
-    let mut matched_ids = HashSet::new();
-    let sections: Vec<ViewSectionResult> = db_sections
-        .iter()
         .enumerate()
-        .map(|(idx, ds)| {
-            let section_items: Vec<Item> = view_items
+        .map(|(section_index, section)| {
+            let items: Vec<Item> = view_items
                 .iter()
                 .filter(|item| {
-                    let dt = extract_item_date(item, config.date_source);
-                    matches!(dt, Some(d) if d >= ds.range_start && d < ds.range_end)
+                    extract_item_date(item, config.date_source)
+                        .is_some_and(|d| d >= section.range_start && d < section.range_end)
                 })
                 .cloned()
                 .collect();
-            matched_ids.extend(section_items.iter().map(|i| i.id));
+            matched_ids.extend(items.iter().map(|item| item.id));
             ViewSectionResult {
-                section_index: idx,
-                title: ds.title.clone(),
-                items: section_items,
+                section_index,
+                title: section.title,
+                items,
                 subsections: Vec::new(),
             }
         })
-        .collect();
-
-    // 4. Unmatched: items with no date or date outside window
-    let (unmatched, unmatched_label) = if view.show_unmatched {
-        let unmatched_items = view_items
-            .into_iter()
-            .filter(|item| !matched_ids.contains(&item.id))
-            .collect();
-        (Some(unmatched_items), Some(view.unmatched_label.clone()))
-    } else {
-        (None, None)
-    };
-
-    ViewResult {
-        sections,
-        unmatched,
-        unmatched_label,
-    }
+        .collect()
 }
 
 #[cfg(test)]

@@ -1,7 +1,12 @@
+use std::cmp::Reverse;
+use std::str::FromStr;
+
 use jiff::civil::{Date, DateTime, Weekday};
 use jiff::{Span, Timestamp};
 
-use crate::model::{weekday_to_u8, RecurrenceFrequency, RecurrenceRule};
+use crate::model::{
+    days_in_month, weekday_from_u8, weekday_to_u8, RecurrenceFrequency, RecurrenceRule,
+};
 
 /// Renders a stored datetime for human-facing surfaces: date-only when the
 /// time component is midnight, otherwise `YYYY-MM-DD HH:MM`. Display-only —
@@ -93,51 +98,56 @@ impl BasicDateParser {
     }
 }
 
+/// A recognized date expression: the resolved date and the end of the match.
+type DateHit = Option<(Date, usize)>;
+
 impl DateParser for BasicDateParser {
+    /// Tries every expression at every word start; the earliest match wins,
+    /// then the longest, then the first listed below.
     fn parse(&self, text: &str, reference_date: Date) -> Option<ParsedDate> {
         let bytes = text.as_bytes();
-        let mut best = None;
-
-        scan_relative_dates(bytes, reference_date, self.weekday_policy, &mut best);
-        scan_relative_period_phrases(bytes, reference_date, &mut best);
-        scan_in_n_phrases(bytes, reference_date, &mut best);
-        scan_month_name_dates(bytes, reference_date, &mut best);
-        scan_iso_dashed_dates(bytes, &mut best);
-        scan_iso_compact_dates(bytes, &mut best);
-        scan_numeric_mdy_dates(bytes, &mut best);
-
-        best.map(|parsed| attach_trailing_time(bytes, parsed))
+        let mut hits = Vec::new();
+        for start in word_starts(bytes) {
+            let at_start: [DateHit; 9] = [
+                relative_day(bytes, start, reference_date),
+                weekday_phrase(bytes, start, reference_date, self.weekday_policy),
+                period_phrase(bytes, start, reference_date),
+                in_n_units(bytes, start, reference_date),
+                month_day_year(bytes, start),
+                month_day(bytes, start, reference_date),
+                fixed_width_date(bytes, start, "-"),
+                fixed_width_date(bytes, start, ""),
+                numeric_mdy(bytes, start),
+            ];
+            hits.extend(
+                at_start
+                    .into_iter()
+                    .flatten()
+                    .map(|(date, end)| ParsedDate {
+                        datetime: at_midnight(date),
+                        span: (start, end),
+                    }),
+            );
+        }
+        hits.into_iter()
+            .min_by_key(|parsed| span_rank(parsed.span))
+            .map(|parsed| attach_trailing_time(bytes, parsed))
     }
 }
 
-const MONTHS: [(&str, u32); 12] = [
-    ("january", 1),
-    ("february", 2),
-    ("march", 3),
-    ("april", 4),
-    ("may", 5),
-    ("june", 6),
-    ("july", 7),
-    ("august", 8),
-    ("september", 9),
-    ("october", 10),
-    ("november", 11),
-    ("december", 12),
-];
-
-const MONTHS_ABBREV: [(&str, u32); 12] = [
-    ("jan", 1),
-    ("feb", 2),
-    ("mar", 3),
-    ("apr", 4),
-    ("may", 5),
-    ("jun", 6),
-    ("jul", 7),
-    ("aug", 8),
-    ("sep", 9),
-    ("oct", 10),
-    ("nov", 11),
-    ("dec", 12),
+const MONTHS: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 ];
 
 const WEEKDAYS: [(&str, Weekday); 7] = [
@@ -150,175 +160,68 @@ const WEEKDAYS: [(&str, Weekday); 7] = [
     ("sunday", Weekday::Sunday),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RelativeWeekdayPrefix {
-    This,
-    Next,
+/// Units for "in N <unit>" (the first six rows) and "every N <unit>" (all rows).
+const UNITS: [(&str, RecurrenceFrequency); 8] = [
+    ("day", RecurrenceFrequency::Daily),
+    ("days", RecurrenceFrequency::Daily),
+    ("week", RecurrenceFrequency::Weekly),
+    ("weeks", RecurrenceFrequency::Weekly),
+    ("month", RecurrenceFrequency::Monthly),
+    ("months", RecurrenceFrequency::Monthly),
+    ("year", RecurrenceFrequency::Yearly),
+    ("years", RecurrenceFrequency::Yearly),
+];
+
+/// Month names to match: the full names, then their three-letter abbreviations.
+fn month_names() -> impl Iterator<Item = (&'static str, i8)> {
+    let full = MONTHS.into_iter().zip(1..);
+    full.clone()
+        .chain(full.map(|(name, month)| (&name[..3], month)))
 }
 
-impl RelativeWeekdayPrefix {
-    const fn keyword(self) -> &'static str {
-        match self {
-            RelativeWeekdayPrefix::This => "this",
-            RelativeWeekdayPrefix::Next => "next",
-        }
-    }
+/// "today", "tomorrow", "yesterday".
+fn relative_day(bytes: &[u8], start: usize, reference: Date) -> DateHit {
+    let table = [("today", 0), ("tomorrow", 1), ("yesterday", -1)];
+    let (days, end) = match_word(bytes, start, &table)?;
+    Some((add_days(reference, days)?, end))
 }
 
-fn scan_relative_dates(
-    bytes: &[u8],
-    reference_date: Date,
-    weekday_policy: WeekdayDisambiguationPolicy,
-    best: &mut Option<ParsedDate>,
-) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        for (keyword, day_offset) in [("today", 0_i64), ("tomorrow", 1_i64), ("yesterday", -1_i64)]
-        {
-            if !matches_ascii_insensitive(bytes, start, keyword.as_bytes()) {
-                continue;
-            }
-
-            let end = start + keyword.len();
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-
-            if let Ok(date) = reference_date.checked_add(Span::new().days(day_offset)) {
-                choose_best(
-                    best,
-                    ParsedDate {
-                        datetime: at_midnight(date),
-                        span: (start, end),
-                    },
-                );
-            }
-        }
-
-        if let Some(candidate) = parse_relative_weekday(
-            bytes,
-            start,
-            reference_date,
-            RelativeWeekdayPrefix::This,
-            weekday_policy,
-        ) {
-            choose_best(best, candidate);
-        }
-
-        if let Some(candidate) = parse_relative_weekday(
-            bytes,
-            start,
-            reference_date,
-            RelativeWeekdayPrefix::Next,
-            weekday_policy,
-        ) {
-            choose_best(best, candidate);
-        }
-
-        // Bare weekday without prefix (e.g. "tuesday") → same as "this tuesday".
-        if let Some(candidate) = parse_bare_weekday(bytes, start, reference_date, weekday_policy) {
-            choose_best(best, candidate);
-        }
-    }
-}
-
-fn parse_relative_weekday(
+/// "this <weekday>", "next <weekday>", or a bare weekday.
+fn weekday_phrase(
     bytes: &[u8],
     start: usize,
-    reference_date: Date,
-    prefix: RelativeWeekdayPrefix,
+    reference: Date,
     policy: WeekdayDisambiguationPolicy,
-) -> Option<ParsedDate> {
-    if !matches_ascii_insensitive(bytes, start, prefix.keyword().as_bytes()) {
-        return None;
-    }
-
-    let mut pos = start + prefix.keyword().len();
-    if pos >= bytes.len() || !bytes[pos].is_ascii_whitespace() {
-        return None;
-    }
-
-    pos = skip_whitespace(bytes, pos);
-    for (weekday_name, weekday) in WEEKDAYS {
-        if !matches_ascii_insensitive(bytes, pos, weekday_name.as_bytes()) {
-            continue;
-        }
-
-        let end = pos + weekday_name.len();
-        if !has_right_boundary(bytes, end) {
-            continue;
-        }
-
-        let day_delta =
-            days_until_relative_weekday(reference_date.weekday(), weekday, prefix, policy);
-        let date = reference_date
-            .checked_add(Span::new().days(day_delta))
-            .ok()?;
-
-        return Some(ParsedDate {
-            datetime: at_midnight(date),
-            span: (start, end),
-        });
-    }
-
-    None
+) -> DateHit {
+    let current = reference.weekday();
+    let (days, end) = if let Some(pos) = after_word_space(bytes, start, "this") {
+        let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
+        (days_until_weekday_this(current, weekday), end)
+    } else if let Some(pos) = after_word_space(bytes, start, "next") {
+        let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
+        (days_until_weekday_next(current, weekday, policy), end)
+    } else {
+        // Unlike "this tuesday", which can be today, a bare weekday always
+        // advances: typing "monday" on a Monday means next Monday.
+        let (weekday, end) = match_word(bytes, start, &WEEKDAYS)?;
+        (days_until_weekday_after(current, weekday), end)
+    };
+    Some((add_days(reference, days)?, end))
 }
 
-/// Bare weekday without prefix (e.g. "tuesday") → next occurrence, 1–7 days forward.
-/// Unlike "this tuesday" which can return today (0-day delta), a bare weekday
-/// always advances: typing "monday" on a Monday means next Monday.
-fn parse_bare_weekday(
-    bytes: &[u8],
-    start: usize,
-    reference_date: Date,
-    _policy: WeekdayDisambiguationPolicy,
-) -> Option<ParsedDate> {
-    for (weekday_name, weekday) in WEEKDAYS {
-        if !matches_ascii_insensitive(bytes, start, weekday_name.as_bytes()) {
-            continue;
-        }
-
-        let end = start + weekday_name.len();
-        if !has_right_boundary(bytes, end) {
-            continue;
-        }
-
-        let mut day_delta = days_until_weekday_this(reference_date.weekday(), weekday);
-        if day_delta == 0 {
-            day_delta = 7; // same day → advance to next week
-        }
-        let date = reference_date
-            .checked_add(Span::new().days(day_delta))
-            .ok()?;
-
-        return Some(ParsedDate {
-            datetime: at_midnight(date),
-            span: (start, end),
-        });
-    }
-
-    None
-}
-
-fn days_until_relative_weekday(
-    current: Weekday,
-    target: Weekday,
-    prefix: RelativeWeekdayPrefix,
-    policy: WeekdayDisambiguationPolicy,
-) -> i64 {
-    match prefix {
-        RelativeWeekdayPrefix::This => days_until_weekday_this(current, target),
-        RelativeWeekdayPrefix::Next => days_until_weekday_next(current, target, policy),
-    }
-}
-
+/// Days from `current` forward to `target`, 0 when they are the same day.
 fn days_until_weekday_this(current: Weekday, target: Weekday) -> i64 {
     let current_idx = current.to_monday_zero_offset() as i64;
     let target_idx = target.to_monday_zero_offset() as i64;
     (target_idx - current_idx + 7) % 7
+}
+
+/// Days from `current` forward to `target`, 7 when they are the same day.
+fn days_until_weekday_after(current: Weekday, target: Weekday) -> i64 {
+    match days_until_weekday_this(current, target) {
+        0 => 7,
+        days => days,
+    }
 }
 
 fn days_until_weekday_next(
@@ -326,544 +229,203 @@ fn days_until_weekday_next(
     target: Weekday,
     policy: WeekdayDisambiguationPolicy,
 ) -> i64 {
-    let current_idx = current.to_monday_zero_offset() as i64;
-    let target_idx = target.to_monday_zero_offset() as i64;
-
     match policy {
-        WeekdayDisambiguationPolicy::InclusiveNext => {
-            let mut delta = (target_idx - current_idx + 7) % 7;
-            if delta == 0 {
-                delta = 7;
-            }
-            delta
+        WeekdayDisambiguationPolicy::InclusiveNext => days_until_weekday_after(current, target),
+        WeekdayDisambiguationPolicy::StrictNextWeek => {
+            7 + target.to_monday_zero_offset() as i64 - current.to_monday_zero_offset() as i64
         }
-        WeekdayDisambiguationPolicy::StrictNextWeek => 7 + target_idx - current_idx,
     }
 }
 
-const PERIOD_PHRASES: &[&str] = &[
-    "next week",
-    "last week",
-    "next month",
-    "last month",
-    "end of week",
-    "end of month",
-    "next year",
+fn monday_offset(date: Date) -> i64 {
+    date.weekday().to_monday_zero_offset() as i64
+}
+
+/// Resolves a period phrase against the reference date.
+type PeriodResolver = fn(Date) -> Option<Date>;
+
+const PERIOD_PHRASES: [(&str, PeriodResolver); 7] = [
+    // Monday of next ISO week
+    ("next week", |d| add_days(d, 7 - monday_offset(d))),
+    // Monday of previous ISO week
+    ("last week", |d| add_days(d, -(monday_offset(d) + 7))),
+    // 1st of next month
+    ("next month", |d| {
+        d.first_of_month().checked_add(Span::new().months(1)).ok()
+    }),
+    // 1st of previous month
+    ("last month", |d| {
+        d.first_of_month().checked_add(Span::new().months(-1)).ok()
+    }),
+    // Friday of current ISO week
+    ("end of week", |d| add_days(d, 4 - monday_offset(d))),
+    // Last day of current month
+    ("end of month", |d| {
+        add_days(
+            d.first_of_month().checked_add(Span::new().months(1)).ok()?,
+            -1,
+        )
+    }),
+    // January 1st of next year
+    ("next year", |d| Date::new(d.year() + 1, 1, 1).ok()),
 ];
 
-fn resolve_period_phrase(phrase_index: usize, d: Date) -> Option<Date> {
-    match phrase_index {
-        // next week → Monday of next ISO week
-        0 => {
-            let days = 7 - d.weekday().to_monday_zero_offset() as i64;
-            d.checked_add(Span::new().days(days)).ok()
-        }
-        // last week → Monday of previous ISO week
-        1 => {
-            let days = d.weekday().to_monday_zero_offset() as i64 + 7;
-            d.checked_add(Span::new().days(-days)).ok()
-        }
-        // next month → 1st of next month
-        2 => {
-            if d.month() == 12 {
-                Date::new(d.year() + 1, 1, 1).ok()
-            } else {
-                Date::new(d.year(), d.month() + 1, 1).ok()
-            }
-        }
-        // last month → 1st of previous month
-        3 => {
-            if d.month() == 1 {
-                Date::new(d.year() - 1, 12, 1).ok()
-            } else {
-                Date::new(d.year(), d.month() - 1, 1).ok()
-            }
-        }
-        // end of week → Friday of current ISO week
-        4 => {
-            let offset = 4_i64 - d.weekday().to_monday_zero_offset() as i64;
-            d.checked_add(Span::new().days(offset)).ok()
-        }
-        // end of month → last day of current month
-        5 => Date::new(d.year(), d.month(), 1)
-            .ok()?
-            .checked_add(Span::new().months(1))
-            .ok()?
-            .checked_add(Span::new().days(-1))
-            .ok(),
-        // next year → January 1st of next year
-        6 => Date::new(d.year() + 1, 1, 1).ok(),
-        _ => None,
-    }
+/// "next week", "last week", "next month", "last month", "end of week",
+/// "end of month", "next year".
+fn period_phrase(bytes: &[u8], start: usize, reference: Date) -> DateHit {
+    let (resolve, end) = match_word(bytes, start, &PERIOD_PHRASES)?;
+    Some((resolve(reference)?, end))
 }
 
-/// Scan for "next week", "last week", "next month", "last month",
-/// "end of week", "end of month".
-fn scan_relative_period_phrases(bytes: &[u8], reference_date: Date, best: &mut Option<ParsedDate>) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        for (i, phrase) in PERIOD_PHRASES.iter().enumerate() {
-            if !matches_ascii_insensitive(bytes, start, phrase.as_bytes()) {
-                continue;
-            }
-
-            let end = start + phrase.len();
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-
-            if let Some(date) = resolve_period_phrase(i, reference_date) {
-                choose_best(
-                    best,
-                    ParsedDate {
-                        datetime: at_midnight(date),
-                        span: (start, end),
-                    },
-                );
-            }
-        }
-    }
+/// "in N days", "in N weeks", "in N months".
+fn in_n_units(bytes: &[u8], start: usize, reference: Date) -> DateHit {
+    let (n, num_end) = parse_digits(bytes, after_word_space(bytes, start, "in")?, 1, 4)?;
+    let (unit, end) = match_word(bytes, after_space(bytes, num_end)?, &UNITS[..6])?;
+    Some((advance(reference, unit, n as u16)?, end))
 }
 
-fn resolve_in_n_unit(n: u32, unit: &[u8]) -> Option<Span> {
-    let lower: Vec<u8> = unit.iter().map(|b| b.to_ascii_lowercase()).collect();
-    match lower.as_slice() {
-        b"day" | b"days" => Some(Span::new().days(n as i64)),
-        b"week" | b"weeks" => Some(Span::new().days(n as i64 * 7)),
-        b"month" | b"months" => Some(Span::new().months(n as i64)),
-        _ => None,
-    }
+/// `<month name> <day>`: the month, the day, and the end of the day digits.
+fn month_and_day(bytes: &[u8], start: usize) -> Option<(i8, i8, usize)> {
+    let (month, pos) = month_names()
+        .find_map(|(name, month)| Some((month, after_word_space(bytes, start, name)?)))?;
+    let (day, day_end) = parse_digits(bytes, pos, 1, 2)?;
+    (1..=31)
+        .contains(&day)
+        .then_some((month, day as i8, day_end))
 }
 
-/// Scan for "in N days", "in N weeks", "in N months".
-fn scan_in_n_phrases(bytes: &[u8], reference_date: Date, best: &mut Option<ParsedDate>) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        if !matches_ascii_insensitive(bytes, start, b"in") {
-            continue;
-        }
-
-        let after_in = start + 2;
-        if after_in >= bytes.len() || !bytes[after_in].is_ascii_whitespace() {
-            continue;
-        }
-
-        let num_start = skip_whitespace(bytes, after_in);
-        let Some((n, num_end)) = parse_digits(bytes, num_start, 1, 4) else {
-            continue;
-        };
-
-        if num_end >= bytes.len() || !bytes[num_end].is_ascii_whitespace() {
-            continue;
-        }
-
-        let unit_start = skip_whitespace(bytes, num_end);
-
-        // Find the end of the unit word.
-        let mut unit_end = unit_start;
-        while unit_end < bytes.len() && bytes[unit_end].is_ascii_alphabetic() {
-            unit_end += 1;
-        }
-        if unit_end == unit_start || !has_right_boundary(bytes, unit_end) {
-            continue;
-        }
-
-        let unit_word = &bytes[unit_start..unit_end];
-        if let Some(span) = resolve_in_n_unit(n, unit_word) {
-            if let Ok(date) = reference_date.checked_add(span) {
-                choose_best(
-                    best,
-                    ParsedDate {
-                        datetime: at_midnight(date),
-                        span: (start, unit_end),
-                    },
-                );
-            }
-        }
+/// "May 25, 2026", "may 25 2026".
+fn month_day_year(bytes: &[u8], start: usize) -> DateHit {
+    let (month, day, day_end) = month_and_day(bytes, start)?;
+    let had_comma = bytes.get(day_end) == Some(&b',');
+    let after_comma = day_end + usize::from(had_comma);
+    let year_start = skip_whitespace(bytes, after_comma);
+    if !had_comma && year_start == after_comma {
+        return None;
     }
+    let (year, year_end) = parse_digits(bytes, year_start, 4, 4)?;
+    let year_end = word_end(bytes, year_end)?;
+    Some((Date::new(year as i16, month, day).ok()?, year_end))
 }
 
-fn scan_month_name_dates(bytes: &[u8], reference_date: Date, best: &mut Option<ParsedDate>) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        for (name, month) in MONTHS.iter().chain(MONTHS_ABBREV.iter()) {
-            if !matches_ascii_insensitive(bytes, start, name.as_bytes()) {
-                continue;
-            }
-
-            let mut pos = start + name.len();
-            if pos >= bytes.len() || !bytes[pos].is_ascii_whitespace() {
-                continue;
-            }
-
-            pos = skip_whitespace(bytes, pos);
-            let Some((day, day_end)) = parse_digits(bytes, pos, 1, 2) else {
-                continue;
-            };
-
-            if day == 0 || day > 31 {
-                continue;
-            }
-
-            let mut full_date_candidate = None;
-            let mut year_pos = day_end;
-            let had_comma = year_pos < bytes.len() && bytes[year_pos] == b',';
-            if had_comma {
-                year_pos += 1;
-            }
-
-            let whitespace_start = year_pos;
-            year_pos = skip_whitespace(bytes, year_pos);
-            let had_space = year_pos > whitespace_start;
-
-            if had_comma || had_space {
-                if let Some((year, year_end)) = parse_digits(bytes, year_pos, 4, 4) {
-                    if has_right_boundary(bytes, year_end) {
-                        if let Ok(date) = Date::new(year as i16, *month as i8, day as i8) {
-                            full_date_candidate = Some(ParsedDate {
-                                datetime: at_midnight(date),
-                                span: (start, year_end),
-                            });
-                        }
-                    }
-                }
-            }
-
-            if let Some(candidate) = full_date_candidate {
-                choose_best(best, candidate);
-            }
-
-            if has_right_boundary(bytes, day_end) {
-                if let Some(date) = resolve_month_day_without_year(reference_date, *month, day) {
-                    choose_best(
-                        best,
-                        ParsedDate {
-                            datetime: at_midnight(date),
-                            span: (start, day_end),
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn scan_iso_dashed_dates(bytes: &[u8], best: &mut Option<ParsedDate>) {
-    if bytes.len() < 10 {
-        return;
-    }
-
-    for start in 0..=bytes.len() - 10 {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        let Some(year) = parse_fixed_digits(bytes, start, 4) else {
-            continue;
-        };
-        if bytes[start + 4] != b'-' {
-            continue;
-        }
-
-        let Some(month) = parse_fixed_digits(bytes, start + 5, 2) else {
-            continue;
-        };
-        if bytes[start + 7] != b'-' {
-            continue;
-        }
-
-        let Some(day) = parse_fixed_digits(bytes, start + 8, 2) else {
-            continue;
-        };
-
-        let end = start + 10;
-        if !has_right_boundary(bytes, end) {
-            continue;
-        }
-
-        if let Ok(date) = Date::new(year as i16, month as i8, day as i8) {
-            choose_best(
-                best,
-                ParsedDate {
-                    datetime: at_midnight(date),
-                    span: (start, end),
-                },
-            );
-        }
-    }
-}
-
-fn scan_iso_compact_dates(bytes: &[u8], best: &mut Option<ParsedDate>) {
-    if bytes.len() < 8 {
-        return;
-    }
-
-    for start in 0..=bytes.len() - 8 {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        let Some(year) = parse_fixed_digits(bytes, start, 4) else {
-            continue;
-        };
-        let Some(month) = parse_fixed_digits(bytes, start + 4, 2) else {
-            continue;
-        };
-        let Some(day) = parse_fixed_digits(bytes, start + 6, 2) else {
-            continue;
-        };
-
-        let end = start + 8;
-        if !has_right_boundary(bytes, end) {
-            continue;
-        }
-
-        if let Ok(date) = Date::new(year as i16, month as i8, day as i8) {
-            choose_best(
-                best,
-                ParsedDate {
-                    datetime: at_midnight(date),
-                    span: (start, end),
-                },
-            );
-        }
-    }
-}
-
-fn scan_numeric_mdy_dates(bytes: &[u8], best: &mut Option<ParsedDate>) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-
-        let Some((month, month_end)) = parse_digits(bytes, start, 1, 2) else {
-            continue;
-        };
-        if month_end >= bytes.len() || bytes[month_end] != b'/' {
-            continue;
-        }
-
-        let Some((day, day_end)) = parse_digits(bytes, month_end + 1, 1, 2) else {
-            continue;
-        };
-        if day_end >= bytes.len() || bytes[day_end] != b'/' {
-            continue;
-        }
-
-        let Some((year, year_end)) = parse_digits(bytes, day_end + 1, 2, 2) else {
-            continue;
-        };
-        if !has_right_boundary(bytes, year_end) {
-            continue;
-        }
-
-        let full_year = 2000 + year as i16;
-        if let Ok(date) = Date::new(full_year, month as i8, day as i8) {
-            choose_best(
-                best,
-                ParsedDate {
-                    datetime: at_midnight(date),
-                    span: (start, year_end),
-                },
-            );
-        }
-    }
-}
-
-fn resolve_month_day_without_year(reference_date: Date, month: u32, day: u32) -> Option<Date> {
-    let this_year = reference_date.year();
-    let this_year_date = Date::new(this_year, month as i8, day as i8).ok()?;
-
-    if this_year_date < reference_date {
-        Date::new(this_year + 1, month as i8, day as i8).ok()
+/// "May 25": the next May 25 on or after the reference date.
+fn month_day(bytes: &[u8], start: usize, reference: Date) -> DateHit {
+    let (month, day, day_end) = month_and_day(bytes, start)?;
+    let day_end = word_end(bytes, day_end)?;
+    let this_year = Date::new(reference.year(), month, day).ok()?;
+    if this_year < reference {
+        Some((Date::new(reference.year() + 1, month, day).ok()?, day_end))
     } else {
-        Some(this_year_date)
+        Some((this_year, day_end))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ParsedTime {
-    hour: u32,
-    minute: u32,
-    end: usize,
+/// "YYYY<sep>MM<sep>DD" with fixed-width fields, e.g. "2026-02-16" or "20260216".
+fn fixed_width_date(bytes: &[u8], start: usize, sep: &str) -> DateHit {
+    let (year, year_end) = parse_digits(bytes, start, 4, 4)?;
+    let (month, month_end) = parse_digits(bytes, after(bytes, year_end, sep)?, 2, 2)?;
+    let (day, day_end) = parse_digits(bytes, after(bytes, month_end, sep)?, 2, 2)?;
+    let end = word_end(bytes, day_end)?;
+    Some((Date::new(year as i16, month as i8, day as i8).ok()?, end))
 }
 
+/// "M/D/YY", read as a year in the 2000s.
+fn numeric_mdy(bytes: &[u8], start: usize) -> DateHit {
+    let (month, month_end) = parse_digits(bytes, start, 1, 2)?;
+    let (day, day_end) = parse_digits(bytes, after(bytes, month_end, "/")?, 1, 2)?;
+    let (year, year_end) = parse_digits(bytes, after(bytes, day_end, "/")?, 2, 2)?;
+    let end = word_end(bytes, year_end)?;
+    Some((
+        Date::new(2000 + year as i16, month as i8, day as i8).ok()?,
+        end,
+    ))
+}
+
+/// Extends `parsed` with a following "at <time>" ("at 6pm", ", at 9:30am",
+/// "at noon", "at 14:00").
 fn attach_trailing_time(bytes: &[u8], parsed: ParsedDate) -> ParsedDate {
-    let Some(time) = parse_trailing_time(bytes, parsed.span.1) else {
+    let Some((hour, minute, end)) = parse_trailing_time(bytes, parsed.span.1) else {
         return parsed;
     };
-
-    let date = parsed.datetime.date();
-    let datetime = date.at(time.hour as i8, time.minute as i8, 0, 0);
-
     ParsedDate {
-        datetime,
-        span: (parsed.span.0, time.end),
+        datetime: parsed.datetime.date().at(hour, minute, 0, 0),
+        span: (parsed.span.0, end),
     }
 }
 
-fn parse_trailing_time(bytes: &[u8], start_after_date: usize) -> Option<ParsedTime> {
+/// The hour, minute, and match end of an "at <time>" phrase.
+fn parse_trailing_time(bytes: &[u8], start_after_date: usize) -> Option<(i8, i8, usize)> {
     let mut pos = skip_whitespace(bytes, start_after_date);
-    if pos < bytes.len() && bytes[pos] == b',' {
+    if bytes.get(pos) == Some(&b',') {
         pos = skip_whitespace(bytes, pos + 1);
     }
-
-    if !matches_ascii_insensitive(bytes, pos, b"at") {
-        return None;
-    }
-
-    let at_end = pos + 2;
-    if at_end >= bytes.len() || !bytes[at_end].is_ascii_whitespace() {
-        return None;
-    }
-
-    let value_start = skip_whitespace(bytes, at_end);
-    parse_time_value(bytes, value_start)
-}
-
-fn parse_time_value(bytes: &[u8], start: usize) -> Option<ParsedTime> {
-    if matches_ascii_insensitive(bytes, start, b"noon") {
-        let end = start + 4;
-        if has_right_boundary(bytes, end) {
-            return Some(ParsedTime {
-                hour: 12,
-                minute: 0,
-                end,
-            });
-        }
+    let start = after_word_space(bytes, pos, "at")?;
+    if let Some(end) = word_at(bytes, start, "noon") {
+        return Some((12, 0, end));
     }
 
     let (hour, hour_end) = parse_digits(bytes, start, 1, 2)?;
-    let mut minute = 0;
-    let mut pos = hour_end;
-
-    if pos < bytes.len() && bytes[pos] == b':' {
-        let minute_start = pos + 1;
-        let parsed_minute = parse_fixed_digits(bytes, minute_start, 2)?;
-        if parsed_minute > 59 {
-            return None;
+    let (minute, pos) = match after(bytes, hour_end, ":") {
+        Some(minute_start) => {
+            let (minute, minute_end) = parse_digits(bytes, minute_start, 2, 2)?;
+            if minute > 59 {
+                return None;
+            }
+            (minute, minute_end)
         }
+        None => (0, hour_end),
+    };
 
-        minute = parsed_minute;
-        pos = minute_start + 2;
-    }
-
-    if let Some((is_pm, marker_end)) = parse_am_pm(bytes, pos) {
+    let meridiem = [("am", 0), ("pm", 12)];
+    if let Some((offset, end)) = match_word(bytes, skip_whitespace(bytes, pos), &meridiem) {
         if hour == 0 || hour > 12 {
             return None;
         }
-
-        let hour_24 = match (hour, is_pm) {
-            (12, false) => 0,
-            (12, true) => 12,
-            (_, true) => hour + 12,
-            (_, false) => hour,
-        };
-
-        return Some(ParsedTime {
-            hour: hour_24,
-            minute,
-            end: marker_end,
-        });
+        return Some(((hour % 12 + offset) as i8, minute as i8, end));
     }
 
-    if pos == hour_end {
+    // Without am/pm, a bare hour ("at 5") is not a time.
+    if pos == hour_end || hour > 23 {
         return None;
     }
-
-    if hour > 23 {
-        return None;
-    }
-    if !has_right_boundary(bytes, pos) {
-        return None;
-    }
-
-    Some(ParsedTime {
-        hour,
-        minute,
-        end: pos,
-    })
+    Some((hour as i8, minute as i8, word_end(bytes, pos)?))
 }
 
-fn parse_am_pm(bytes: &[u8], start: usize) -> Option<(bool, usize)> {
-    let pos = skip_whitespace(bytes, start);
-
-    if matches_ascii_insensitive(bytes, pos, b"am") {
-        let end = pos + 2;
-        if has_right_boundary(bytes, end) {
-            return Some((false, end));
-        }
-    }
-
-    if matches_ascii_insensitive(bytes, pos, b"pm") {
-        let end = pos + 2;
-        if has_right_boundary(bytes, end) {
-            return Some((true, end));
-        }
-    }
-
-    None
+/// Ranks matches: the earliest start wins, then the longest.
+fn span_rank((start, end): (usize, usize)) -> (usize, Reverse<usize>) {
+    (start, Reverse(end))
 }
 
-fn choose_best(best: &mut Option<ParsedDate>, candidate: ParsedDate) {
-    let should_replace = match best {
-        None => true,
-        Some(current) => {
-            let current_len = current.span.1 - current.span.0;
-            let candidate_len = candidate.span.1 - candidate.span.0;
-
-            candidate.span.0 < current.span.0
-                || (candidate.span.0 == current.span.0 && candidate_len > current_len)
-        }
-    };
-
-    if should_replace {
-        *best = Some(candidate);
-    }
-}
-
-fn parse_fixed_digits(bytes: &[u8], start: usize, width: usize) -> Option<u32> {
-    if start + width > bytes.len() {
-        return None;
-    }
-
-    let slice = &bytes[start..start + width];
-    if !slice.iter().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-
-    std::str::from_utf8(slice).ok()?.parse().ok()
-}
-
+/// Reads `min_len..=max_len` (`min_len >= 1`) ASCII digits at `start`,
+/// stopping after `max_len`.
 fn parse_digits(
     bytes: &[u8],
     start: usize,
     min_len: usize,
     max_len: usize,
 ) -> Option<(u32, usize)> {
-    if start >= bytes.len() || !bytes[start].is_ascii_digit() {
-        return None;
-    }
-
-    let mut end = start;
-    while end < bytes.len() && bytes[end].is_ascii_digit() && (end - start) < max_len {
-        end += 1;
-    }
-
-    let digit_count = end - start;
+    let digit_count = bytes
+        .get(start..)?
+        .iter()
+        .take(max_len)
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
     if digit_count < min_len {
         return None;
     }
+    let end = start + digit_count;
+    let value = std::str::from_utf8(&bytes[start..end]).ok()?.parse().ok()?;
+    Some((value, end))
+}
 
+/// Reads a run of ASCII digits of any length at `start` as a `T`.
+fn parse_number<T: FromStr>(bytes: &[u8], start: usize) -> Option<(T, usize)> {
+    let digit_count = bytes
+        .get(start..)?
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let end = start + digit_count;
     let value = std::str::from_utf8(&bytes[start..end]).ok()?.parse().ok()?;
     Some((value, end))
 }
@@ -879,11 +441,65 @@ fn matches_ascii_insensitive(haystack: &[u8], start: usize, needle_lower_ascii: 
         .all(|(input, expected)| input.to_ascii_lowercase() == *expected)
 }
 
+/// The position after `literal` (lowercase ASCII) when it appears at `start`.
+fn after(bytes: &[u8], start: usize, literal: &str) -> Option<usize> {
+    matches_ascii_insensitive(bytes, start, literal.as_bytes()).then_some(start + literal.len())
+}
+
+/// The position after a non-empty run of whitespace at `pos`.
+fn after_space(bytes: &[u8], pos: usize) -> Option<usize> {
+    bytes
+        .get(pos)
+        .is_some_and(u8::is_ascii_whitespace)
+        .then(|| skip_whitespace(bytes, pos))
+}
+
+/// The position after `word` and the whitespace that must follow it.
+fn after_word_space(bytes: &[u8], start: usize, word: &str) -> Option<usize> {
+    after_space(bytes, after(bytes, start, word)?)
+}
+
+/// `end`, when it ends a word.
+fn word_end(bytes: &[u8], end: usize) -> Option<usize> {
+    has_right_boundary(bytes, end).then_some(end)
+}
+
+/// The end of `word` when it appears at `start` as a whole word.
+fn word_at(bytes: &[u8], start: usize, word: &str) -> Option<usize> {
+    word_end(bytes, after(bytes, start, word)?)
+}
+
+/// The value and end of the first `table` word found at `start` as a whole word.
+fn match_word<T: Copy>(bytes: &[u8], start: usize, table: &[(&str, T)]) -> Option<(T, usize)> {
+    table
+        .iter()
+        .find_map(|&(word, value)| Some((value, word_at(bytes, start, word)?)))
+}
+
+/// Skips an ordinal suffix ("st", "nd", "rd", "th") at `pos`, if present.
+fn skip_ordinal_suffix(bytes: &[u8], pos: usize) -> usize {
+    let has_suffix = bytes.get(pos..pos + 2).is_some_and(|suffix| {
+        ["st", "nd", "rd", "th"]
+            .iter()
+            .any(|ordinal| suffix.eq_ignore_ascii_case(ordinal.as_bytes()))
+    });
+    if has_suffix {
+        pos + 2
+    } else {
+        pos
+    }
+}
+
 fn skip_whitespace(bytes: &[u8], mut pos: usize) -> usize {
     while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
         pos += 1;
     }
     pos
+}
+
+/// Positions where a word can start.
+fn word_starts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    (0..bytes.len()).filter(|&start| has_left_boundary(bytes, start))
 }
 
 fn has_left_boundary(bytes: &[u8], start: usize) -> bool {
@@ -900,6 +516,21 @@ fn is_word_byte(byte: u8) -> bool {
 
 fn at_midnight(date: Date) -> DateTime {
     date.at(0, 0, 0, 0)
+}
+
+fn add_days(date: Date, days: i64) -> Option<Date> {
+    date.checked_add(Span::new().days(days)).ok()
+}
+
+/// Advances `date` by `n` units of `frequency`.
+fn advance(date: Date, frequency: RecurrenceFrequency, n: u16) -> Option<Date> {
+    let span = match frequency {
+        RecurrenceFrequency::Daily => Span::new().days(i64::from(n)),
+        RecurrenceFrequency::Weekly => Span::new().weeks(i64::from(n)),
+        RecurrenceFrequency::Monthly => Span::new().months(i32::from(n)),
+        RecurrenceFrequency::Yearly => Span::new().years(i32::from(n)),
+    };
+    date.checked_add(span).ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -928,46 +559,45 @@ impl BasicDateParser {
         text: &str,
         reference_date: Date,
     ) -> Option<DateParseResult> {
-        if let Some(result) = scan_recurrence(text.as_bytes(), reference_date) {
-            return Some(result);
+        if let Some((first_date, rule)) = scan_recurrence(text.as_bytes(), reference_date) {
+            return Some(DateParseResult::Recurring { first_date, rule });
         }
         self.parse(text, reference_date)
             .map(DateParseResult::OneTime)
     }
 }
 
-/// Scan for recurrence patterns. Returns the best match or None.
-fn scan_recurrence(bytes: &[u8], reference_date: Date) -> Option<DateParseResult> {
-    let mut best: Option<DateParseResult> = None;
+/// A recognized recurrence: its first date, the end of the match, and the rule.
+type RecurrenceHit = Option<(Date, usize, RecurrenceRule)>;
 
-    scan_every_weekday(bytes, reference_date, &mut best);
-    scan_every_business_day(bytes, reference_date, &mut best);
-    scan_every_n_unit(bytes, reference_date, &mut best);
-    scan_every_month_day(bytes, reference_date, &mut best);
-    scan_ordinal_of_every_month(bytes, reference_date, &mut best);
-    scan_every_month_date(bytes, reference_date, &mut best);
-    scan_single_word_frequency(bytes, reference_date, &mut best);
-
-    // Attach trailing time ("at 6pm", "at 9:30am") to the first_date if present.
-    let best = best.map(|result| match result {
-        DateParseResult::Recurring { first_date, rule } => DateParseResult::Recurring {
-            first_date: attach_trailing_time(bytes, first_date),
-            rule,
-        },
-        other => other,
-    });
-
-    // Attach "starting <date>" anchor to override first_date if present.
-    best.map(|result| match result {
-        DateParseResult::Recurring { first_date, rule } => {
-            let with_anchor = attach_starting_anchor(bytes, first_date, &rule, reference_date);
-            DateParseResult::Recurring {
-                first_date: with_anchor,
-                rule,
-            }
-        }
-        other => other,
-    })
+/// Scan for recurrence patterns, ranked like one-time dates. A trailing time
+/// ("at 6pm") and a "starting <date>" anchor adjust the first date.
+fn scan_recurrence(bytes: &[u8], reference_date: Date) -> Option<(ParsedDate, RecurrenceRule)> {
+    let mut hits = Vec::new();
+    for start in word_starts(bytes) {
+        let at_start: [RecurrenceHit; 7] = [
+            every_weekday(bytes, start, reference_date),
+            every_business_day(bytes, start, reference_date),
+            every_n_units(bytes, start, reference_date),
+            every_month_on_day(bytes, start, reference_date),
+            ordinal_of_every_month(bytes, start, reference_date),
+            every_month_date(bytes, start, reference_date),
+            frequency_word(bytes, start, reference_date),
+        ];
+        hits.extend(at_start.into_iter().flatten().map(|(date, end, rule)| {
+            let first_date = ParsedDate {
+                datetime: at_midnight(date),
+                span: (start, end),
+            };
+            (first_date, rule)
+        }));
+    }
+    let (first_date, rule) = hits
+        .into_iter()
+        .min_by_key(|(first_date, _)| span_rank(first_date.span))?;
+    let first_date = attach_trailing_time(bytes, first_date);
+    let first_date = attach_starting_anchor(bytes, first_date, &rule, reference_date);
+    Some((first_date, rule))
 }
 
 /// Check for "starting <date>" after the recurrence span and override first_date.
@@ -977,39 +607,29 @@ fn attach_starting_anchor(
     rule: &RecurrenceRule,
     reference_date: Date,
 ) -> ParsedDate {
-    let mut pos = skip_whitespace(bytes, parsed.span.1);
-    if !matches_ascii_insensitive(bytes, pos, b"starting ") {
+    let Some(pos) = after(bytes, skip_whitespace(bytes, parsed.span.1), "starting ") else {
         return parsed;
-    }
-    pos += 9; // len("starting ")
-    pos = skip_whitespace(bytes, pos);
+    };
+    let pos = skip_whitespace(bytes, pos);
 
     // Parse the anchor date using the standard one-time parser.
-    let remaining = &bytes[pos..];
-    let remaining_str = match std::str::from_utf8(remaining) {
-        Ok(s) => s,
-        Err(_) => return parsed,
-    };
-    let anchor_parser = BasicDateParser::default();
-    let Some(anchor_parsed) = anchor_parser.parse(remaining_str, reference_date) else {
+    let Some(anchor_parsed) = std::str::from_utf8(&bytes[pos..])
+        .ok()
+        .and_then(|rest| BasicDateParser::default().parse(rest, reference_date))
+    else {
         return parsed;
     };
     let anchor_date = anchor_parsed.datetime.date();
 
     // For weekly rules with a specific weekday, find the first occurrence
     // of that weekday on or after the anchor date.
-    let first_date = if rule.frequency == RecurrenceFrequency::Weekly {
-        if let Some(wd_u8) = rule.weekday {
-            let target_wd = crate::model::weekday_from_u8(wd_u8);
-            let days_ahead = days_until_weekday_this(anchor_date.weekday(), target_wd);
-            anchor_date
-                .checked_add(Span::new().days(days_ahead))
-                .unwrap_or(anchor_date)
-        } else {
-            anchor_date
+    let first_date = match (rule.frequency, rule.weekday) {
+        (RecurrenceFrequency::Weekly, Some(weekday)) => {
+            let days_ahead =
+                days_until_weekday_this(anchor_date.weekday(), weekday_from_u8(weekday));
+            add_days(anchor_date, days_ahead).unwrap_or(anchor_date)
         }
-    } else {
-        anchor_date
+        _ => anchor_date,
     };
 
     // Preserve time from the original parsed result (e.g., "at 6pm" was already attached).
@@ -1019,590 +639,182 @@ fn attach_starting_anchor(
         parsed.datetime.second(),
         0,
     );
-    let anchor_span_end = pos + anchor_parsed.span.1;
     ParsedDate {
         datetime,
-        span: (parsed.span.0, anchor_span_end),
+        span: (parsed.span.0, pos + anchor_parsed.span.1),
     }
 }
 
-fn choose_best_recurrence(best: &mut Option<DateParseResult>, candidate: DateParseResult) {
-    let candidate_span = match &candidate {
-        DateParseResult::OneTime(p) => p.span,
-        DateParseResult::Recurring { first_date, .. } => first_date.span,
-    };
-    let should_replace = match best {
-        None => true,
-        Some(current) => {
-            let current_span = match current {
-                DateParseResult::OneTime(p) => p.span,
-                DateParseResult::Recurring { first_date, .. } => first_date.span,
-            };
-            let current_len = current_span.1 - current_span.0;
-            let candidate_len = candidate_span.1 - candidate_span.0;
-            candidate_span.0 < current_span.0
-                || (candidate_span.0 == current_span.0 && candidate_len > current_len)
-        }
-    };
-    if should_replace {
-        *best = Some(candidate);
+/// A rule with only frequency and interval set.
+fn rule(frequency: RecurrenceFrequency, interval: u16) -> RecurrenceRule {
+    RecurrenceRule {
+        frequency,
+        interval,
+        weekday: None,
+        day_of_month: None,
+        month: None,
+        weekdays_only: None,
     }
+}
+
+/// The position after "every " or "each " at `start`.
+fn after_every(bytes: &[u8], start: usize) -> Option<usize> {
+    after(bytes, start, "every ").or_else(|| after(bytes, start, "each "))
 }
 
 /// "every Monday", "every friday", "every other tuesday"
-fn scan_every_weekday(bytes: &[u8], reference_date: Date, best: &mut Option<DateParseResult>) {
-    let every_keywords = [b"every " as &[u8], b"each "];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for keyword in &every_keywords {
-            if !matches_ascii_insensitive(bytes, start, keyword) {
-                continue;
-            }
-            let after_every = start + keyword.len();
-            // Check for "other " modifier → interval=2
-            let (wd_start, interval) = if matches_ascii_insensitive(bytes, after_every, b"other ") {
-                (after_every + 6, 2u16)
-            } else {
-                (after_every, 1u16)
-            };
-            for &(name, weekday) in &WEEKDAYS {
-                if !matches_ascii_insensitive(bytes, wd_start, name.as_bytes()) {
-                    continue;
-                }
-                let end = wd_start + name.len();
-                if !has_right_boundary(bytes, end) {
-                    continue;
-                }
-                let days = days_until_weekday_this(reference_date.weekday(), weekday);
-                let days = if days == 0 { 7 } else { days };
-                if let Ok(first) = reference_date.checked_add(Span::new().days(days)) {
-                    let rule = RecurrenceRule {
-                        frequency: RecurrenceFrequency::Weekly,
-                        interval,
-                        weekday: Some(weekday_to_u8(weekday)),
-                        day_of_month: None,
-                        month: None,
-                        weekdays_only: None,
-                    };
-                    choose_best_recurrence(
-                        best,
-                        DateParseResult::Recurring {
-                            first_date: ParsedDate {
-                                datetime: at_midnight(first),
-                                span: (start, end),
-                            },
-                            rule,
-                        },
-                    );
-                }
-            }
-        }
-    }
+fn every_weekday(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let pos = after_every(bytes, start)?;
+    let (pos, interval) = match after(bytes, pos, "other ") {
+        Some(pos) => (pos, 2),
+        None => (pos, 1),
+    };
+    let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
+    let first = add_days(
+        reference,
+        days_until_weekday_after(reference.weekday(), weekday),
+    )?;
+    let rule = RecurrenceRule {
+        weekday: Some(weekday_to_u8(weekday)),
+        ..rule(RecurrenceFrequency::Weekly, interval)
+    };
+    Some((first, end, rule))
 }
 
 /// "every weekday", "every business day"
-fn scan_every_business_day(bytes: &[u8], reference_date: Date, best: &mut Option<DateParseResult>) {
-    let patterns: &[&[u8]] = &[
-        b"every weekday",
-        b"each weekday",
-        b"every business day",
-        b"each business day",
-    ];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for pattern in patterns {
-            if !matches_ascii_insensitive(bytes, start, pattern) {
-                continue;
-            }
-            let end = start + pattern.len();
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-            // first_date: next weekday (Mon–Fri) from reference_date
-            let mut first = reference_date
-                .checked_add(Span::new().days(1))
-                .expect("day advance overflow");
-            loop {
-                match first.weekday() {
-                    Weekday::Saturday => {
-                        first = first.checked_add(Span::new().days(2)).unwrap();
-                    }
-                    Weekday::Sunday => {
-                        first = first.checked_add(Span::new().days(1)).unwrap();
-                    }
-                    _ => break,
-                }
-            }
-            let rule = RecurrenceRule {
-                frequency: RecurrenceFrequency::Daily,
-                interval: 1,
-                weekday: None,
-                day_of_month: None,
-                month: None,
-                weekdays_only: Some(true),
-            };
-            choose_best_recurrence(
-                best,
-                DateParseResult::Recurring {
-                    first_date: ParsedDate {
-                        datetime: at_midnight(first),
-                        span: (start, end),
-                    },
-                    rule,
-                },
-            );
-        }
+fn every_business_day(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let pos = after_every(bytes, start)?;
+    let end = word_at(bytes, pos, "weekday").or_else(|| word_at(bytes, pos, "business day"))?;
+    // first_date: next weekday (Mon–Fri) from reference_date
+    let mut first = add_days(reference, 1).expect("day advance overflow");
+    while matches!(first.weekday(), Weekday::Saturday | Weekday::Sunday) {
+        first = add_days(first, 1).unwrap();
     }
+    let rule = RecurrenceRule {
+        weekdays_only: Some(true),
+        ..rule(RecurrenceFrequency::Daily, 1)
+    };
+    Some((first, end, rule))
 }
 
 /// "every 2 weeks", "every 3 months", "every 5 days"
-fn scan_every_n_unit(bytes: &[u8], reference_date: Date, best: &mut Option<DateParseResult>) {
-    let every_keywords = [b"every " as &[u8], b"each "];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for keyword in &every_keywords {
-            if !matches_ascii_insensitive(bytes, start, keyword) {
-                continue;
-            }
-            let num_start = start + keyword.len();
-            // Parse a number
-            let mut num_end = num_start;
-            while num_end < bytes.len() && bytes[num_end].is_ascii_digit() {
-                num_end += 1;
-            }
-            if num_end == num_start {
-                continue;
-            }
-            let n: u16 = match std::str::from_utf8(&bytes[num_start..num_end])
-                .ok()
-                .and_then(|s| s.parse().ok())
-            {
-                Some(n) if n > 0 => n,
-                _ => continue,
-            };
-            // Skip space
-            if num_end >= bytes.len() || bytes[num_end] != b' ' {
-                continue;
-            }
-            let unit_start = num_end + 1;
-
-            let units: &[(&[u8], RecurrenceFrequency)] = &[
-                (b"day", RecurrenceFrequency::Daily),
-                (b"days", RecurrenceFrequency::Daily),
-                (b"week", RecurrenceFrequency::Weekly),
-                (b"weeks", RecurrenceFrequency::Weekly),
-                (b"month", RecurrenceFrequency::Monthly),
-                (b"months", RecurrenceFrequency::Monthly),
-                (b"year", RecurrenceFrequency::Yearly),
-                (b"years", RecurrenceFrequency::Yearly),
-            ];
-
-            for &(unit_word, freq) in units {
-                if !matches_ascii_insensitive(bytes, unit_start, unit_word) {
-                    continue;
-                }
-                let end = unit_start + unit_word.len();
-                if !has_right_boundary(bytes, end) {
-                    continue;
-                }
-                let first = match freq {
-                    RecurrenceFrequency::Daily => reference_date
-                        .checked_add(Span::new().days(i64::from(n)))
-                        .ok(),
-                    RecurrenceFrequency::Weekly => reference_date
-                        .checked_add(Span::new().weeks(i64::from(n)))
-                        .ok(),
-                    RecurrenceFrequency::Monthly => reference_date
-                        .checked_add(Span::new().months(i32::from(n)))
-                        .ok(),
-                    RecurrenceFrequency::Yearly => reference_date
-                        .checked_add(Span::new().years(i32::from(n)))
-                        .ok(),
-                };
-                if let Some(first_date) = first {
-                    let rule = RecurrenceRule {
-                        frequency: freq,
-                        interval: n,
-                        weekday: None,
-                        day_of_month: None,
-                        month: None,
-                        weekdays_only: None,
-                    };
-                    choose_best_recurrence(
-                        best,
-                        DateParseResult::Recurring {
-                            first_date: ParsedDate {
-                                datetime: at_midnight(first_date),
-                                span: (start, end),
-                            },
-                            rule,
-                        },
-                    );
-                }
-            }
-        }
+fn every_n_units(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let (n, num_end) = parse_number::<u16>(bytes, after_every(bytes, start)?)?;
+    if n == 0 || bytes.get(num_end) != Some(&b' ') {
+        return None;
     }
+    let (frequency, end) = match_word(bytes, num_end + 1, &UNITS)?;
+    Some((advance(reference, frequency, n)?, end, rule(frequency, n)))
 }
 
 /// "every month on the 15th", "monthly on the 1st"
-fn scan_every_month_day(bytes: &[u8], reference_date: Date, best: &mut Option<DateParseResult>) {
-    let prefixes: &[&[u8]] = &[
-        b"every month on the ",
-        b"each month on the ",
-        b"monthly on the ",
-    ];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for prefix in prefixes {
-            if !matches_ascii_insensitive(bytes, start, prefix) {
-                continue;
-            }
-            let num_start = start + prefix.len();
-            let mut num_end = num_start;
-            while num_end < bytes.len() && bytes[num_end].is_ascii_digit() {
-                num_end += 1;
-            }
-            if num_end == num_start {
-                continue;
-            }
-            let day: u8 = match std::str::from_utf8(&bytes[num_start..num_end])
-                .ok()
-                .and_then(|s| s.parse().ok())
-            {
-                Some(d) if (1..=31).contains(&d) => d,
-                _ => continue,
-            };
-            // Accept optional ordinal suffix (st, nd, rd, th)
-            let mut end = num_end;
-            if end + 2 <= bytes.len() {
-                let suffix = &bytes[end..end + 2];
-                if suffix.eq_ignore_ascii_case(b"st")
-                    || suffix.eq_ignore_ascii_case(b"nd")
-                    || suffix.eq_ignore_ascii_case(b"rd")
-                    || suffix.eq_ignore_ascii_case(b"th")
-                {
-                    end += 2;
-                }
-            }
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-            // Compute first date: the target day in the next applicable month
-            let target_month = if reference_date.day() as u8 >= day {
-                // Already past this day in current month, go to next
-                reference_date.checked_add(Span::new().months(1)).ok()
-            } else {
-                Some(reference_date)
-            };
-            if let Some(base) = target_month {
-                let max_day =
-                    crate::model::days_in_month(i32::from(base.year()), base.month() as u8);
-                let clamped = day.min(max_day);
-                if let Ok(first) = Date::new(base.year(), base.month(), clamped as i8) {
-                    let rule = RecurrenceRule {
-                        frequency: RecurrenceFrequency::Monthly,
-                        interval: 1,
-                        weekday: None,
-                        day_of_month: Some(day),
-                        month: None,
-                        weekdays_only: None,
-                    };
-                    choose_best_recurrence(
-                        best,
-                        DateParseResult::Recurring {
-                            first_date: ParsedDate {
-                                datetime: at_midnight(first),
-                                span: (start, end),
-                            },
-                            rule,
-                        },
-                    );
-                }
-            }
-        }
+fn every_month_on_day(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let pos = after_every(bytes, start)
+        .and_then(|pos| after(bytes, pos, "month on the "))
+        .or_else(|| after(bytes, start, "monthly on the "))?;
+    let (day, num_end) = parse_number::<u8>(bytes, pos)?;
+    if !(1..=31).contains(&day) {
+        return None;
     }
+    let end = word_end(bytes, skip_ordinal_suffix(bytes, num_end))?;
+    monthly_on_day(reference, day, end)
 }
 
 /// "1st of every month", "13th of each month"
-fn scan_ordinal_of_every_month(
-    bytes: &[u8],
-    reference_date: Date,
-    best: &mut Option<DateParseResult>,
-) {
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        // Parse day digits
-        let Some((day, day_end)) = parse_digits(bytes, start, 1, 2) else {
-            continue;
-        };
-        if day == 0 || day > 31 {
-            continue;
-        }
-        let day = day as u8;
-        // Skip optional ordinal suffix
-        let mut pos = day_end;
-        if pos + 2 <= bytes.len() {
-            let suffix = &bytes[pos..pos + 2];
-            if suffix.eq_ignore_ascii_case(b"st")
-                || suffix.eq_ignore_ascii_case(b"nd")
-                || suffix.eq_ignore_ascii_case(b"rd")
-                || suffix.eq_ignore_ascii_case(b"th")
-            {
-                pos += 2;
-            }
-        }
-        // " of every month" or " of each month"
-        let pos = skip_whitespace(bytes, pos);
-        if !matches_ascii_insensitive(bytes, pos, b"of ") {
-            continue;
-        }
-        let pos = skip_whitespace(bytes, pos + 3);
-        let after_keyword = if matches_ascii_insensitive(bytes, pos, b"every ") {
-            pos + 6
-        } else if matches_ascii_insensitive(bytes, pos, b"each ") {
-            pos + 5
-        } else {
-            continue;
-        };
-        if !matches_ascii_insensitive(bytes, after_keyword, b"month") {
-            continue;
-        }
-        let end = after_keyword + 5;
-        if !has_right_boundary(bytes, end) {
-            continue;
-        }
-        // Compute first date (same logic as scan_every_month_day)
-        let target_month = if reference_date.day() as u8 >= day {
-            reference_date.checked_add(Span::new().months(1)).ok()
-        } else {
-            Some(reference_date)
-        };
-        if let Some(base) = target_month {
-            let max_day = crate::model::days_in_month(i32::from(base.year()), base.month() as u8);
-            let clamped = day.min(max_day);
-            if let Ok(first) = Date::new(base.year(), base.month(), clamped as i8) {
-                choose_best_recurrence(
-                    best,
-                    DateParseResult::Recurring {
-                        first_date: ParsedDate {
-                            datetime: at_midnight(first),
-                            span: (start, end),
-                        },
-                        rule: RecurrenceRule {
-                            frequency: RecurrenceFrequency::Monthly,
-                            interval: 1,
-                            weekday: None,
-                            day_of_month: Some(day),
-                            month: None,
-                            weekdays_only: None,
-                        },
-                    },
-                );
-            }
-        }
+fn ordinal_of_every_month(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let (day, day_end) = parse_digits(bytes, start, 1, 2)?;
+    if day == 0 || day > 31 {
+        return None;
     }
+    let pos = skip_whitespace(bytes, skip_ordinal_suffix(bytes, day_end));
+    let pos = skip_whitespace(bytes, after(bytes, pos, "of ")?);
+    let end = word_at(bytes, after_every(bytes, pos)?, "month")?;
+    monthly_on_day(reference, day as u8, end)
+}
+
+/// A monthly rule on `day`, first falling on the next such day after the
+/// reference date (clamped to the month's length).
+fn monthly_on_day(reference: Date, day: u8, end: usize) -> RecurrenceHit {
+    let base = if reference.day() as u8 >= day {
+        // Already past this day in the current month, go to next
+        reference.checked_add(Span::new().months(1)).ok()?
+    } else {
+        reference
+    };
+    let max_day = days_in_month(i32::from(base.year()), base.month() as u8);
+    let first = Date::new(base.year(), base.month(), day.min(max_day) as i8).ok()?;
+    let rule = RecurrenceRule {
+        day_of_month: Some(day),
+        ..rule(RecurrenceFrequency::Monthly, 1)
+    };
+    Some((first, end, rule))
 }
 
 /// "every january 1", "every mar 15", "every march 15th"
-fn scan_every_month_date(bytes: &[u8], reference_date: Date, best: &mut Option<DateParseResult>) {
-    let every_keywords = [b"every " as &[u8], b"each "];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for keyword in &every_keywords {
-            if !matches_ascii_insensitive(bytes, start, keyword) {
-                continue;
-            }
-            let month_start = start + keyword.len();
-            // Try full month names first, then abbreviations
-            let mut found_month = None;
-            for &(name, month_num) in MONTHS.iter().chain(MONTHS_ABBREV.iter()) {
-                if matches_ascii_insensitive(bytes, month_start, name.as_bytes()) {
-                    let after_name = month_start + name.len();
-                    // Must be followed by space (not just a boundary — "may5" shouldn't match)
-                    if after_name < bytes.len() && bytes[after_name].is_ascii_whitespace() {
-                        // For abbreviations, make sure a longer full name doesn't also match
-                        // (prefer full name). Since full names come first, just take first match.
-                        if found_month.is_none()
-                            || name.len()
-                                > found_month
-                                    .map(|(_, _, len): (u32, usize, usize)| len)
-                                    .unwrap_or(0)
-                        {
-                            found_month = Some((month_num, after_name, name.len()));
-                        }
-                    }
-                }
-            }
-            let Some((month_num, after_name, _)) = found_month else {
-                continue;
-            };
-            let day_start = skip_whitespace(bytes, after_name);
-            let Some((day, day_end)) = parse_digits(bytes, day_start, 1, 2) else {
-                continue;
-            };
-            if day == 0 || day > 31 {
-                continue;
-            }
-            // Skip optional ordinal suffix
-            let mut end = day_end;
-            if end + 2 <= bytes.len() {
-                let suffix = &bytes[end..end + 2];
-                if suffix.eq_ignore_ascii_case(b"st")
-                    || suffix.eq_ignore_ascii_case(b"nd")
-                    || suffix.eq_ignore_ascii_case(b"rd")
-                    || suffix.eq_ignore_ascii_case(b"th")
-                {
-                    end += 2;
-                }
-            }
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-            let day = day as u8;
-            let month = month_num as u8;
-            // Compute first_date: this year if not past, else next year
-            let this_year = reference_date.year();
-            let max_day = crate::model::days_in_month(i32::from(this_year), month);
-            let clamped = day.min(max_day);
-            let (first_year, first_day) =
-                if let Ok(candidate) = Date::new(this_year, month as i8, clamped as i8) {
-                    if candidate > reference_date {
-                        (this_year, clamped)
-                    } else {
-                        let next_max = crate::model::days_in_month(i32::from(this_year + 1), month);
-                        (this_year + 1, day.min(next_max))
-                    }
-                } else {
-                    continue;
-                };
-            if let Ok(first) = Date::new(first_year, month as i8, first_day as i8) {
-                choose_best_recurrence(
-                    best,
-                    DateParseResult::Recurring {
-                        first_date: ParsedDate {
-                            datetime: at_midnight(first),
-                            span: (start, end),
-                        },
-                        rule: RecurrenceRule {
-                            frequency: RecurrenceFrequency::Yearly,
-                            interval: 1,
-                            weekday: None,
-                            day_of_month: Some(day),
-                            month: Some(month),
-                            weekdays_only: None,
-                        },
-                    },
-                );
-            }
-        }
-    }
+fn every_month_date(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let (month, day, day_end) = month_and_day(bytes, after_every(bytes, start)?)?;
+    let end = word_end(bytes, skip_ordinal_suffix(bytes, day_end))?;
+    let (month, day) = (month as u8, day as u8);
+    // This year if not yet past, else next year; the day is clamped to the month.
+    let in_year = |year: i16| {
+        let max_day = days_in_month(i32::from(year), month);
+        Date::new(year, month as i8, day.min(max_day) as i8).ok()
+    };
+    let this_year = in_year(reference.year())?;
+    let first = if this_year > reference {
+        this_year
+    } else {
+        in_year(reference.year() + 1)?
+    };
+    let rule = RecurrenceRule {
+        day_of_month: Some(day),
+        month: Some(month),
+        ..rule(RecurrenceFrequency::Yearly, 1)
+    };
+    Some((first, end, rule))
 }
 
+const FREQUENCY_WORDS: [(&str, RecurrenceFrequency, u16); 8] = [
+    ("daily", RecurrenceFrequency::Daily, 1),
+    ("weekly", RecurrenceFrequency::Weekly, 1),
+    ("monthly", RecurrenceFrequency::Monthly, 1),
+    ("yearly", RecurrenceFrequency::Yearly, 1),
+    ("annually", RecurrenceFrequency::Yearly, 1),
+    ("biweekly", RecurrenceFrequency::Weekly, 2),
+    ("bimonthly", RecurrenceFrequency::Monthly, 2),
+    ("quarterly", RecurrenceFrequency::Monthly, 3),
+];
+
 /// "daily", "weekly", "monthly", "yearly", "quarterly", "biweekly", "bimonthly"
-fn scan_single_word_frequency(
-    bytes: &[u8],
-    reference_date: Date,
-    best: &mut Option<DateParseResult>,
-) {
-    let keywords: &[(&[u8], RecurrenceFrequency)] = &[
-        (b"daily", RecurrenceFrequency::Daily),
-        (b"weekly", RecurrenceFrequency::Weekly),
-        (b"monthly", RecurrenceFrequency::Monthly),
-        (b"yearly", RecurrenceFrequency::Yearly),
-        (b"annually", RecurrenceFrequency::Yearly),
-        (b"biweekly", RecurrenceFrequency::Weekly),
-        (b"bimonthly", RecurrenceFrequency::Monthly),
-        (b"quarterly", RecurrenceFrequency::Monthly),
-    ];
-    for start in 0..bytes.len() {
-        if !has_left_boundary(bytes, start) {
-            continue;
-        }
-        for &(keyword, freq) in keywords {
-            if !matches_ascii_insensitive(bytes, start, keyword) {
-                continue;
-            }
-            let end = start + keyword.len();
-            // "monthly on the Nth" is handled by scan_every_month_day; skip if followed by " on"
-            if freq == RecurrenceFrequency::Monthly
-                && end + 4 <= bytes.len()
-                && matches_ascii_insensitive(bytes, end, b" on ")
-            {
-                continue;
-            }
-            if !has_right_boundary(bytes, end) {
-                continue;
-            }
-            let is_bi = keyword == b"biweekly" || keyword == b"bimonthly";
-            let is_quarterly = keyword == b"quarterly";
-            let interval: u16 = if is_bi {
-                2
-            } else if is_quarterly {
-                3
-            } else {
-                1
-            };
-            let (first, day_of_month) = if is_quarterly {
-                // Snap to next quarter boundary: Jan 1, Apr 1, Jul 1, Oct 1.
-                let m = reference_date.month() as u32;
-                let next_q = ((m - 1) / 3 + 1) * 3 + 1; // 4, 7, 10, or 13
-                let (y, qm) = if next_q > 12 {
-                    (reference_date.year() + 1, 1u8)
-                } else {
-                    (reference_date.year(), next_q as u8)
-                };
-                (Date::new(y, qm as i8, 1).ok(), Some(1u8))
-            } else {
-                let first = match freq {
-                    RecurrenceFrequency::Daily => reference_date
-                        .checked_add(Span::new().days(i64::from(interval)))
-                        .ok(),
-                    RecurrenceFrequency::Weekly => reference_date
-                        .checked_add(Span::new().weeks(i64::from(interval)))
-                        .ok(),
-                    RecurrenceFrequency::Monthly => reference_date
-                        .checked_add(Span::new().months(i32::from(interval)))
-                        .ok(),
-                    RecurrenceFrequency::Yearly => reference_date
-                        .checked_add(Span::new().years(i32::from(interval)))
-                        .ok(),
-                };
-                (first, None)
-            };
-            if let Some(first_date) = first {
-                let rule = RecurrenceRule {
-                    frequency: freq,
-                    interval,
-                    weekday: None,
-                    day_of_month,
-                    month: None,
-                    weekdays_only: None,
-                };
-                choose_best_recurrence(
-                    best,
-                    DateParseResult::Recurring {
-                        first_date: ParsedDate {
-                            datetime: at_midnight(first_date),
-                            span: (start, end),
-                        },
-                        rule,
-                    },
-                );
-            }
-        }
+fn frequency_word(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
+    let &(word, frequency, interval) = FREQUENCY_WORDS
+        .iter()
+        .find(|(word, ..)| matches_ascii_insensitive(bytes, start, word.as_bytes()))?;
+    let end = start + word.len();
+    // "monthly on the Nth" is handled by every_month_on_day; skip if followed by " on "
+    if frequency == RecurrenceFrequency::Monthly && matches_ascii_insensitive(bytes, end, b" on ") {
+        return None;
     }
+    let end = word_end(bytes, end)?;
+    if word == "quarterly" {
+        // Snap to next quarter boundary: Jan 1, Apr 1, Jul 1, Oct 1.
+        let next_quarter = (reference.month() - 1) / 3 * 3 + 4; // 4, 7, 10, or 13
+        let first = if next_quarter > 12 {
+            Date::new(reference.year() + 1, 1, 1)
+        } else {
+            Date::new(reference.year(), next_quarter, 1)
+        };
+        let rule = RecurrenceRule {
+            day_of_month: Some(1),
+            ..rule(frequency, interval)
+        };
+        return Some((first.ok()?, end, rule));
+    }
+    Some((
+        advance(reference, frequency, interval)?,
+        end,
+        rule(frequency, interval),
+    ))
 }
 
 #[cfg(test)]
