@@ -35,31 +35,18 @@ pub enum AgletError {
 impl fmt::Display for AgletError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AgletError::NotFound { entity, id } => {
-                write!(f, "{entity} not found: {id}")
-            }
-            AgletError::DuplicateName { name } => {
-                write!(f, "category name already exists: {name}")
-            }
-            AgletError::ReservedName { name } => {
+            Self::NotFound { entity, id } => write!(f, "{entity} not found: {id}"),
+            Self::DuplicateName { name } => write!(f, "category name already exists: {name}"),
+            Self::ReservedName { name } => {
                 write!(f, "cannot modify reserved category: {name}")
             }
-            AgletError::AmbiguousId { prefix, matches } => {
-                write!(
-                    f,
-                    "ambiguous id prefix '{prefix}', matches: {}",
-                    matches.join(", ")
-                )
+            Self::AmbiguousId { prefix, matches } => {
+                let matches = matches.join(", ");
+                write!(f, "ambiguous id prefix '{prefix}', matches: {matches}")
             }
-            AgletError::InvalidOperation { message } => {
-                write!(f, "invalid operation: {message}")
-            }
-            AgletError::Busy => {
-                write!(f, "the database is busy with another write; try again")
-            }
-            AgletError::StorageError { source } => {
-                write!(f, "storage error: {source}")
-            }
+            Self::InvalidOperation { message } => write!(f, "invalid operation: {message}"),
+            Self::Busy => write!(f, "the database is busy with another write; try again"),
+            Self::StorageError { source } => write!(f, "storage error: {source}"),
         }
     }
 }
@@ -67,7 +54,7 @@ impl fmt::Display for AgletError {
 impl std::error::Error for AgletError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            AgletError::StorageError { source } => Some(source.as_ref()),
+            Self::StorageError { source } => Some(source.as_ref()),
             _ => None,
         }
     }
@@ -75,6 +62,15 @@ impl std::error::Error for AgletError {
 
 impl From<rusqlite::Error> for AgletError {
     fn from(err: rusqlite::Error) -> Self {
+        AgletError::StorageError {
+            source: Box::new(err),
+        }
+    }
+}
+
+/// JSON encode/decode failures surface as storage errors.
+impl From<serde_json::Error> for AgletError {
+    fn from(err: serde_json::Error) -> Self {
         AgletError::StorageError {
             source: Box::new(err),
         }
