@@ -1,15 +1,8 @@
 //! The keyboard-shortcut overlay opened with `?`. Its only state is the
 //! scroll offset, carried in `Mode::HelpPanel { scroll }`.
 
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::*;
 use ratatui::Frame;
-
-use crate::keymap;
-use crate::App;
 
 /// Apply a key to the panel. Returns true when the panel should close.
 pub(crate) fn handle_key(scroll: &mut usize, key: KeyEvent) -> bool {

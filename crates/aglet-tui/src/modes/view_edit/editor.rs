@@ -27,7 +27,6 @@ impl App {
     }
 
     pub(crate) fn open_view_edit(&mut self, view: View, return_picker_index: usize) {
-        let preview_count = self.preview_count_for_query(&view.criteria);
         self.view_edit_state = Some(ViewEditState {
             return_picker_index,
             draft: view,
@@ -43,7 +42,6 @@ impl App {
             inline_input: None,
             inline_buf: text_buffer::TextBuffer::empty(),
             picker_index: 0,
-            preview_count,
             preview_visible: true,
             preview_scroll: 0,
             sections_filter_buf: text_buffer::TextBuffer::empty(),
@@ -142,20 +140,8 @@ impl App {
                 state.pane_focus = ViewEditPaneFocus::Sections;
             }
             state.preview_scroll = 0;
-            self.status = if state.preview_visible {
-                "Preview pane shown".to_string()
-            } else {
-                "Preview pane hidden".to_string()
-            };
-        }
-    }
-
-    pub(crate) fn refresh_view_edit_preview(&mut self) {
-        if let Some(state) = &self.view_edit_state {
-            let count = self.preview_count_for_query(&state.draft.criteria);
-            if let Some(state) = &mut self.view_edit_state {
-                state.preview_count = count;
-            }
+            let shown = state.preview_visible;
+            self.status = format!("Preview pane {}", if shown { "shown" } else { "hidden" });
         }
     }
 
@@ -310,10 +296,5 @@ impl App {
             }
         }
         Ok(true)
-    }
-
-    pub(crate) fn preview_count_for_query(&self, query: &Query) -> usize {
-        let reference_date = jiff::Zoned::now().date();
-        evaluate_query(query, &self.all_items, reference_date).len()
     }
 }

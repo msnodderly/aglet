@@ -250,10 +250,9 @@ impl App {
         match field {
             Name => self.begin_view_edit_name_input(),
             ViewType => self.toggle_view_edit_view_type(),
+            // Space cycles the selected criterion; with none, or on Enter, open the picker.
             Criteria => {
-                if space && self.cycle_selected_view_criterion() {
-                    self.refresh_view_edit_preview();
-                } else {
+                if !(space && self.cycle_selected_view_criterion()) {
                     self.open_view_edit_view_criteria_picker();
                 }
             }
@@ -277,15 +276,11 @@ impl App {
             }
             Aliases => self.open_view_edit_alias_picker(),
             ShowUnmatched => {
-                self.edit_view_edit_draft(|view| view.show_unmatched = !view.show_unmatched);
-                self.refresh_view_edit_preview();
+                self.edit_view_edit_draft(|view| view.show_unmatched = !view.show_unmatched)
             }
-            HideDependent => {
-                self.edit_view_edit_draft(|view| {
-                    view.hide_dependent_items = !view.hide_dependent_items
-                });
-                self.refresh_view_edit_preview();
-            }
+            HideDependent => self.edit_view_edit_draft(|view| {
+                view.hide_dependent_items = !view.hide_dependent_items
+            }),
             UnmatchedLabel => self.begin_view_edit_unmatched_label_input(),
         }
     }
@@ -355,7 +350,6 @@ impl App {
             }
             state.mark_dirty();
         }
-        self.refresh_view_edit_preview();
     }
 
     fn remove_selected_view_criterion(&mut self) {
@@ -369,7 +363,6 @@ impl App {
                 state.criteria_index = criteria.len() - 1;
             }
             self.set_view_edit_dirty();
-            self.refresh_view_edit_preview();
         }
     }
 
@@ -427,7 +420,6 @@ impl App {
                     }
                     state.mark_dirty();
                 }
-                self.refresh_view_edit_preview();
             }
             KeyCode::Char('r') | KeyCode::Char('R') => self.begin_view_edit_name_input(),
             _ => {}

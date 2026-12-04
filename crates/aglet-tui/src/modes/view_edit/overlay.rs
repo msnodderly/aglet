@@ -64,7 +64,6 @@ impl App {
             }
         }
         self.set_view_edit_dirty();
-        self.refresh_view_edit_preview();
     }
 
     /// Toggles a category in a section's columns or auto-assign sets.
@@ -116,7 +115,6 @@ impl App {
             }
         }
         self.set_view_edit_dirty();
-        self.refresh_view_edit_preview();
     }
 
     pub(crate) fn handle_view_edit_overlay_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
@@ -210,7 +208,6 @@ impl App {
                             set.clear();
                         }
                         self.set_view_edit_dirty();
-                        self.refresh_view_edit_preview();
                     }
                     KeyCode::Char(' ') | KeyCode::Enter | KeyCode::Esc => {
                         let bucket = options.get(picker_index).copied();
@@ -223,7 +220,6 @@ impl App {
                                 }
                             }
                             self.set_view_edit_dirty();
-                            self.refresh_view_edit_preview();
                         }
                         self.close_view_edit_overlay();
                     }

@@ -74,7 +74,6 @@ pub(crate) struct ViewEditState {
     pub(crate) inline_input: Option<ViewEditInlineInput>,
     pub(crate) inline_buf: text_buffer::TextBuffer,
     pub(crate) picker_index: usize,
-    pub(crate) preview_count: usize,
     pub(crate) preview_visible: bool,
     pub(crate) preview_scroll: usize,
     pub(crate) sections_filter_buf: text_buffer::TextBuffer,
