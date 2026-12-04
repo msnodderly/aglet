@@ -128,19 +128,14 @@ impl TextBuffer {
     }
 
     fn build(text: String, cursor: Option<usize>) -> Self {
-        let mut textarea = TextArea::new(split_lines_preserve_trailing_newline(&text));
+        let mut textarea = TextArea::new(text.split('\n').map(str::to_string).collect());
         textarea.set_wrap_mode(WrapMode::WordOrGlyph);
-
-        if let Some(cursor_chars) = cursor {
-            let clamped = cursor_chars.min(text.chars().count());
-            let (line, col) = line_col_from_char_index(&text, clamped);
-            let row = line.min(u16::MAX as usize) as u16;
-            let col = col.min(u16::MAX as usize) as u16;
-            textarea.move_cursor(CursorMove::Jump(row, col));
-        } else {
-            textarea.move_cursor(CursorMove::Jump(u16::MAX, u16::MAX));
-        }
-
+        // No cursor means the end: jumping past the last line and column clamps there.
+        let (row, col) = cursor.map_or((usize::MAX, usize::MAX), |cursor| {
+            line_col_from_char_index(&text, cursor)
+        });
+        let to_u16 = |n: usize| n.min(u16::MAX as usize) as u16;
+        textarea.move_cursor(CursorMove::Jump(to_u16(row), to_u16(col)));
         Self { text, textarea }
     }
 
@@ -189,55 +184,22 @@ fn non_mutating_text_key_consumed(key: KeyEvent, multiline: bool) -> bool {
     ) || (multiline && matches!(key.code, KeyCode::Up | KeyCode::Down))
 }
 
-fn split_lines_preserve_trailing_newline(text: &str) -> Vec<String> {
-    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
-}
-
+/// Char offset of `(row, col)`, each clamped to the text's lines.
 fn char_index_from_line_col(text: &str, row: usize, col: usize) -> usize {
-    let line_starts = line_start_chars(text);
-    if line_starts.is_empty() {
-        return 0;
-    }
-    let line_index = row.min(line_starts.len().saturating_sub(1));
-    let line_start = line_starts[line_index];
-    let text_len = text.chars().count();
-    let line_end = if line_index + 1 < line_starts.len() {
-        line_starts[line_index + 1].saturating_sub(1)
-    } else {
-        text_len
-    };
-    line_start + col.min(line_end.saturating_sub(line_start))
+    let lines: Vec<&str> = text.split('\n').collect();
+    let row = row.min(lines.len() - 1);
+    let line_start: usize = lines[..row]
+        .iter()
+        .map(|line| line.chars().count() + 1)
+        .sum();
+    line_start + col.min(lines[row].chars().count())
 }
 
+/// `(row, col)` of the char offset `cursor_chars` (clamped to the text end).
 fn line_col_from_char_index(text: &str, cursor_chars: usize) -> (usize, usize) {
-    let mut line = 0usize;
-    let mut col = 0usize;
-    for c in text.chars().take(cursor_chars) {
-        if c == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
-}
-
-/// Char offsets where each line starts (line 0 always starts at 0).
-fn line_start_chars(text: &str) -> Vec<usize> {
-    let mut starts = vec![0usize];
-    let mut idx = 0usize;
-    for c in text.chars() {
-        idx += 1;
-        if c == '\n' {
-            starts.push(idx);
-        }
-    }
-    starts
+    let before: String = text.chars().take(cursor_chars).collect();
+    let last_line = before.rsplit('\n').next().unwrap_or_default();
+    (before.matches('\n').count(), last_line.chars().count())
 }
 
 #[cfg(test)]
