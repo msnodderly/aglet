@@ -29,18 +29,13 @@ pub(crate) struct JsonItemsOutput {
     pub(crate) items: Vec<JsonItemRow>,
 }
 
-#[derive(Serialize)]
-pub(crate) struct JsonViewSubsectionOutput {
-    pub(crate) title: String,
-    pub(crate) items: Vec<JsonItemRow>,
-    pub(crate) summaries: Vec<String>,
-}
-
+/// A view section; subsections carry no `subsections` key.
 #[derive(Serialize)]
 pub(crate) struct JsonViewSectionOutput {
     pub(crate) title: String,
     pub(crate) items: Vec<JsonItemRow>,
-    pub(crate) subsections: Vec<JsonViewSubsectionOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) subsections: Option<Vec<JsonViewSectionOutput>>,
     pub(crate) summaries: Vec<String>,
 }
 
@@ -320,13 +315,14 @@ pub(crate) fn print_items_for_view(
         let mut sections = Vec::new();
         for section in result.sections {
             let index = section.section_index;
-            let subsections: Vec<JsonViewSubsectionOutput> = section
+            let subsections: Vec<JsonViewSectionOutput> = section
                 .subsections
                 .into_iter()
-                .map(|subsection| JsonViewSubsectionOutput {
+                .map(|subsection| JsonViewSectionOutput {
                     items: rows(index, &subsection.items),
                     summaries: summaries(index, &subsection.items),
                     title: subsection.title,
+                    subsections: None,
                 })
                 .collect();
             sections.push(JsonViewSectionOutput {
@@ -337,7 +333,7 @@ pub(crate) fn print_items_for_view(
                 },
                 summaries: summaries(index, &section.items),
                 title: section.title,
-                subsections,
+                subsections: Some(subsections),
             });
         }
         let unmatched_label = unmatched.is_some().then(|| {

@@ -11,6 +11,14 @@ pub(crate) fn cmd_category(
     let names = category_name_map(&categories);
     let lookup = |name: &str| category_id_by_name(&categories, name);
     let load = |name: &str| -> CliResult<Category> { Ok(store.get_category(lookup(name)?)?) };
+    // Saves `category`, then prints `{message} (processed_items=N, affected_items=M)`
+    // and any re-evaluation warnings.
+    let save = |category: &Category, message: String| -> CliResult {
+        let result = aglet.update_category(category)?;
+        println!("{message} ({})", bulk_counts(&result));
+        print_warnings(&result.warnings);
+        Ok(())
+    };
     let name_of = |id: CategoryId| {
         names
             .get(&id)
@@ -116,9 +124,7 @@ pub(crate) fn cmd_category(
         CategoryCommand::Rename { name, new_name } => {
             let mut category = load(&name)?;
             category.name = new_name.clone();
-            let result = aglet.update_category(&category)?;
-            println!("renamed {name} -> {new_name} ({})", bulk_counts(&result));
-            print_warnings(&result.warnings);
+            save(&category, format!("renamed {name} -> {new_name}"))?;
         }
         CategoryCommand::Reparent { name, parent, root } => {
             let mut category = load(&name)?;
@@ -129,14 +135,9 @@ pub(crate) fn cmd_category(
                     return Err("specify --parent <name> or --root to make top-level".into())
                 }
             };
-            let result = aglet.update_category(&category)?;
             let new_parent = category.parent.and_then(|id| names.get(&id));
-            println!(
-                "reparented {name} under {} ({})",
-                new_parent.map_or("(root)", String::as_str),
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            let new_parent = new_parent.map_or("(root)", String::as_str);
+            save(&category, format!("reparented {name} under {new_parent}"))?;
         }
         CategoryCommand::Update {
             name,
@@ -339,13 +340,11 @@ pub(crate) fn cmd_category(
             category.conditions.push(Condition::Profile {
                 criteria: Box::new(query),
             });
-            let result = aglet.update_category(&category)?;
-            println!(
-                "added profile condition #{} to {name} ({})",
-                category.conditions.len(),
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            let index = category.conditions.len();
+            save(
+                &category,
+                format!("added profile condition #{index} to {name}"),
+            )?;
         }
         CategoryCommand::AddDateCondition {
             name,
@@ -372,13 +371,11 @@ pub(crate) fn cmd_category(
             category
                 .conditions
                 .push(Condition::Date { source, matcher });
-            let result = aglet.update_category(&category)?;
-            println!(
-                "added date condition #{} to {name}: {rendered} ({})",
-                category.conditions.len(),
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            let index = category.conditions.len();
+            save(
+                &category,
+                format!("added date condition #{index} to {name}: {rendered}"),
+            )?;
         }
         CategoryCommand::AddNumericCondition {
             name,
@@ -416,37 +413,29 @@ pub(crate) fn cmd_category(
                 max,
                 outside,
             });
-            let result = aglet.update_category(&category)?;
-            println!(
-                "added numeric condition #{} to {name}: {} ({})",
-                category.conditions.len(),
-                aglet_core::model::render_numeric_condition(&target.name, min, max, outside),
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            let index = category.conditions.len();
+            let rendered =
+                aglet_core::model::render_numeric_condition(&target.name, min, max, outside);
+            save(
+                &category,
+                format!("added numeric condition #{index} to {name}: {rendered}"),
+            )?;
         }
         CategoryCommand::SetConditionMode { name, mode } => {
             let mut category = load(&name)?;
             category.condition_match_mode = mode.into_model();
-            let result = aglet.update_category(&category)?;
-            println!(
-                "set condition mode on {name} to {} ({})",
-                condition_mode_label(category.condition_match_mode),
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            let mode = condition_mode_label(category.condition_match_mode);
+            save(&category, format!("set condition mode on {name} to {mode}"))?;
         }
         CategoryCommand::RemoveCondition { name, index } => {
             let mut category = load(&name)?;
             check_one_based_index(index, category.conditions.len(), "condition", &name)?;
             let removed = category.conditions.remove(index - 1);
-            let result = aglet.update_category(&category)?;
             let desc = removed.render(&name_of);
-            println!(
-                "removed condition #{index} ({desc}) from {name} ({})",
-                bulk_counts(&result)
-            );
-            print_warnings(&result.warnings);
+            save(
+                &category,
+                format!("removed condition #{index} ({desc}) from {name}"),
+            )?;
         }
         CategoryCommand::AddAction {
             name,

@@ -72,6 +72,7 @@ fn run() -> CliResult {
     let aglet = Aglet::new(&store, &classifier);
     temporal_reevaluate_before_command(&aglet)?;
 
+    // `aglet item <verb>` shares the top-level command handlers.
     match command {
         Command::Add {
             text,
@@ -79,7 +80,14 @@ fn run() -> CliResult {
             when,
             categories,
             values,
-        } => cmd_add(&aglet, text, note, when, categories, values),
+        }
+        | Command::Item(ItemCommand::Add {
+            text,
+            note,
+            when,
+            categories,
+            values,
+        }) => cmd_add(&aglet, text, note, when, categories, values),
         Command::Edit {
             item_id,
             text,
@@ -92,7 +100,20 @@ fn run() -> CliResult {
             clear_when,
             recurrence,
             clear_recurrence,
-        } => cmd_edit(
+        }
+        | Command::Item(ItemCommand::Edit {
+            item_id,
+            text,
+            note,
+            append_note,
+            note_stdin,
+            clear_note,
+            done,
+            when,
+            clear_when,
+            recurrence,
+            clear_recurrence,
+        }) => cmd_edit(
             &aglet,
             item_id,
             text,
@@ -106,7 +127,9 @@ fn run() -> CliResult {
             recurrence,
             clear_recurrence,
         ),
-        Command::Show { item_id } => cmd_show(&store, item_id),
+        Command::Show { item_id } | Command::Item(ItemCommand::Show { item_id }) => {
+            cmd_show(&store, item_id)
+        }
         Command::Claim { item_id } => cmd_claim(&aglet, &store, item_id),
         Command::Ready { sort, format } => cmd_ready(&store, sort, format),
         Command::Release { item_id } => cmd_release(&aglet, &store, item_id),
@@ -124,7 +147,22 @@ fn run() -> CliResult {
             format,
             include_done,
             verbose,
-        } => cmd_list(
+        }
+        | Command::Item(ItemCommand::List {
+            view,
+            category,
+            any_category,
+            exclude_category,
+            blocked,
+            not_blocked,
+            value_eq,
+            value_in,
+            value_max,
+            sort,
+            format,
+            include_done,
+            verbose,
+        }) => cmd_list(
             &store,
             view,
             ListFilters {
@@ -160,7 +198,9 @@ fn run() -> CliResult {
             view,
             include_links,
         } => cmd_export(&store, view, include_links),
-        Command::Delete { item_id } => cmd_delete(&aglet, item_id),
+        Command::Delete { item_id } | Command::Item(ItemCommand::Delete { item_id }) => {
+            cmd_delete(&aglet, item_id)
+        }
         Command::Deleted => cmd_deleted(&store),
         Command::Restore { log_id } => cmd_restore(&store, log_id),
         Command::Category { command } => cmd_category(&aglet, &store, command),
@@ -168,77 +208,6 @@ fn run() -> CliResult {
         Command::Import { command } => cmd_import(&aglet, &store, command),
         Command::Link { command } => cmd_link(&aglet, command),
         Command::Unlink { command } => cmd_unlink(&aglet, command),
-        Command::Item(item_cmd) => match item_cmd {
-            ItemCommand::Add {
-                text,
-                note,
-                when,
-                categories,
-                values,
-            } => cmd_add(&aglet, text, note, when, categories, values),
-            ItemCommand::List {
-                view,
-                category,
-                any_category,
-                exclude_category,
-                blocked,
-                not_blocked,
-                value_eq,
-                value_in,
-                value_max,
-                sort,
-                format,
-                include_done,
-                verbose,
-            } => cmd_list(
-                &store,
-                view,
-                ListFilters {
-                    all_categories: category,
-                    any_categories: any_category,
-                    exclude_categories: exclude_category,
-                    dependency_state_filter: dependency_state_filter_from_flags(
-                        blocked,
-                        not_blocked,
-                    ),
-                    value_eq,
-                    value_in,
-                    value_max,
-                    include_done,
-                },
-                sort,
-                format,
-                table_style_from_verbose(verbose),
-            ),
-            ItemCommand::Show { item_id } => cmd_show(&store, item_id),
-            ItemCommand::Edit {
-                item_id,
-                text,
-                note,
-                append_note,
-                note_stdin,
-                clear_note,
-                done,
-                when,
-                clear_when,
-                recurrence,
-                clear_recurrence,
-            } => cmd_edit(
-                &aglet,
-                item_id,
-                text,
-                note,
-                append_note,
-                note_from_stdin_flag(note_stdin)?,
-                clear_note,
-                done,
-                when,
-                clear_when,
-                recurrence,
-                clear_recurrence,
-            ),
-            ItemCommand::Delete { item_id } => cmd_delete(&aglet, item_id),
-        },
         Command::Tui { .. } => Ok(()),
     }
 }
