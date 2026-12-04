@@ -267,6 +267,8 @@ pub(crate) struct DateDraftMessage {
 pub(crate) struct DateConditionDraftFeedback {
     pub(crate) preview: String,
     pub(crate) messages: Vec<DateDraftMessage>,
+    /// The condition's matcher, once every shown input parses.
+    pub(crate) matcher: Option<DateMatcher>,
 }
 
 /// Resolves a range bound to the instant it starts (`end == false`) or ends.
@@ -303,6 +305,7 @@ pub(crate) fn date_condition_draft_feedback(
     };
     let mut messages = Vec::new();
     let mut push = |severity, text: String| messages.push(DateDraftMessage { severity, text });
+    let mut matcher = None;
 
     let preview = if draft_uses_range_fields(draft.kind) {
         let (from, from_preview) = parse(&draft.from_input);
@@ -326,6 +329,7 @@ pub(crate) fn date_condition_draft_feedback(
                         format!("Parsed: {from_preview} through {through_preview}"),
                     ),
                 }
+                matcher = Some(DateMatcher::Range { from, through });
             }
             (from, through) => {
                 if let Err(error) = from {
@@ -364,19 +368,44 @@ pub(crate) fn date_condition_draft_feedback(
         };
         match value {
             Err(error) => push(Error, format!("{}: {error}", draft_value_label(draft.kind))),
-            Ok(_) if date_only_cutoff => push(
-                Warning,
-                "Date-only cutoff spans a whole day. Add a time if you meant a clock boundary."
-                    .to_string(),
-            ),
-            Ok(_) => push(Info, parsed),
+            Ok(value) => {
+                if date_only_cutoff {
+                    push(
+                        Warning,
+                        "Date-only cutoff spans a whole day. Add a time if you meant a clock boundary."
+                            .to_string(),
+                    );
+                } else {
+                    push(Info, parsed);
+                }
+                // Today After/Before match the rest or the start of today.
+                matcher = Some(match draft.kind {
+                    DateConditionDraftKind::Compare(op) => DateMatcher::Compare { op, value },
+                    DateConditionDraftKind::TodayAfter => DateMatcher::Range {
+                        from: value,
+                        through: DateValueExpr::Today,
+                    },
+                    _ => DateMatcher::Range {
+                        from: DateValueExpr::Today,
+                        through: value,
+                    },
+                });
+            }
         }
         format!("{preview} -> {category_name}")
     } else {
         push(Info, "Parsed: from 1:00pm today through today".to_string());
+        matcher = Some(DateMatcher::Range {
+            from: DateValueExpr::TimeToday(default_afternoon_start()),
+            through: DateValueExpr::Today,
+        });
         format!("{source} this afternoon -> {category_name}")
     };
-    DateConditionDraftFeedback { preview, messages }
+    DateConditionDraftFeedback {
+        preview,
+        messages,
+        matcher,
+    }
 }
 
 impl App {
@@ -1421,40 +1450,33 @@ impl App {
                     self.status = format!("Press {c} again to {verb} selected category ({c}{c})");
                 }
             }
-            KeyCode::Char('n') => {
-                let selected_name = self.selected_category_row().map(|row| row.name.clone());
-                let parent_id = self
-                    .selected_category()
-                    .and_then(|category| category.parent);
-                let status = match selected_name {
-                    Some(name) if parent_id.is_some() => {
-                        let parent_label = self.category_manager_parent_label(parent_id);
-                        format!("Create category at same level as {name} under {parent_label}")
-                    }
-                    Some(name) => format!("Create top-level category at same level as {name}"),
-                    None => "Create top-level category".to_string(),
-                };
-                self.open_category_create_panel(parent_id, status);
-            }
-            KeyCode::Char('N') => {
-                let selected_name = self.selected_category_row().map(|row| row.name.clone());
-                let parent_id = if self.selected_category_is_numeric()
+            // `n` creates a sibling of the selection, `N` a child when it can have one.
+            KeyCode::Char(c @ ('n' | 'N')) => {
+                let child = c == 'N';
+                let parent_id = if !child {
+                    self.selected_category()
+                        .and_then(|category| category.parent)
+                } else if self.selected_category_is_numeric()
                     || self.selected_category_is_reserved()
                 {
                     None
                 } else {
                     self.selected_category_id()
                 };
-                let status = match selected_name {
-                    Some(name) if parent_id.is_some() => {
-                        format!("Create child category under {name}")
+                let name = self.selected_category_row().map(|row| row.name.clone());
+                let status = match (name, parent_id.is_some()) {
+                    (None, _) => "Create top-level category".to_string(),
+                    (Some(name), true) if child => format!("Create child category under {name}"),
+                    (Some(name), false) if child => format!(
+                        "{name} cannot have child categories here; creating top-level category"
+                    ),
+                    (Some(name), true) => format!(
+                        "Create category at same level as {name} under {}",
+                        self.category_manager_parent_label(parent_id)
+                    ),
+                    (Some(name), false) => {
+                        format!("Create top-level category at same level as {name}")
                     }
-                    Some(name) => {
-                        format!(
-                            "{name} cannot have child categories here; creating top-level category"
-                        )
-                    }
-                    None => "Create top-level category".to_string(),
                 };
                 self.open_category_create_panel(parent_id, status);
             }
@@ -1821,31 +1843,9 @@ impl App {
             self.status = error.text.clone();
             return Ok(());
         }
-
-        let parse = |input: &text_buffer::TextBuffer, time: bool| {
-            parse_draft_value(time, input.text()).map_err(TuiError::App)
-        };
-        let matcher = match draft.kind {
-            DateConditionDraftKind::Range => DateMatcher::Range {
-                from: parse(&draft.from_input, false)?,
-                through: parse(&draft.through_input, false)?,
-            },
-            DateConditionDraftKind::Compare(op) => DateMatcher::Compare {
-                op,
-                value: parse(&draft.value_input, false)?,
-            },
-            DateConditionDraftKind::TodayAfter => DateMatcher::Range {
-                from: parse(&draft.value_input, true)?,
-                through: DateValueExpr::Today,
-            },
-            DateConditionDraftKind::TodayBefore => DateMatcher::Range {
-                from: DateValueExpr::Today,
-                through: parse(&draft.value_input, true)?,
-            },
-            DateConditionDraftKind::ThisAfternoon => DateMatcher::Range {
-                from: DateValueExpr::TimeToday(default_afternoon_start()),
-                through: DateValueExpr::Today,
-            },
+        // Without an error message every input parsed.
+        let Some(matcher) = feedback.matcher else {
+            return Ok(());
         };
         let condition = Condition::Date {
             source: draft.source,

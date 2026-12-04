@@ -6,12 +6,48 @@ const READ_ONLY: Style = Style::new()
     .fg(MUTED_TEXT_COLOR)
     .add_modifier(Modifier::DIM);
 
+/// `READ_ONLY` for reserved categories, default text otherwise.
+fn read_only_if(reserved: bool) -> Style {
+    if reserved {
+        READ_ONLY
+    } else {
+        Style::default()
+    }
+}
+
+/// Border color of a top-level manager pane.
+fn pane_border(focused: bool) -> Color {
+    if focused {
+        CATEGORY_MANAGER_PANE_FOCUS
+    } else {
+        CATEGORY_MANAGER_PANE_IDLE
+    }
+}
+
+/// Border color of a details section: the edit color while focused.
+fn section_border(focused: bool) -> Color {
+    if focused {
+        CATEGORY_MANAGER_EDIT_FOCUS
+    } else {
+        CATEGORY_MANAGER_PANE_IDLE
+    }
+}
+
 /// The condition and action editors: a 60x24 box centered in `area`.
 fn editor_overlay_area(area: Rect) -> Rect {
     let (w, h) = (area.width.min(60), area.height.min(24));
     let x = area.x + area.width.saturating_sub(w) / 2;
     let y = area.y + area.height.saturating_sub(h) / 2;
     Rect::new(x, y, w, h)
+}
+
+/// Editor title verb for an existing entry (`Some` index) or a new one.
+fn edit_verb(index: Option<usize>) -> &'static str {
+    if index.is_some() {
+        "Edit"
+    } else {
+        "New"
+    }
 }
 
 /// Details pane sections. Tag categories:
@@ -305,23 +341,33 @@ impl App {
         (items, selected)
     }
 
-    fn render_condition_edit_overlay(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        let Some(edit) = self.category_manager_condition_edit() else {
-            return;
-        };
+    /// Clears the editor box; returns it, the selected category's name, and
+    /// the category name map.
+    fn editor_overlay(
+        &self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+    ) -> (Rect, String, HashMap<CategoryId, String>) {
         let category_name = self
             .selected_category_row()
             .map(|r| r.name.clone())
             .unwrap_or_default();
-        let category = self.selected_category();
         let overlay_area = editor_overlay_area(area);
         frame.render_widget(Clear, overlay_area);
-        let names = category_name_map(&self.categories);
-        let verb = if edit.condition_index.is_some() {
-            "Edit"
-        } else {
-            "New"
+        (
+            overlay_area,
+            category_name,
+            category_name_map(&self.categories),
+        )
+    }
+
+    fn render_condition_edit_overlay(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        let Some(edit) = self.category_manager_condition_edit() else {
+            return;
         };
+        let (overlay_area, category_name, names) = self.editor_overlay(frame, area);
+        let category = self.selected_category();
+        let verb = edit_verb(edit.condition_index);
 
         match (edit.picker_open, &edit.editor_kind) {
             (true, ConditionEditorKind::ProfilePicker) => {
@@ -488,20 +534,10 @@ impl App {
         let Some(edit) = self.category_manager_action_edit() else {
             return;
         };
-        let category_name = self
-            .selected_category_row()
-            .map(|r| r.name.clone())
-            .unwrap_or_default();
-        let overlay_area = editor_overlay_area(area);
-        frame.render_widget(Clear, overlay_area);
-        let names = category_name_map(&self.categories);
+        let (overlay_area, category_name, names) = self.editor_overlay(frame, area);
 
         if edit.picker_open {
-            let verb = if edit.action_index.is_some() {
-                "Edit"
-            } else {
-                "New"
-            };
+            let verb = edit_verb(edit.action_index);
             let action_name = edit.draft_kind.label();
             let summary = if edit.draft_targets.is_empty() {
                 format!("{action_name} (no targets selected yet)")
@@ -630,13 +666,6 @@ impl App {
         let [filter_area, table_area] =
             Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(left_area);
 
-        let pane_border = |focused: bool| {
-            if focused {
-                CATEGORY_MANAGER_PANE_FOCUS
-            } else {
-                CATEGORY_MANAGER_PANE_IDLE
-            }
-        };
         let filter_focused = manager_focus == CategoryManagerFocus::Filter;
         let inline_action = self.category_manager_inline_action();
         let filter_line = match inline_action {
@@ -742,30 +771,23 @@ impl App {
                     let indent = if filtered_flat { 0 } else { row.depth };
                     let label = format!("{}{}", "  ".repeat(indent), row.name);
                     let mut label = with_note_marker(label, self.show_note_glyphs && row.has_note);
-                    let mut badges: Vec<String> = Vec::new();
-                    if row.is_reserved {
-                        badges.push("reserved".to_string());
-                    }
-                    if row.value_kind == CategoryValueKind::Numeric {
-                        badges.push("numeric".to_string());
-                    } else {
-                        let roles = [
-                            (row.is_exclusive, "exclusive"),
-                            (
-                                self.workflow_config.ready_category_id == Some(row.id),
-                                "ready-queue",
-                            ),
-                            (
-                                self.workflow_config.claim_category_id == Some(row.id),
-                                "claim-target",
-                            ),
-                        ];
-                        badges.extend(
-                            roles
-                                .into_iter()
-                                .filter(|(on, _)| *on)
-                                .map(|(_, badge)| badge.to_string()),
-                        );
+                    let tag = row.value_kind != CategoryValueKind::Numeric;
+                    let workflow = &self.workflow_config;
+                    let badges = [
+                        (row.is_reserved, "reserved"),
+                        (!tag, "numeric"),
+                        (tag && row.is_exclusive, "exclusive"),
+                        (
+                            tag && workflow.ready_category_id == Some(row.id),
+                            "ready-queue",
+                        ),
+                        (
+                            tag && workflow.claim_category_id == Some(row.id),
+                            "claim-target",
+                        ),
+                    ];
+                    for (_, badge) in badges.into_iter().filter(|(on, _)| *on) {
+                        label.push_str(&format!(" [{badge}]"));
                     }
                     for (count, noun) in [
                         (row.condition_count, "condition"),
@@ -773,11 +795,8 @@ impl App {
                     ] {
                         if count > 0 {
                             let plural = if count == 1 { "" } else { "s" };
-                            badges.push(format!("{count} {noun}{plural}"));
+                            label.push_str(&format!(" [{count} {noun}{plural}]"));
                         }
-                    }
-                    for badge in badges {
-                        label.push_str(&format!(" [{badge}]"));
                     }
                     let breadcrumb = filtered_flat
                         .then(|| category_breadcrumb(row.id, &self.categories))
@@ -789,12 +808,7 @@ impl App {
                         ])),
                         None => Cell::from(label),
                     };
-                    let style = if row.is_reserved {
-                        READ_ONLY
-                    } else {
-                        Style::default()
-                    };
-                    Row::new(vec![cell]).style(style)
+                    Row::new(vec![cell]).style(read_only_if(row.is_reserved))
                 })
                 .collect()
         };
@@ -811,11 +825,6 @@ impl App {
         });
         let mut state = Self::table_state_for(table_area, selected);
         let tree_focused = manager_focus == CategoryManagerFocus::Tree;
-        let border = if tree_focused {
-            CATEGORY_MANAGER_PANE_FOCUS
-        } else {
-            CATEGORY_MANAGER_PANE_IDLE
-        };
         frame.render_stateful_widget(
             Table::new(rows, vec![Constraint::Min(20)])
                 .header(
@@ -826,7 +835,7 @@ impl App {
                 .row_highlight_style(highlight)
                 .block(manager_pane(
                     focus_title("Category Manager", tree_focused),
-                    border,
+                    pane_border(tree_focused),
                     tree_focused,
                 )),
             table_area,
@@ -911,12 +920,10 @@ impl App {
         // One details row; `dim` greys it out like a reserved category.
         let field_line = |field: Field, text: String, dim: bool| {
             let active = details_active && details_focus == field;
-            let style = if dim || reserved {
-                READ_ONLY
-            } else if active {
+            let style = if active && !dim && !reserved {
                 focused_cell_style()
             } else {
-                Style::default()
+                read_only_if(dim || reserved)
             };
             Line::from(Span::styled(
                 format!("{}{text}", row_marker(active && !reserved)),
@@ -1031,15 +1038,10 @@ impl App {
         } else {
             "Flags"
         };
-        let flags_border = if flags_focused {
-            CATEGORY_MANAGER_EDIT_FOCUS
-        } else {
-            CATEGORY_MANAGER_PANE_IDLE
-        };
         frame.render_widget(
             Paragraph::new(flag_lines).block(titled_block(
                 focus_title(flags_title, flags_focused),
-                flags_border,
+                section_border(flags_focused),
             )),
             chunks[1],
         );
@@ -1106,19 +1108,13 @@ impl App {
                 ),
             ] {
                 let focused = section_focused(field);
-                let border = if focused {
-                    CATEGORY_MANAGER_EDIT_FOCUS
-                } else {
-                    CATEGORY_MANAGER_PANE_IDLE
-                };
                 frame.render_widget(
                     Paragraph::new(text)
-                        .style(if reserved {
-                            READ_ONLY
-                        } else {
-                            Style::default()
-                        })
-                        .block(titled_block(focus_title(&title, focused), border)),
+                        .style(read_only_if(reserved))
+                        .block(titled_block(
+                            focus_title(&title, focused),
+                            section_border(focused),
+                        )),
                     rect,
                 );
             }
@@ -1220,22 +1216,14 @@ impl App {
             }
             return;
         };
-        let border = if reserved {
-            CATEGORY_MANAGER_PANE_IDLE
-        } else if editing {
+        let border = if editing && !reserved {
             CATEGORY_MANAGER_EDIT_FOCUS
-        } else if focused {
-            CATEGORY_MANAGER_PANE_FOCUS
         } else {
-            CATEGORY_MANAGER_PANE_IDLE
+            pane_border(focused && !reserved)
         };
         let mut widget = buffer.widget().clone();
         widget.set_placeholder_style(MUTED);
-        widget.set_style(if reserved {
-            READ_ONLY
-        } else {
-            Style::default()
-        });
+        widget.set_style(read_only_if(reserved));
         widget.set_cursor_line_style(Style::default());
         widget.set_cursor_style(if editing && !reserved {
             focused_cell_style()
