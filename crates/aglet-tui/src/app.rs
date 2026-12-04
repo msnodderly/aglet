@@ -629,10 +629,7 @@ impl App {
             return Ok(());
         }
         let to_title = self.slots[to_index].title.clone();
-        let view = self
-            .current_view()
-            .cloned()
-            .ok_or("No active view".to_string())?;
+        let view = self.current_view().cloned().ok_or("No active view")?;
         let from_section = Self::section_for_context(&view, &self.slots[self.slot_index].context)?;
         let to_section = Self::section_for_context(&view, &self.slots[to_index].context)?;
         let preview =
@@ -718,7 +715,7 @@ impl App {
             .sections
             .get(section_index)
             .cloned()
-            .ok_or("Section not found".to_string())?;
+            .ok_or("Section not found")?;
         if let SlotContext::GeneratedSection {
             on_insert_assign,
             on_remove_unassign,

@@ -108,8 +108,8 @@ pub(super) fn format_action_targets(
         .map(|id| {
             category_names
                 .get(id)
-                .cloned()
-                .unwrap_or_else(|| "(deleted)".to_string())
+                .map_or("(deleted)", String::as_str)
+                .to_string()
         })
         .collect();
     names.sort();
@@ -122,10 +122,8 @@ pub(super) fn format_category_action(
 ) -> String {
     match action {
         Action::AssignNumeric { target, value } => {
-            format!(
-                "AssignNumeric {}={value}",
-                category_label(category_names, target)
-            )
+            let name = category_label(category_names, target);
+            format!("AssignNumeric {name}={value}")
         }
         Action::SetWhen { value } => format!(
             "SetWhen {}",

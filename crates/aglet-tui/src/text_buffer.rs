@@ -151,37 +151,15 @@ fn blocks_single_line(key: KeyEvent) -> bool {
 }
 
 fn non_mutating_text_key_consumed(key: KeyEvent, multiline: bool) -> bool {
+    use KeyCode::*;
+    let editing = matches!(key.code, Left | Right | Home | End | Delete | Backspace);
     if key
         .modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
     {
-        return matches!(
-            key.code,
-            KeyCode::Char(_)
-                | KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-                | KeyCode::Delete
-                | KeyCode::Backspace
-                | KeyCode::Tab
-                | KeyCode::BackTab
-        );
+        return editing || matches!(key.code, Char(_) | Up | Down | Tab | BackTab);
     }
-
-    matches!(
-        key.code,
-        KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Home
-            | KeyCode::End
-            | KeyCode::Delete
-            | KeyCode::Backspace
-            | KeyCode::PageUp
-            | KeyCode::PageDown
-    ) || (multiline && matches!(key.code, KeyCode::Up | KeyCode::Down))
+    editing || matches!(key.code, PageUp | PageDown) || (multiline && matches!(key.code, Up | Down))
 }
 
 /// Char offset of `(row, col)`, each clamped to the text's lines.
