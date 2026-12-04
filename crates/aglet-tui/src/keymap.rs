@@ -6,6 +6,8 @@
 //! documentation should happen here, in one place (UX audit P2-2).
 
 use crate::App;
+use HelpSection::*;
+use KeyContext::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum HelpSection {
@@ -104,13 +106,7 @@ const fn doc_hint(
     desc: &'static str,
     hint: (&'static str, &'static str),
 ) -> KeyBinding {
-    KeyBinding {
-        keys,
-        desc,
-        hint: Some(hint),
-        context: KeyContext::Always,
-        section,
-    }
+    doc_hint_when(section, keys, desc, hint, KeyContext::Always)
 }
 
 const fn doc_hint_when(
@@ -136,13 +132,7 @@ const fn hint_only(
     hint: (&'static str, &'static str),
     context: KeyContext,
 ) -> KeyBinding {
-    KeyBinding {
-        keys: "",
-        desc: "",
-        hint: Some(hint),
-        context,
-        section,
-    }
+    doc_hint_when(section, "", "", hint, context)
 }
 
 /// Normal-mode (board) keymap: powers the help panel, the Normal-mode footer
@@ -151,203 +141,153 @@ const fn hint_only(
 pub(crate) static NORMAL_KEYMAP: &[KeyBinding] = &[
     // ── Current item ──
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "n",
         "Add a new item to the focused section",
         ("n", "new"),
     ),
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "e / Enter",
         "Edit selected item; Enter adds when empty",
         ("e", "edit"),
     ),
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "a",
         "Assign categories to current item or selection",
         ("a", "assign"),
     ),
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "d / D",
         "Toggle done on selected item(s)",
         ("d", "done"),
     ),
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "r / x",
         "Remove from view / delete selected item(s)",
         ("x", "delete"),
     ),
     doc(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "b / B",
         "Open dependency link wizard (blocked-by / blocks)",
     ),
-    doc(
-        HelpSection::CurrentItem,
-        "=",
-        "Classify selected item(s) now",
-    ),
+    doc(CurrentItem, "=", "Classify selected item(s) now"),
     doc_hint(
-        HelpSection::CurrentItem,
+        CurrentItem,
         "p / i/o",
         "Toggle preview sidebar / cycle preview mode",
         ("p", "preview"),
     ),
     // ── Selection ──
+    doc(Selection, "Space", "Toggle selection on current item"),
     doc(
-        HelpSection::Selection,
-        "Space",
-        "Toggle selection on current item",
-    ),
-    doc(
-        HelpSection::Selection,
+        Selection,
         "a/d/x/=",
         "Batch assign, done, delete, or classify",
     ),
-    doc(
-        HelpSection::Selection,
-        "b / B",
-        "Link selected items with a dependency",
-    ),
-    doc(HelpSection::Selection, "Esc", "Clear selection"),
+    doc(Selection, "b / B", "Link selected items with a dependency"),
+    doc(Selection, "Esc", "Clear selection"),
     // ── Navigation ──
     doc(
-        HelpSection::Navigation,
+        Navigation,
         "\u{2191}/k \u{2193}/j",
         "Move items; scroll preview when focused",
     ),
     doc(
-        HelpSection::Navigation,
+        Navigation,
         "\u{2190}/h \u{2192}/l",
         "Move between sections or columns",
     ),
     doc(
-        HelpSection::Navigation,
+        Navigation,
         "Tab/S-Tab",
         "Next / previous section; J/K jump section",
     ),
     doc(
-        HelpSection::Navigation,
+        Navigation,
         "[/] or S-\u{2191}/S-\u{2193}",
         "Move item to previous / next section",
     ),
-    doc(
-        HelpSection::Navigation,
-        "m / z",
-        "Cycle lane layout / card size",
-    ),
+    doc(Navigation, "m / z", "Cycle lane layout / card size"),
     // ── Search ──
     doc_hint(
-        HelpSection::Search,
+        Search,
         "/ / g/",
         "Search focused section / all sections",
         ("/", "search"),
     ),
     doc_hint_when(
-        HelpSection::Search,
+        Search,
         "Esc",
         "Clear active section filter",
         ("Esc", "clear search"),
-        KeyContext::SectionFilterActive,
+        SectionFilterActive,
     ),
     // ── Columns ──
-    doc(
-        HelpSection::Columns,
-        "Enter",
-        "Edit column value (on a column cell)",
-    ),
-    doc(HelpSection::Columns, "+/-", "Add / remove board column"),
-    doc(
-        HelpSection::Columns,
-        "H/L",
-        "Move board column left / right",
-    ),
+    doc(Columns, "Enter", "Edit column value (on a column cell)"),
+    doc(Columns, "+/-", "Add / remove board column"),
+    doc(Columns, "H/L", "Move board column left / right"),
     doc_hint_when(
-        HelpSection::Columns,
+        Columns,
         "f",
         "Cycle numeric column format",
         ("f", "col fmt"),
-        KeyContext::NumericColumnFocused,
+        NumericColumnFocused,
     ),
     doc_hint_when(
-        HelpSection::Columns,
+        Columns,
         "F",
         "Cycle numeric column summary (Sum/Avg/Min/Max)",
         ("F", "col summary"),
-        KeyContext::NumericColumnFocused,
+        NumericColumnFocused,
     ),
-    doc(
-        HelpSection::Columns,
-        "s/S or </>",
-        "Sort section by column (asc / desc)",
-    ),
+    doc(Columns, "s/S or </>", "Sort section by column (asc / desc)"),
     // ── Views ──
     doc_hint(
-        HelpSection::Views,
+        Views,
         "v/V/F8 ,/. ga",
         "Views, previous/next view, All Items",
         ("v", "views"),
     ),
     // ── Datebook ──
     doc(
-        HelpSection::Datebook,
+        Datebook,
         "{/} (/) 0",
         "Step previous / next bucket; (/) step window; 0 today",
     ),
-    hint_only(
-        HelpSection::Datebook,
-        ("{/}", "bucket"),
-        KeyContext::DatebookView,
-    ),
-    hint_only(
-        HelpSection::Datebook,
-        ("(/)", "window"),
-        KeyContext::DatebookView,
-    ),
-    hint_only(
-        HelpSection::Datebook,
-        ("0", "today"),
-        KeyContext::DatebookView,
-    ),
+    hint_only(Datebook, ("{/}", "bucket"), DatebookView),
+    hint_only(Datebook, ("(/)", "window"), DatebookView),
+    hint_only(Datebook, ("0", "today"), DatebookView),
     // ── Global ──
     doc_hint(
-        HelpSection::Global,
+        Global,
         "C",
         "Review pending classification suggestions",
         ("C", "review"),
     ),
-    doc(HelpSection::Global, "g s / F10", "Open Global Settings"),
-    doc(HelpSection::Global, "c / F9", "Open the category manager"),
+    doc(Global, "g s / F10", "Open Global Settings"),
+    doc(Global, "c / F9", "Open the category manager"),
+    doc(Global, "u", "Toggle hide-dependent-items filter"),
     doc(
-        HelpSection::Global,
-        "u",
-        "Toggle hide-dependent-items filter",
-    ),
-    doc(
-        HelpSection::Global,
+        Global,
         "Ctrl-G",
         "Open $EDITOR for text/note (in item editor)",
     ),
-    doc(HelpSection::Global, "Ctrl-L", "Reload data from disk"),
+    doc(Global, "Ctrl-L", "Reload data from disk"),
+    doc_hint_when(Global, "Ctrl-Z", "Undo", ("Ctrl-Z", "undo"), UndoAvailable),
     doc_hint_when(
-        HelpSection::Global,
-        "Ctrl-Z",
-        "Undo",
-        ("Ctrl-Z", "undo"),
-        KeyContext::UndoAvailable,
-    ),
-    doc_hint_when(
-        HelpSection::Global,
+        Global,
         "C-S-Z",
         "Redo",
         ("Ctrl-Shift-Z", "redo"),
-        KeyContext::RedoAvailable,
+        RedoAvailable,
     ),
-    doc(HelpSection::Global, "?", "Toggle this help panel"),
-    doc_hint(HelpSection::Global, "q", "Quit", ("q", "quit")),
+    doc(Global, "?", "Toggle this help panel"),
+    doc_hint(Global, "q", "Quit", ("q", "quit")),
 ];
 
 /// Normal-mode footer hints while a multi-selection is active (replaces the
@@ -460,23 +400,24 @@ pub(crate) static CATEGORY_MANAGER_TREE_HINTS: &[(&str, &str)] = &[
     ("Esc", "close"),
 ];
 
+/// Help sections in order with their documented (non-empty `desc`)
+/// bindings; sections with none are skipped. Feeds the help panel and README.
+pub(crate) fn help_sections() -> impl Iterator<Item = (HelpSection, Vec<&'static KeyBinding>)> {
+    HelpSection::ALL.into_iter().filter_map(|section| {
+        let entries: Vec<_> = NORMAL_KEYMAP
+            .iter()
+            .filter(|b| b.section == section && !b.desc.is_empty())
+            .collect();
+        (!entries.is_empty()).then_some((section, entries))
+    })
+}
+
 /// Number of content lines the help panel renders in single-column layout
 /// (section headers + entries + blank separators) — the upper bound for
 /// scroll clamping in `handle_help_panel_key`.
 pub(crate) fn help_panel_content_line_count() -> usize {
-    let mut total = 0usize;
-    let mut sections = 0usize;
-    for section in HelpSection::ALL {
-        let entries = NORMAL_KEYMAP
-            .iter()
-            .filter(|b| b.section == section && !b.desc.is_empty())
-            .count();
-        if entries > 0 {
-            sections += 1;
-            total += entries + 1;
-        }
-    }
-    total + sections.saturating_sub(1)
+    let blocks: Vec<usize> = help_sections().map(|(_, e)| e.len() + 1).collect();
+    blocks.iter().sum::<usize>() + blocks.len().saturating_sub(1)
 }
 
 /// Renders a hint table as `key:desc  key:desc …` for status-line copy, so
@@ -521,11 +462,8 @@ impl App {
 #[cfg(test)]
 pub(crate) fn readme_cheatsheet_markdown() -> String {
     let mut out = String::from("| Area | Keys | Action |\n| --- | --- | --- |\n");
-    for section in HelpSection::ALL {
-        for binding in NORMAL_KEYMAP
-            .iter()
-            .filter(|b| b.section == section && !b.desc.is_empty())
-        {
+    for (section, entries) in help_sections() {
+        for binding in entries {
             out.push_str(&format!(
                 "| {} | `{}` | {} |\n",
                 section.readme_label(),

@@ -98,11 +98,21 @@ impl App {
         self.open_view_edit_with_mode(view, false, return_picker_index);
     }
 
-    /// The picker row the open editor returns to.
-    fn view_edit_return_picker_index(&self) -> usize {
-        self.view_edit_state
-            .as_ref()
-            .map_or(self.view_index, |state| state.return_picker_index)
+    /// Closes the editor without saving and returns to the view picker row it
+    /// came from.
+    fn close_view_edit(&mut self, new_view_status: &str, edit_status: &str) {
+        let state = self.view_edit_state.take();
+        self.mode = Mode::ViewPicker {
+            index: state
+                .as_ref()
+                .map_or(self.view_index, |s| s.return_picker_index),
+        };
+        self.status = if state.is_some_and(|s| s.is_new_view) {
+            new_view_status
+        } else {
+            edit_status
+        }
+        .to_string();
     }
 
     pub(crate) fn open_view_edit_new_view_focus_name(
@@ -113,75 +123,53 @@ impl App {
         self.open_view_edit_with_mode(view, true, return_picker_index);
         if let Some(state) = &mut self.view_edit_state {
             state.sections_view_row_selected = true;
-            state.region = ViewEditRegion::Criteria;
-            state.pane_focus = ViewEditPaneFocus::Details;
             state.inline_input = Some(ViewEditInlineInput::ViewName);
             state.inline_buf = text_buffer::TextBuffer::new(String::new());
-            state.discard_confirm = false;
         }
         self.status = "New view: type name, Enter to confirm, Esc to cancel".to_string();
     }
 
+    /// Tab order: view details, sections list, section details. Preview, when
+    /// focused, sits between section details and view details.
     pub(crate) fn cycle_view_edit_pane_focus(&mut self, forward: bool) {
-        if let Some(state) = &mut self.view_edit_state {
-            let next = if state.pane_focus == ViewEditPaneFocus::Preview {
-                if forward {
-                    0
-                } else {
-                    2
-                }
+        let Some(state) = &mut self.view_edit_state else {
+            return;
+        };
+        let (next_forward, next_back) = match (state.pane_focus, state.region) {
+            (ViewEditPaneFocus::Preview, _) => (0, 2),
+            (ViewEditPaneFocus::Details, ViewEditRegion::Sections) => (0, 1),
+            (ViewEditPaneFocus::Details, _) => (1, 2),
+            (ViewEditPaneFocus::Sections, _) => (2, 0),
+        };
+        let next = if forward { next_forward } else { next_back };
+
+        state.name_focused = false;
+        state.view_type_focused = false;
+        state.sections_view_row_selected = false;
+        if next == 0 {
+            state.pane_focus = ViewEditPaneFocus::Details;
+            if matches!(
+                state.region,
+                ViewEditRegion::Sections | ViewEditRegion::Datebook
+            ) {
+                state.region = ViewEditRegion::Criteria;
+            }
+        } else if next == 1 && state.draft.datebook_config.is_some() {
+            state.pane_focus = ViewEditPaneFocus::Sections;
+            state.region = ViewEditRegion::Datebook;
+            state.datebook_field_index = state
+                .datebook_field_index
+                .min(Self::DATEBOOK_FIELD_COUNT - 1);
+        } else {
+            state.region = ViewEditRegion::Sections;
+            if state.section_index >= state.draft.sections.len() {
+                state.section_index = state.draft.sections.len().saturating_sub(1);
+            }
+            if next == 1 {
+                state.pane_focus = ViewEditPaneFocus::Sections;
             } else {
-                let current = match state.pane_focus {
-                    ViewEditPaneFocus::Details if state.region == ViewEditRegion::Sections => 2,
-                    ViewEditPaneFocus::Details => 0,
-                    ViewEditPaneFocus::Sections => 1,
-                    ViewEditPaneFocus::Preview => unreachable!(),
-                };
-                if forward {
-                    (current + 1) % 3
-                } else {
-                    (current + 3 - 1) % 3
-                }
-            };
-
-            state.name_focused = false;
-            state.view_type_focused = false;
-
-            match next {
-                0 => {
-                    state.pane_focus = ViewEditPaneFocus::Details;
-                    if state.region == ViewEditRegion::Sections
-                        || state.region == ViewEditRegion::Datebook
-                    {
-                        state.region = ViewEditRegion::Criteria;
-                    }
-                    state.sections_view_row_selected = false;
-                }
-                1 => {
-                    state.pane_focus = ViewEditPaneFocus::Sections;
-                    if state.draft.datebook_config.is_some() {
-                        state.region = ViewEditRegion::Datebook;
-                        state.datebook_field_index = state
-                            .datebook_field_index
-                            .min(Self::DATEBOOK_FIELD_COUNT - 1);
-                    } else {
-                        state.region = ViewEditRegion::Sections;
-                        if state.section_index >= state.draft.sections.len() {
-                            state.section_index = state.draft.sections.len().saturating_sub(1);
-                        }
-                    }
-                    state.sections_view_row_selected = false;
-                }
-                2 => {
-                    state.pane_focus = ViewEditPaneFocus::Details;
-                    state.region = ViewEditRegion::Sections;
-                    state.sections_view_row_selected = false;
-                    if state.section_index >= state.draft.sections.len() {
-                        state.section_index = state.draft.sections.len().saturating_sub(1);
-                    }
-                    state.section_details_field_index = 0;
-                }
-                _ => unreachable!(),
+                state.pane_focus = ViewEditPaneFocus::Details;
+                state.section_details_field_index = 0;
             }
         }
     }
@@ -224,156 +212,68 @@ impl App {
         key: KeyEvent,
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
-        if self
-            .view_edit_state
-            .as_ref()
-            .map(|s| s.inline_input.is_some())
-            .unwrap_or(false)
-        {
+        let state = self.view_edit_state.as_ref();
+        if state.is_some_and(|s| s.inline_input.is_some()) {
             self.handle_view_edit_inline_key(key)?;
-            return Ok(false);
-        }
-
-        if self
-            .view_edit_state
-            .as_ref()
-            .map(|s| s.overlay.is_some())
-            .unwrap_or(false)
-        {
+        } else if state.is_some_and(|s| s.overlay.is_some()) {
             self.handle_view_edit_overlay_key(key)?;
-            return Ok(false);
+        } else if state.is_some_and(|s| s.section_delete_confirm.is_some()) {
+            match key.code {
+                KeyCode::Char('y') => self.confirm_view_edit_section_delete(),
+                KeyCode::Esc => {
+                    if let Some(state) = &mut self.view_edit_state {
+                        state.section_delete_confirm = None;
+                    }
+                    self.status = Self::view_edit_default_status();
+                }
+                _ => {}
+            }
+        } else if state.is_some_and(|s| s.discard_confirm) {
+            match key.code {
+                KeyCode::Char('y') => {
+                    self.handle_view_edit_save(aglet)?;
+                }
+                KeyCode::Char('n') => self.close_view_edit(
+                    "View creation canceled; unsaved draft discarded",
+                    "View edit canceled; unsaved changes discarded",
+                ),
+                KeyCode::Esc => {
+                    if let Some(state) = &mut self.view_edit_state {
+                        state.discard_confirm = false;
+                    }
+                    self.status = Self::view_edit_default_status();
+                }
+                _ => {}
+            }
+        } else {
+            self.handle_view_edit_region_key(key, aglet)?;
         }
-
-        if self
-            .view_edit_state
-            .as_ref()
-            .and_then(|s| s.section_delete_confirm)
-            .is_some()
-        {
-            self.handle_view_edit_section_delete_confirm_key(key)?;
-            return Ok(false);
-        }
-
-        if self
-            .view_edit_state
-            .as_ref()
-            .map(|s| s.discard_confirm)
-            .unwrap_or(false)
-        {
-            self.handle_view_edit_discard_confirm_key(key, aglet)?;
-            return Ok(false);
-        }
-
-        self.handle_view_edit_region_key(key, aglet)?;
         Ok(false)
-    }
-
-    fn handle_view_edit_section_delete_confirm_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
-        let code = key.code;
-        match code {
-            KeyCode::Char('y') => {
-                self.confirm_view_edit_section_delete();
-            }
-            KeyCode::Esc => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.section_delete_confirm = None;
-                }
-                self.status = Self::view_edit_default_status();
-            }
-            _ => {}
-        }
-        Ok(true)
-    }
-
-    fn handle_view_edit_discard_confirm_key(
-        &mut self,
-        key: KeyEvent,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<bool> {
-        let code = key.code;
-        match code {
-            KeyCode::Char('y') => {
-                self.handle_view_edit_save(aglet)?;
-            }
-            KeyCode::Char('n') => {
-                let is_new_view = self
-                    .view_edit_state
-                    .as_ref()
-                    .map(|s| s.is_new_view)
-                    .unwrap_or(false);
-                let index = self.view_edit_return_picker_index();
-                self.view_edit_state = None;
-                self.mode = Mode::ViewPicker { index };
-                self.status = if is_new_view {
-                    "View creation canceled; unsaved draft discarded".to_string()
-                } else {
-                    "View edit canceled; unsaved changes discarded".to_string()
-                };
-            }
-            KeyCode::Esc => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.discard_confirm = false;
-                }
-                self.status = Self::view_edit_default_status();
-            }
-            _ => {}
-        }
-        Ok(true)
     }
 
     fn handle_view_edit_region_key(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<bool> {
         let code = key.code;
+        let Some(state) = &mut self.view_edit_state else {
+            return Ok(false);
+        };
         match code {
             KeyCode::Esc => {
-                let filter_active = self
-                    .view_edit_state
-                    .as_ref()
-                    .map(Self::view_edit_filter_is_active)
-                    .unwrap_or(false);
-                if filter_active {
+                if Self::view_edit_filter_is_active(state) {
                     self.clear_view_edit_section_filter();
-                    return Ok(true);
-                }
-                let is_dirty = self
-                    .view_edit_state
-                    .as_ref()
-                    .map(|s| s.dirty)
-                    .unwrap_or(false);
-                if is_dirty {
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.discard_confirm = true;
-                    }
+                } else if state.dirty {
+                    state.discard_confirm = true;
                     self.status =
                         "Save changes? y:save and close  n:discard  Esc:keep editing".to_string();
                 } else {
-                    let is_new_view = self
-                        .view_edit_state
-                        .as_ref()
-                        .map(|s| s.is_new_view)
-                        .unwrap_or(false);
-                    let index = self.view_edit_return_picker_index();
-                    self.view_edit_state = None;
-                    self.mode = Mode::ViewPicker { index };
-                    self.status = if is_new_view {
-                        "View creation canceled".to_string()
-                    } else {
-                        "View edit closed".to_string()
-                    };
+                    self.close_view_edit("View creation canceled", "View edit closed");
                 }
                 return Ok(true);
             }
-            KeyCode::Tab => {
-                self.cycle_view_edit_pane_focus(true);
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.cycle_view_edit_pane_focus(code == KeyCode::Tab);
                 return Ok(true);
             }
-            KeyCode::BackTab => {
-                self.cycle_view_edit_pane_focus(false);
-                return Ok(true);
-            }
-            KeyCode::Char('S') if !is_ctrl_s(key) => {
-                return self.handle_view_edit_save(aglet);
-            }
-            _ if is_ctrl_s(key) => {
+            _ if code == KeyCode::Char('S') || is_ctrl_s(key) => {
                 return self.handle_view_edit_save(aglet);
             }
             KeyCode::Char('p') => {
@@ -381,30 +281,20 @@ impl App {
                 return Ok(true);
             }
             KeyCode::Char('P') => {
-                if let Some(state) = &mut self.view_edit_state {
-                    if !state.preview_visible {
-                        state.preview_visible = true;
-                    }
-                    state.pane_focus = ViewEditPaneFocus::Preview;
-                }
+                state.preview_visible = true;
+                state.pane_focus = ViewEditPaneFocus::Preview;
                 return Ok(true);
             }
             KeyCode::Char('/') => {
-                if let Some(state) = &mut self.view_edit_state {
-                    state.pane_focus = ViewEditPaneFocus::Sections;
-                    state.inline_input = Some(ViewEditInlineInput::SectionsFilter);
-                    state.sections_view_row_selected = state.sections_view_row_selected
-                        || state.region != ViewEditRegion::Sections;
-                }
+                state.pane_focus = ViewEditPaneFocus::Sections;
+                state.inline_input = Some(ViewEditInlineInput::SectionsFilter);
+                state.sections_view_row_selected =
+                    state.sections_view_row_selected || state.region != ViewEditRegion::Sections;
                 self.status = "Section filter: type to filter  Enter:done  Esc:close".to_string();
                 return Ok(true);
             }
             _ => {}
         }
-
-        let Some(state) = &self.view_edit_state else {
-            return Ok(false);
-        };
 
         match state.pane_focus {
             ViewEditPaneFocus::Sections if state.draft.datebook_config.is_some() => {
@@ -466,9 +356,7 @@ impl App {
         }
         Ok(true)
     }
-}
 
-impl App {
     pub(crate) fn preview_count_for_query(&self, query: &Query) -> usize {
         let reference_date = jiff::Zoned::now().date();
         evaluate_query(query, &self.all_items, reference_date).len()
