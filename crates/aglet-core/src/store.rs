@@ -8,6 +8,7 @@ use rusqlite::types::{Type, Value};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Params, Row, RowIndex};
 use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::classification::{
@@ -233,6 +234,24 @@ fn opt_json<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Resul
         .and_then(|json| serde_json::from_str(&json).ok()))
 }
 
+/// A TEXT column value.
+fn text(value: impl ToString) -> Value {
+    Value::Text(value.to_string())
+}
+
+/// A TEXT column holding `value` as JSON.
+fn json(value: &impl Serialize) -> Result<Value> {
+    Ok(Value::Text(serde_json::to_string(value)?))
+}
+
+/// `NotFound` for `entity`/`id` when a write changed no row.
+fn expect_row(rows_changed: usize, entity: &'static str, id: Uuid) -> Result<()> {
+    if rows_changed == 0 {
+        return Err(AgletError::NotFound { entity, id });
+    }
+    Ok(())
+}
+
 /// Maps "no such row" to `NotFound` for `entity`/`id`.
 fn not_found(entity: &'static str, id: Uuid) -> impl FnOnce(rusqlite::Error) -> AgletError {
     move |err| match err {
@@ -296,10 +315,8 @@ impl Store {
             columns.len() + 1
         );
         let values = columns.into_iter().map(|(_, v)| v);
-        self.conn.execute(
-            &sql,
-            params_from_iter(values.chain([Value::from(id.to_string())])),
-        )
+        self.conn
+            .execute(&sql, params_from_iter(values.chain([text(id)])))
     }
 
     /// Run `sql` and decode every row with `map`.
@@ -417,39 +434,22 @@ impl Store {
     }
 
     pub fn upsert_suggestion(&self, suggestion: &ClassificationSuggestion) -> Result<()> {
-        let assignment = &suggestion.assignment;
+        let s = suggestion;
         let columns: Columns = vec![
-            ("id", suggestion.id.to_string().into()),
-            ("item_id", suggestion.item_id.to_string().into()),
-            ("kind", assignment.kind().to_string().into()),
-            (
-                "category_id",
-                assignment.category_id().map(|id| id.to_string()).into(),
-            ),
-            (
-                "when_value",
-                assignment.when_value().map(|v| v.to_string()).into(),
-            ),
-            ("provider_id", suggestion.provider_id.clone().into()),
-            ("model", suggestion.model.clone().into()),
-            ("confidence", suggestion.confidence.into()),
-            ("rationale", suggestion.rationale.clone().into()),
-            (
-                "status",
-                suggestion_status_label(suggestion.status)
-                    .to_string()
-                    .into(),
-            ),
-            ("context_hash", suggestion.context_hash.clone().into()),
-            (
-                "item_revision_hash",
-                suggestion.item_revision_hash.clone().into(),
-            ),
-            ("created_at", suggestion.created_at.to_string().into()),
-            (
-                "decided_at",
-                suggestion.decided_at.map(|v| v.to_string()).into(),
-            ),
+            ("id", text(s.id)),
+            ("item_id", text(s.item_id)),
+            ("kind", text(s.assignment.kind())),
+            ("category_id", s.assignment.category_id().map(text).into()),
+            ("when_value", s.assignment.when_value().map(text).into()),
+            ("provider_id", text(&s.provider_id)),
+            ("model", s.model.clone().into()),
+            ("confidence", s.confidence.into()),
+            ("rationale", s.rationale.clone().into()),
+            ("status", text(suggestion_status_label(s.status))),
+            ("context_hash", text(&s.context_hash)),
+            ("item_revision_hash", text(&s.item_revision_hash)),
+            ("created_at", text(s.created_at)),
+            ("decided_at", s.decided_at.map(text).into()),
         ];
         let updates: Vec<String> = columns[1..]
             .iter()
@@ -506,39 +506,38 @@ impl Store {
     // ── Item CRUD ──────────────────────────────────────────────
 
     /// The `items` columns both `create_item` and `update_item` write.
-    fn item_columns(item: &Item) -> Result<Columns> {
-        let recurrence_json = item.recurrence_rule.as_ref().map(serde_json::to_string);
+    fn item_columns(i: &Item) -> Result<Columns> {
         Ok(vec![
-            ("text", item.text.clone().into()),
-            ("note", item.note.clone().into()),
-            ("modified_at", item.modified_at.to_string().into()),
-            ("when_date", item.when_date.map(|d| d.to_string()).into()),
-            ("done_date", item.done_date.map(|d| d.to_string()).into()),
-            ("is_done", item.is_done.into()),
-            ("recurrence_rule_json", recurrence_json.transpose()?.into()),
+            ("text", text(&i.text)),
+            ("note", i.note.clone().into()),
+            ("modified_at", text(i.modified_at)),
+            ("when_date", i.when_date.map(text).into()),
+            ("done_date", i.done_date.map(text).into()),
+            ("is_done", i.is_done.into()),
+            (
+                "recurrence_rule_json",
+                i.recurrence_rule.as_ref().map(json).transpose()?.into(),
+            ),
             (
                 "recurrence_series_id",
-                item.recurrence_series_id.map(|id| id.to_string()).into(),
+                i.recurrence_series_id.map(text).into(),
             ),
             (
                 "recurrence_parent_item_id",
-                item.recurrence_parent_item_id
-                    .map(|id| id.to_string())
-                    .into(),
+                i.recurrence_parent_item_id.map(text).into(),
             ),
         ])
     }
 
     /// The UTC calendar date an item was created, stored as `entry_date`.
     fn entry_date(item: &Item) -> Value {
-        let date = item.created_at.to_zoned(jiff::tz::TimeZone::UTC).date();
-        date.to_string().into()
+        text(item.created_at.to_zoned(jiff::tz::TimeZone::UTC).date())
     }
 
     pub fn create_item(&self, item: &Item) -> Result<()> {
         let mut columns: Columns = vec![
-            ("id", item.id.to_string().into()),
-            ("created_at", item.created_at.to_string().into()),
+            ("id", text(item.id)),
+            ("created_at", text(item.created_at)),
             ("entry_date", Self::entry_date(item)),
         ];
         columns.extend(Self::item_columns(item)?);
@@ -591,33 +590,25 @@ impl Store {
     }
 
     pub fn update_item(&self, item: &Item) -> Result<()> {
-        if self.update_row("items", item.id, Self::item_columns(item)?)? == 0 {
-            return Err(AgletError::NotFound {
-                entity: "Item",
-                id: item.id,
-            });
-        }
-        Ok(())
+        let rows = self.update_row("items", item.id, Self::item_columns(item)?)?;
+        expect_row(rows, "Item", item.id)
     }
 
     /// Delete an item. Writes to deletion_log first, then removes from items table.
     pub fn delete_item(&self, id: ItemId, deleted_by: &str) -> Result<()> {
         let item = self.get_item(id)?;
         let columns: Columns = vec![
-            ("id", Uuid::new_v4().to_string().into()),
-            ("item_id", item.id.to_string().into()),
-            ("text", item.text.clone().into()),
+            ("id", text(Uuid::new_v4())),
+            ("item_id", text(item.id)),
+            ("text", text(&item.text)),
             ("note", item.note.clone().into()),
             ("entry_date", Self::entry_date(&item)),
-            ("when_date", item.when_date.map(|d| d.to_string()).into()),
-            ("done_date", item.done_date.map(|d| d.to_string()).into()),
+            ("when_date", item.when_date.map(text).into()),
+            ("done_date", item.done_date.map(text).into()),
             ("is_done", item.is_done.into()),
-            (
-                "assignments_json",
-                serde_json::to_string(&item.assignments)?.into(),
-            ),
-            ("deleted_at", Timestamp::now().to_string().into()),
-            ("deleted_by", deleted_by.to_string().into()),
+            ("assignments_json", json(&item.assignments)?),
+            ("deleted_at", text(Timestamp::now())),
+            ("deleted_by", text(deleted_by)),
         ];
         self.insert_row("deletion_log", columns, "")?;
 
@@ -702,52 +693,30 @@ impl Store {
 
     /// The `categories` columns both `create_category` and `update_category`
     /// write.
-    fn category_columns(category: &Category, modified_at: Timestamp) -> Result<Columns> {
+    fn category_columns(c: &Category, modified_at: Timestamp) -> Result<Columns> {
         Ok(vec![
-            ("name", category.name.clone().into()),
-            ("parent_id", category.parent.map(|id| id.to_string()).into()),
-            ("is_exclusive", category.is_exclusive.into()),
-            ("is_actionable", category.is_actionable.into()),
-            (
-                "enable_implicit_string",
-                category.enable_implicit_string.into(),
-            ),
+            ("name", text(&c.name)),
+            ("parent_id", c.parent.map(text).into()),
+            ("is_exclusive", c.is_exclusive.into()),
+            ("is_actionable", c.is_actionable.into()),
+            ("enable_implicit_string", c.enable_implicit_string.into()),
             (
                 "enable_semantic_classification",
-                category.enable_semantic_classification.into(),
+                c.enable_semantic_classification.into(),
             ),
-            ("match_category_name", category.match_category_name.into()),
-            (
-                "also_match_json",
-                serde_json::to_string(&category.also_match)?.into(),
-            ),
-            ("note", category.note.clone().into()),
-            ("modified_at", modified_at.to_string().into()),
+            ("match_category_name", c.match_category_name.into()),
+            ("also_match_json", json(&c.also_match)?),
+            ("note", c.note.clone().into()),
+            ("modified_at", text(modified_at)),
             (
                 "condition_match_mode",
-                condition_match_mode_to_db(category.condition_match_mode)
-                    .to_string()
-                    .into(),
+                text(condition_match_mode_to_db(c.condition_match_mode)),
             ),
-            (
-                "conditions_json",
-                serde_json::to_string(&category.conditions)?.into(),
-            ),
-            (
-                "actions_json",
-                serde_json::to_string(&category.actions)?.into(),
-            ),
-            (
-                "value_kind",
-                category_value_kind_to_db(category.value_kind)
-                    .to_string()
-                    .into(),
-            ),
-            (
-                "numeric_format_json",
-                serde_json::to_string(&category.numeric_format)?.into(),
-            ),
-            ("allow_delete_action", category.allow_delete_action.into()),
+            ("conditions_json", json(&c.conditions)?),
+            ("actions_json", json(&c.actions)?),
+            ("value_kind", text(category_value_kind_to_db(c.value_kind))),
+            ("numeric_format_json", json(&c.numeric_format)?),
+            ("allow_delete_action", c.allow_delete_action.into()),
         ])
     }
 
@@ -779,8 +748,8 @@ impl Store {
         self.validate_new_parent(category.parent)?;
 
         let mut columns: Columns = vec![
-            ("id", category.id.to_string().into()),
-            ("created_at", category.created_at.to_string().into()),
+            ("id", text(category.id)),
+            ("created_at", text(category.created_at)),
             (
                 "sort_order",
                 self.next_category_sort_order(category.parent)?.into(),
@@ -931,13 +900,7 @@ impl Store {
             "DELETE FROM categories WHERE id = ?1",
             params![id.to_string()],
         )?;
-        if rows == 0 {
-            return Err(AgletError::NotFound {
-                entity: "Category",
-                id,
-            });
-        }
-        Ok(())
+        expect_row(rows, "Category", id)
     }
 
     /// Every category, depth-first from the roots. Siblings are ordered by
@@ -1013,51 +976,35 @@ impl Store {
     }
 
     /// The `views` columns both `insert_view` and `update_view` write.
-    fn view_columns(view: &View) -> Result<Columns> {
-        let datebook_json = view.datebook_config.as_ref().map(serde_json::to_string);
+    fn view_columns(v: &View) -> Result<Columns> {
         Ok(vec![
-            ("name", view.name.clone().into()),
-            (
-                "criteria_json",
-                serde_json::to_string(&view.criteria)?.into(),
-            ),
-            (
-                "sections_json",
-                serde_json::to_string(&view.sections)?.into(),
-            ),
+            ("name", text(&v.name)),
+            ("criteria_json", json(&v.criteria)?),
+            ("sections_json", json(&v.sections)?),
             // Legacy column, no longer read.
-            ("columns_json", "[]".to_string().into()),
-            ("show_unmatched", view.show_unmatched.into()),
-            ("unmatched_label", view.unmatched_label.clone().into()),
+            ("columns_json", text("[]")),
+            ("show_unmatched", v.show_unmatched.into()),
+            ("unmatched_label", text(&v.unmatched_label)),
             (
                 "remove_from_view_unassign_json",
-                serde_json::to_string(&view.remove_from_view_unassign)?.into(),
+                json(&v.remove_from_view_unassign)?,
             ),
-            (
-                "category_aliases_json",
-                serde_json::to_string(&view.category_aliases)?.into(),
-            ),
-            ("item_column_label", view.item_column_label.clone().into()),
+            ("category_aliases_json", json(&v.category_aliases)?),
+            ("item_column_label", v.item_column_label.clone().into()),
             // These three hold JSON strings, quotes included.
+            ("board_display_mode", json(&v.board_display_mode)?),
+            ("section_flow", json(&v.section_flow)?),
+            ("empty_sections", json(&v.empty_sections)?),
+            ("hide_dependent_items", v.hide_dependent_items.into()),
             (
-                "board_display_mode",
-                serde_json::to_string(&view.board_display_mode)?.into(),
+                "datebook_config_json",
+                v.datebook_config.as_ref().map(json).transpose()?.into(),
             ),
-            (
-                "section_flow",
-                serde_json::to_string(&view.section_flow)?.into(),
-            ),
-            (
-                "empty_sections",
-                serde_json::to_string(&view.empty_sections)?.into(),
-            ),
-            ("hide_dependent_items", view.hide_dependent_items.into()),
-            ("datebook_config_json", datebook_json.transpose()?.into()),
         ])
     }
 
     fn insert_view(&self, view: &View) -> Result<()> {
-        let mut columns: Columns = vec![("id", view.id.to_string().into())];
+        let mut columns: Columns = vec![("id", text(view.id))];
         columns.extend(Self::view_columns(view)?);
         self.insert_row("views", columns, "")
             .map_err(|err| map_write_error(err, &view.name, "views.name"))?;
@@ -1093,13 +1040,7 @@ impl Store {
         let rows = self
             .update_row("views", view.id, Self::view_columns(view)?)
             .map_err(|err| map_write_error(err, &view.name, "views.name"))?;
-        if rows == 0 {
-            return Err(AgletError::NotFound {
-                entity: "View",
-                id: view.id,
-            });
-        }
-        Ok(())
+        expect_row(rows, "View", view.id)
     }
 
     pub fn list_views(&self) -> Result<Vec<View>> {
@@ -1121,10 +1062,7 @@ impl Store {
         let rows = self
             .conn
             .execute("DELETE FROM views WHERE id = ?1", params![id.to_string()])?;
-        if rows == 0 {
-            return Err(AgletError::NotFound { entity: "View", id });
-        }
-        Ok(())
+        expect_row(rows, "View", id)
     }
 
     // ── Row decoders ───────────────────────────────────────────
@@ -1613,12 +1551,7 @@ impl Store {
                     parent_id.map(|id| id.to_string())
                 ],
             )?;
-            if rows == 0 {
-                return Err(AgletError::NotFound {
-                    entity: "Category",
-                    id: *category_id,
-                });
-            }
+            expect_row(rows, "Category", *category_id)?;
         }
         Ok(())
     }
@@ -1638,13 +1571,7 @@ impl Store {
                 category_id.to_string()
             ],
         )?;
-        if rows == 0 {
-            return Err(AgletError::NotFound {
-                entity: "Category",
-                id: category_id,
-            });
-        }
-        Ok(())
+        expect_row(rows, "Category", category_id)
     }
 
     fn next_category_sort_order(&self, parent_id: Option<CategoryId>) -> Result<i64> {
