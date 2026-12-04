@@ -32,7 +32,7 @@ use crossterm::terminal::{
 use jiff::civil::{Date, DateTime};
 use jiff::Timestamp;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
