@@ -1,3 +1,4 @@
+use crate::modes::classification::cycle_value;
 use crate::*;
 use aglet_core::date_rules::{
     parse_date_value_expr, render_compare_op, render_date_source, render_date_value_expr,
@@ -71,12 +72,6 @@ pub(crate) fn condition_match_mode_label(mode: ConditionMatchMode) -> String {
     mode.label().to_ascii_uppercase()
 }
 
-/// `current` moved one step through `items`, wrapping.
-fn cycle<T: Copy + PartialEq>(items: &[T], current: T, forward: bool) -> T {
-    let pos = items.iter().position(|item| *item == current).unwrap_or(0);
-    items[next_index(pos, items.len(), if forward { 1 } else { -1 })]
-}
-
 fn date_draft_from_condition(condition: &Condition) -> Option<DateConditionDraft> {
     let Condition::Date { source, matcher } = condition else {
         return None;
@@ -132,7 +127,7 @@ fn cycle_date_match_mode(draft: &mut DateConditionDraft, forward: bool) {
         DateConditionDraftKind::TodayBefore,
         DateConditionDraftKind::ThisAfternoon,
     ];
-    draft.kind = cycle(&MODES, draft.kind, forward);
+    draft.kind = cycle_value(&MODES, draft.kind, forward);
     if draft_uses_time_value(draft.kind) && matches!(draft.value_input.trimmed(), "" | "today") {
         draft.value_input = text_buffer::TextBuffer::new("1:00pm today".to_string());
     }
@@ -1980,7 +1975,7 @@ impl App {
             match draft.field_focus {
                 DateConditionField::Source => {
                     let sources = [DateSource::When, DateSource::Entry, DateSource::Done];
-                    draft.source = cycle(&sources, draft.source, forward);
+                    draft.source = cycle_value(&sources, draft.source, forward);
                 }
                 DateConditionField::Match => cycle_date_match_mode(draft, forward),
                 _ => {}
