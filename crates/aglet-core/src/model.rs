@@ -349,6 +349,16 @@ pub enum TextMatchSource {
     AlsoMatch,
 }
 
+impl TextMatchSource {
+    /// What matched, as used in explanation summaries.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::CategoryName => "category name",
+            Self::AlsoMatch => "alias",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AssignmentActionKind {
     Assign,
@@ -483,12 +493,7 @@ impl AssignmentExplanation {
                 matched_term,
                 matched_source,
                 ..
-            } => match matched_source {
-                TextMatchSource::CategoryName => {
-                    format!("Matched category name \"{matched_term}\"")
-                }
-                TextMatchSource::AlsoMatch => format!("Matched alias \"{matched_term}\""),
-            },
+            } => format!("Matched {} \"{matched_term}\"", matched_source.noun()),
             Self::ProfileCondition { .. }
             | Self::DateCondition { .. }
             | Self::NumericCondition { .. } => {
@@ -557,14 +562,10 @@ impl AssignmentExplanation {
                 matched_term,
                 matched_source,
                 ..
-            } => match matched_source {
-                TextMatchSource::CategoryName => {
-                    format!("Text no longer matched category name \"{matched_term}\"")
-                }
-                TextMatchSource::AlsoMatch => {
-                    format!("Text no longer matched alias \"{matched_term}\"")
-                }
-            },
+            } => format!(
+                "Text no longer matched {} \"{matched_term}\"",
+                matched_source.noun()
+            ),
             Self::ProfileCondition { .. }
             | Self::DateCondition { .. }
             | Self::NumericCondition { .. } => {

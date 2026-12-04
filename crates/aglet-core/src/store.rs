@@ -906,30 +906,20 @@ impl Store {
     /// Every category, depth-first from the roots. Siblings are ordered by
     /// `sort_order`, then id. Categories under a missing parent are skipped.
     pub fn get_hierarchy(&self) -> Result<Vec<Category>> {
-        let rows = self.query_rows(
-            &format!(
-                "SELECT {CATEGORY_COLUMNS} FROM categories
-                 ORDER BY sort_order ASC, name COLLATE NOCASE ASC"
-            ),
+        let mut rows = self.query_rows(
+            &format!("SELECT {CATEGORY_COLUMNS} FROM categories"),
             [],
             Self::row_to_category,
         )?;
+        rows.sort_by_key(|(category, sort_order)| (*sort_order, category.id));
 
-        let mut child_ids_by_parent: HashMap<Option<CategoryId>, Vec<(i64, CategoryId)>> =
-            HashMap::new();
-        for (category, sort_order) in &rows {
+        let mut child_ids_by_parent: HashMap<Option<CategoryId>, Vec<CategoryId>> = HashMap::new();
+        for (category, _) in &rows {
             child_ids_by_parent
                 .entry(category.parent)
                 .or_default()
-                .push((*sort_order, category.id));
+                .push(category.id);
         }
-        let child_ids_by_parent: HashMap<Option<CategoryId>, Vec<CategoryId>> = child_ids_by_parent
-            .into_iter()
-            .map(|(parent, mut ids)| {
-                ids.sort();
-                (parent, ids.into_iter().map(|(_, id)| id).collect())
-            })
-            .collect();
 
         let mut categories_by_id: HashMap<CategoryId, Category> = rows
             .into_iter()

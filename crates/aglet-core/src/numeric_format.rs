@@ -16,48 +16,25 @@ pub fn format_numeric_cell(value: Option<Decimal>, format: Option<&NumericFormat
     };
     let fmt = format.cloned().unwrap_or_default();
     let rounded = v.round_dp(fmt.decimal_places as u32);
-    let raw = format!("{:.prec$}", rounded, prec = fmt.decimal_places as usize);
-
-    let formatted = if fmt.use_thousands_separator {
-        add_thousands_separator(&raw)
-    } else {
-        raw
-    };
-
-    match &fmt.currency_symbol {
-        Some(sym) => format!("{sym}{formatted}"),
-        None => formatted,
+    let mut text = format!("{:.prec$}", rounded, prec = fmt.decimal_places as usize);
+    if fmt.use_thousands_separator {
+        text = add_thousands_separator(&text);
     }
+    format!("{}{text}", fmt.currency_symbol.unwrap_or_default())
 }
 
+/// `-1234567.89` -> `-1,234,567.89`. Expects ASCII digits.
 fn add_thousands_separator(s: &str) -> String {
-    let (integer_part, decimal_part) = match s.find('.') {
-        Some(pos) => (&s[..pos], Some(&s[pos..])),
-        None => (s, None),
-    };
-    let negative = integer_part.starts_with('-');
-    let digits = if negative {
-        &integer_part[1..]
-    } else {
-        integer_part
-    };
-    let mut result = String::new();
-    for (i, ch) in digits.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            result.push(',');
+    let (sign, unsigned) = s.strip_prefix('-').map_or(("", s), |rest| ("-", rest));
+    let (digits, decimals) = unsigned.split_at(unsigned.find('.').unwrap_or(unsigned.len()));
+    let mut grouped = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push(',');
         }
-        result.push(ch);
+        grouped.push(ch);
     }
-    let reversed: String = result.chars().rev().collect();
-    let mut out = String::new();
-    if negative {
-        out.push('-');
-    }
-    out.push_str(&reversed);
-    if let Some(dec) = decimal_part {
-        out.push_str(dec);
-    }
-    out
+    format!("{sign}{grouped}{decimals}")
 }
 
 #[cfg(test)]
