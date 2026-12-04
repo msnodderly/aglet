@@ -1156,13 +1156,13 @@ impl App {
 
     pub(crate) fn close_item_assign_session(&mut self, status: impl Into<String>) {
         let clear_selection = self.item_assign_dirty && self.has_selected_items();
-        let return_target = self.item_assign_return_target.take();
+        let return_panel = self.item_assign_return_panel.take();
         self.clear_item_assign_session();
         if clear_selection {
             self.clear_selected_items();
         }
         self.mode = Mode::Normal;
-        if let Some(ItemAssignReturnTarget::EditPanel(panel)) = return_target {
+        if let Some(panel) = return_panel {
             if let Some(item_id) = panel.item_id {
                 self.set_item_selection_by_id(item_id);
             }
@@ -1718,19 +1718,11 @@ impl App {
             if focus != CategoryManagerDetailsFocus::AlsoMatch {
                 state.details_also_match_editing = false;
             }
-            let keep_inline = matches!(
-                (
-                    state.details_inline_input.as_ref().map(|input| input.field),
-                    focus
-                ),
-                (
-                    Some(CategoryManagerDetailsInlineField::DecimalPlaces),
-                    CategoryManagerDetailsFocus::DecimalPlaces
-                ) | (
-                    Some(CategoryManagerDetailsInlineField::CurrencySymbol),
-                    CategoryManagerDetailsFocus::CurrencySymbol
-                )
-            );
+            // The inline input only ever edits Decimal places or Currency symbol.
+            let keep_inline = state
+                .details_inline_input
+                .as_ref()
+                .is_some_and(|input| input.field == focus);
             if !keep_inline {
                 state.details_inline_input = None;
             }

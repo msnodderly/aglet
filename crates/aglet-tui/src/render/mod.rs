@@ -196,9 +196,6 @@ impl App {
 
         let footer = self.render_footer(footer_area.width);
         frame.render_widget(footer, footer_area);
-        if let Some((x, y)) = self.input_cursor_position(footer_area) {
-            frame.set_cursor_position((x, y));
-        }
         if self.mode == Mode::InputPanel {
             if let Some(mut panel) = self.input_panel.take() {
                 let popup_area = input_panel_popup_area(frame.area(), panel.kind);

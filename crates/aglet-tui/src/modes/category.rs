@@ -1223,11 +1223,7 @@ impl App {
             .collect()
     }
 
-    pub(crate) fn open_workflow_role_picker_with_origin(
-        &mut self,
-        role_index: usize,
-        origin: WorkflowRolePickerOrigin,
-    ) {
+    pub(crate) fn open_workflow_role_picker(&mut self, role_index: usize) {
         let row_indices = self.workflow_role_picker_row_indices();
         if row_indices.is_empty() {
             self.status = "No eligible categories available for workflow roles".to_string();
@@ -1244,7 +1240,7 @@ impl App {
         self.settings.workflow_role_picker = Some(WorkflowRolePickerState {
             role_index: role,
             row_index,
-            origin,
+            origin: WorkflowRolePickerOrigin::GlobalSettings,
             scroll_offset: ScrollCell::new(0),
         });
         self.status = format!(

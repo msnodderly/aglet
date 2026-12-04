@@ -10,7 +10,8 @@ const WORKFLOW_ROLE_PICKER_HINTS: &[(&str, &str)] = &[
 impl App {
     /// Terminal cursor for text typed in the footer. No mode hosts its input
     /// there anymore: the search bar, assign popup, and input panels place
-    /// their own cursors.
+    /// their own cursors. Kept for the tests that assert it stays hidden.
+    #[allow(dead_code)]
     pub(crate) fn input_cursor_position(&self, _footer_area: Rect) -> Option<(u16, u16)> {
         None
     }
@@ -163,12 +164,7 @@ impl App {
             Mode::HelpPanel { .. } => HELP_PANEL_HINTS,
             Mode::SuggestionReview => SUGGESTION_REVIEW_HINTS,
             Mode::GlobalSettings => {
-                if self
-                    .settings
-                    .workflow_role_picker
-                    .as_ref()
-                    .is_some_and(|picker| picker.origin == WorkflowRolePickerOrigin::GlobalSettings)
-                {
+                if self.settings.workflow_role_picker.is_some() {
                     WORKFLOW_ROLE_PICKER_HINTS
                 } else {
                     &[

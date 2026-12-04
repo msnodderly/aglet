@@ -45,8 +45,3 @@ pub(crate) struct InspectAssignmentRow {
     pub(crate) origin_label: String,
     pub(crate) explanation_label: Option<String>,
 }
-
-#[derive(Clone)]
-pub(crate) enum ItemAssignReturnTarget {
-    EditPanel(input_panel::InputPanel),
-}

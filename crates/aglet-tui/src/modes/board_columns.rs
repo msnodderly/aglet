@@ -162,40 +162,29 @@ impl App {
             .to_string()
     }
 
-    fn current_board_add_column_anchor(
-        &self,
-        direction: AddColumnDirection,
-    ) -> TuiResult<BoardAddColumnAnchor> {
+    fn current_board_add_column_anchor(&self) -> TuiResult<BoardAddColumnAnchor> {
         let (view, section_index) =
             self.current_section_target("Cannot add columns from unmatched lane")?;
-        let is_generated_section = matches!(
-            self.current_slot().map(|slot| &slot.context),
-            Some(SlotContext::GeneratedSection { .. })
-        );
         let section = &view.sections[section_index];
         if self.column_index > section.columns.len() {
             return Err("Current column is out of range".into());
         }
         let item_column_index = Self::section_item_column_index(section);
-        let (current_section_column_index, insert_index) = if self.column_index == item_column_index
-        {
-            (item_column_index, item_column_index)
+        let insert_index = if self.column_index == item_column_index {
+            item_column_index
         } else {
-            let index = Self::board_column_to_section_column_index(section, self.column_index)
-                .ok_or("Current column is out of range")?;
-            let right = usize::from(direction == AddColumnDirection::Right);
-            (index, index + right)
+            Self::board_column_to_section_column_index(section, self.column_index)
+                .ok_or("Current column is out of range")?
+                + 1
         };
 
         Ok(BoardAddColumnAnchor {
             slot_index: self.slot_index,
             section_index,
             current_board_column_index: self.column_index,
-            current_section_column_index,
             item_column_index_before: item_column_index,
             insert_index,
-            direction,
-            is_generated_section,
+            direction: AddColumnDirection::Right,
         })
     }
 
@@ -240,7 +229,6 @@ impl App {
         if let Some(state) = self.board_add_column.as_mut() {
             state.suggest_index = state.suggest_index.min(len.saturating_sub(1));
         }
-        self.category_suggest = (len > 0).then_some(CategorySuggestState { suggest_index: 0 });
         self.status = if len > 0 {
             "Add column: type to filter, ↑↓ select, Tab autocomplete, Enter insert"
         } else if typed_empty {
@@ -265,11 +253,8 @@ impl App {
         }
     }
 
-    pub(crate) fn open_board_add_column_picker(
-        &mut self,
-        direction: AddColumnDirection,
-    ) -> TuiResult<()> {
-        let anchor = self.current_board_add_column_anchor(direction)?;
+    pub(crate) fn open_board_add_column_picker(&mut self) -> TuiResult<()> {
+        let anchor = self.current_board_add_column_anchor()?;
         self.mode = Mode::BoardAddColumnPicker;
         self.board_add_column = Some(BoardAddColumnState {
             anchor,
@@ -277,7 +262,6 @@ impl App {
             suggest_index: 0,
             create_confirm_name: None,
         });
-        self.category_suggest = None;
         self.update_board_add_column_suggestions();
         Ok(())
     }
@@ -374,8 +358,7 @@ impl App {
         let item_index_before = anchor.item_column_index_before.min(section.columns.len());
         section.columns.insert(insert_index, column);
         // The item column shifts right when the new column lands at or before it.
-        let right = usize::from(anchor.direction == AddColumnDirection::Right);
-        let inserted_board_index_before = anchor.current_board_column_index + right;
+        let inserted_board_index_before = anchor.current_board_column_index + 1;
         let item_shift = usize::from(inserted_board_index_before <= item_index_before);
         section.item_column_index = (item_index_before + item_shift).min(section.columns.len());
         let inserted_board_column_index =
@@ -383,17 +366,12 @@ impl App {
 
         let selected_item_id = self.selected_item_id();
         self.board_add_column = None;
-        self.category_suggest = None;
         self.mode = Mode::Normal;
         self.save_and_reselect(aglet, Some(&view), selected_item_id)?;
         self.restore_slot_index(anchor.slot_index);
         self.column_index = inserted_board_column_index.min(self.current_slot_column_count());
         let name = category_name(&self.categories, category_id).unwrap_or("(unknown)");
-        let side = match anchor.direction {
-            AddColumnDirection::Left => "to the left",
-            AddColumnDirection::Right => "to the right",
-        };
-        self.status = format!("Inserted column '{name}' {side}");
+        self.status = format!("Inserted column '{name}' to the right");
         Ok(())
     }
 
@@ -566,7 +544,6 @@ impl App {
             list_index: 0,
             selected_ids,
         });
-        self.category_suggest = None;
         self.clear_input();
         self.clamp_category_column_picker_list_index();
     }
@@ -804,7 +781,6 @@ impl App {
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
                 self.board_add_column = None;
-                self.category_suggest = None;
                 self.status = "Add column canceled".to_string();
             }
             KeyCode::Down | KeyCode::Up => {

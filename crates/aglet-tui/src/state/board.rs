@@ -152,15 +152,9 @@ pub(crate) struct WhenEditTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Only `+` (insert to the right) is wired up; tests assert the anchor's direction.
 pub(crate) enum AddColumnDirection {
-    #[allow(dead_code)]
-    Left,
     Right,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum NormalModePrefix {
-    G,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -193,11 +187,9 @@ pub(crate) struct BoardAddColumnAnchor {
     pub(crate) slot_index: usize,
     pub(crate) section_index: usize,
     pub(crate) current_board_column_index: usize,
-    pub(crate) current_section_column_index: usize,
     pub(crate) item_column_index_before: usize,
     pub(crate) insert_index: usize,
     pub(crate) direction: AddColumnDirection,
-    pub(crate) is_generated_section: bool,
 }
 
 #[derive(Clone)]

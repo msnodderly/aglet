@@ -65,22 +65,19 @@ use modes::view_edit::{
     BucketEditTarget, CategoryEditTarget, ViewEditInlineInput, ViewEditOverlay, ViewEditPaneFocus,
     ViewEditRegion, ViewEditState,
 };
-use state::assign::{
-    AssignmentPreview, InspectAssignmentRow, ItemAssignPane, ItemAssignReturnTarget, ViewAssignRow,
-};
+use state::assign::{AssignmentPreview, InspectAssignmentRow, ItemAssignPane, ViewAssignRow};
 use state::board::{
     AddColumnDirection, BoardAddColumnAnchor, BoardAddColumnState, DoneBlocksConfirmScope,
     DoneBlocksConfirmState, DoneToggleOrigin, GlobalSearchSession, LinkWizardAction,
-    LinkWizardFocus, LinkWizardState, NameInputContext, NormalFocus, NormalModePrefix,
-    NumericEditTarget, PreviewMode, Slot, SlotContext, SlotSortColumn, SlotSortKey, WhenEditTarget,
+    LinkWizardFocus, LinkWizardState, NameInputContext, NormalFocus, NumericEditTarget,
+    PreviewMode, Slot, SlotContext, SlotSortColumn, SlotSortKey, WhenEditTarget,
 };
 use state::category::{
     ActionEditKind, ActionEditState, CategoryColumnPickerFocus, CategoryColumnPickerState,
     CategoryDirectEditAnchor, CategoryDirectEditColumnMeta, CategoryDirectEditFocus,
     CategoryDirectEditRow, CategoryDirectEditState, CategoryInlineAction, CategoryListRow,
-    CategoryManagerDetailsFocus, CategoryManagerDetailsInlineField,
-    CategoryManagerDetailsInlineInput, CategoryManagerFocus, CategoryManagerState,
-    CategorySuggestState, ConditionEditState, ConditionEditorKind, DateConditionDraft,
+    CategoryManagerDetailsFocus, CategoryManagerDetailsInlineInput, CategoryManagerFocus,
+    CategoryManagerState, ConditionEditState, ConditionEditorKind, DateConditionDraft,
     DateConditionDraftKind, DateConditionField, GlobalSettingsRow, GlobalSettingsState,
     OllamaModelPickerState, WorkflowRolePickerOrigin, WorkflowRolePickerState,
 };
@@ -363,7 +360,6 @@ struct App {
     workflow_config: WorkflowConfig,
     settings: SettingsUiState,
     category_manager: Option<CategoryManagerState>,
-    category_suggest: Option<CategorySuggestState>,
     category_direct_edit: Option<CategoryDirectEditState>,
     category_column_picker: Option<CategoryColumnPickerState>,
     board_add_column: Option<BoardAddColumnState>,
@@ -384,7 +380,8 @@ struct App {
     /// All vetoes by item, refreshed with the board — powers the Preview
     /// Info provenance panel's veto line.
     vetoes_by_item: HashMap<ItemId, HashSet<CategoryId>>,
-    item_assign_return_target: Option<ItemAssignReturnTarget>,
+    /// Edit panel to reopen when the assign picker closes.
+    item_assign_return_panel: Option<input_panel::InputPanel>,
     input_panel: Option<input_panel::InputPanel>,
     link_wizard: Option<LinkWizardState>,
     name_input_context: Option<NameInputContext>,
@@ -400,7 +397,7 @@ struct App {
     /// Vertical scroll offset for the board: index of the first visible slot.
     board_scroll_offset: usize,
     column_index: usize,
-    normal_mode_prefix: Option<NormalModePrefix>,
+    normal_mode_g_prefix: bool,
     global_search_session: Option<GlobalSearchSession>,
     auto_refresh_interval: AutoRefreshInterval,
     section_border_mode: SectionBorderMode,

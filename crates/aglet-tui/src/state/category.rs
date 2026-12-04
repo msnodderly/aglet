@@ -109,12 +109,10 @@ impl CategoryManagerDetailsFocus {
     }
 }
 
-/// The details fields edited inline: Decimal places and Currency symbol.
-pub(crate) type CategoryManagerDetailsInlineField = CategoryManagerDetailsFocus;
-
 #[derive(Clone)]
 pub(crate) struct CategoryManagerDetailsInlineInput {
-    pub(crate) field: CategoryManagerDetailsInlineField,
+    /// The field edited inline: Decimal places or Currency symbol.
+    pub(crate) field: CategoryManagerDetailsFocus,
     pub(crate) buffer: text_buffer::TextBuffer,
 }
 
@@ -253,15 +251,11 @@ pub(crate) struct CategoryManagerState {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct CategorySuggestState {
-    #[allow(dead_code)]
-    pub(crate) suggest_index: usize,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct WorkflowRolePickerState {
     pub(crate) role_index: usize,
     pub(crate) row_index: usize,
+    /// Only global settings opens the picker; tests assert the origin.
+    #[allow(dead_code)]
     pub(crate) origin: WorkflowRolePickerOrigin,
     pub(crate) scroll_offset: ScrollCell<usize>,
 }

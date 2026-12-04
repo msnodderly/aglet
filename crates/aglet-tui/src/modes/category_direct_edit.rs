@@ -15,7 +15,6 @@ impl App {
 
     fn clear_category_direct_edit_session(&mut self) {
         self.category_direct_edit = None;
-        self.category_suggest = None;
     }
 
     pub(crate) fn active_category_direct_edit_row(&self) -> Option<&CategoryDirectEditRow> {
@@ -312,7 +311,6 @@ impl App {
             original_category_ids,
         });
         self.set_input(input_value);
-        self.category_suggest = None;
         self.status = "Set category: type to filter, Enter assign/create, Esc cancel".to_string();
         self.update_suggestions();
     }
@@ -348,7 +346,6 @@ impl App {
         if let Some(state) = self.category_direct_edit_state_mut() {
             state.suggest_index = state.suggest_index.min(len.saturating_sub(1));
         }
-        self.category_suggest = (len > 0).then_some(CategorySuggestState { suggest_index: 0 });
         self.status = if len > 0 {
             "Choose category: type to narrow, ↑↓ select, Enter apply, Esc cancel"
         } else if typed_empty {

@@ -43,12 +43,7 @@ impl App {
             hint_area,
         );
 
-        if self
-            .settings
-            .workflow_role_picker
-            .as_ref()
-            .is_some_and(|picker| picker.origin == WorkflowRolePickerOrigin::GlobalSettings)
-        {
+        if self.settings.workflow_role_picker.is_some() {
             self.render_workflow_role_picker_overlay(frame, area);
         }
 

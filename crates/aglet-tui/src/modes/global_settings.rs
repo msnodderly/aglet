@@ -144,8 +144,7 @@ impl App {
             Row::OllamaModel => return self.open_ollama_model_picker(),
             Row::WorkflowReady | Row::WorkflowClaim => {
                 let role_index = usize::from(kind == Row::WorkflowClaim);
-                let origin = WorkflowRolePickerOrigin::GlobalSettings;
-                return self.open_workflow_role_picker_with_origin(role_index, origin);
+                return self.open_workflow_role_picker(role_index);
             }
             Row::OllamaBaseUrl => Ctx::OllamaBaseUrl,
             Row::OllamaTimeout => Ctx::OllamaTimeout,
@@ -167,12 +166,7 @@ impl App {
             self.handle_ollama_model_picker_key(key, aglet)?;
             return Ok(false);
         }
-        if self
-            .settings
-            .workflow_role_picker
-            .as_ref()
-            .is_some_and(|picker| picker.origin == WorkflowRolePickerOrigin::GlobalSettings)
-        {
+        if self.settings.workflow_role_picker.is_some() {
             self.handle_workflow_role_picker_key(key, aglet)?;
             return Ok(false);
         }

@@ -204,7 +204,7 @@ impl App {
         let panel = self.input_panel.take().expect("edit panel checked above");
         let item_id = panel.item_id.expect("item id checked above");
 
-        self.item_assign_return_target = Some(ItemAssignReturnTarget::EditPanel(panel));
+        self.item_assign_return_panel = Some(panel);
         self.set_item_selection_by_id(item_id);
         self.mode = Mode::ItemAssignPicker;
         self.item_assign_anchor_item_id = Some(item_id);

@@ -125,7 +125,7 @@ impl App {
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
         let code = key.code;
-        if let Some(NormalModePrefix::G) = self.normal_mode_prefix.take() {
+        if std::mem::take(&mut self.normal_mode_g_prefix) {
             match code {
                 KeyCode::Char('a') => {
                     self.jump_to_all_items_view(aglet)?;
@@ -186,7 +186,7 @@ impl App {
             KeyCode::Char('H') => self.move_current_board_column_relative(-1, aglet)?,
             KeyCode::Char('L') => self.move_current_board_column_relative(1, aglet)?,
             KeyCode::Char('+') => {
-                if let Err(err) = self.open_board_add_column_picker(AddColumnDirection::Right) {
+                if let Err(err) = self.open_board_add_column_picker() {
                     self.status = err.to_string();
                 }
             }
@@ -273,7 +273,7 @@ impl App {
             KeyCode::BackTab | KeyCode::Char('K') => self.move_slot_cursor(-1),
             KeyCode::Char('f') => self.cycle_column_numeric_format(aglet)?,
             KeyCode::Char('g') => {
-                self.normal_mode_prefix = Some(NormalModePrefix::G);
+                self.normal_mode_g_prefix = true;
                 self.status =
                     "g-prefix: ga=All Items, g/=Global search, gs=Global Settings".to_string();
             }

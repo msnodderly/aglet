@@ -377,16 +377,12 @@ impl App {
         let header = state.map_or_else(
             || "Insert a category column".to_string(),
             |state| {
-                let dir = match state.anchor.direction {
-                    AddColumnDirection::Left => "left",
-                    AddColumnDirection::Right => "right",
-                };
                 let section = self
                     .current_view()
                     .and_then(|v| v.sections.get(state.anchor.section_index))
                     .map_or("(missing)", |s| s.title.as_str());
                 format!(
-                    "Section: {section}  Insert {dir} of current column  Index: {}",
+                    "Section: {section}  Insert right of current column  Index: {}",
                     state.anchor.insert_index
                 )
             },

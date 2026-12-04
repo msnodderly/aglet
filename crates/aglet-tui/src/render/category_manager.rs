@@ -277,7 +277,7 @@ impl App {
             return None;
         }
         let (line_offset, prefix) = match input.field {
-            CategoryManagerDetailsInlineField::DecimalPlaces => (1, "  Decimal places: "),
+            CategoryManagerDetailsFocus::DecimalPlaces => (1, "  Decimal places: "),
             _ => (2, "  Currency symbol: "),
         };
         let (x, y) = boxed_input_cursor(flags, prefix, input.buffer.cursor());
@@ -940,10 +940,10 @@ impl App {
             let decimals = if integer_mode {
                 "(disabled in Integer mode)".to_string()
             } else {
-                inline_value(CategoryManagerDetailsInlineField::DecimalPlaces)
+                inline_value(Field::DecimalPlaces)
                     .unwrap_or_else(|| numeric_format.decimal_places.to_string())
             };
-            let currency = inline_value(CategoryManagerDetailsInlineField::CurrencySymbol)
+            let currency = inline_value(Field::CurrencySymbol)
                 .unwrap_or_else(|| numeric_format.currency_symbol.clone().unwrap_or_default());
             vec![
                 field_line(

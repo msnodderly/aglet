@@ -12,7 +12,7 @@ impl App {
         if self.mode == Mode::Normal {
             return self.handle_normal_key_event(key, aglet);
         }
-        self.normal_mode_prefix = None;
+        self.normal_mode_g_prefix = false;
         self.handle_key(key, aglet)
     }
 
