@@ -253,11 +253,8 @@ impl App {
                 .collect()
         };
 
-        let selected_row = if row_indices.is_empty() {
-            None
-        } else {
-            Some(picker.row_index.min(row_indices.len().saturating_sub(1)))
-        };
+        let selected_row =
+            (!row_indices.is_empty()).then(|| picker.row_index.min(row_indices.len() - 1));
         let mut state = ListState::default().with_selected(selected_row);
         let stable_offset = Self::stable_list_offset(
             list_area,

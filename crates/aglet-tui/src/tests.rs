@@ -2549,7 +2549,11 @@ fn board_add_column_picker_rejects_creating_new_leaf_heading() {
     app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("attempt create");
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("must already have subcategories"),
         "unexpected status: {}",
@@ -2626,7 +2630,11 @@ fn board_add_column_picker_does_not_reuse_child_category_name_as_column_heading(
         .expect("attempt insert/create");
 
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("exists under 'Status'"),
         "unexpected status: {}",
@@ -2721,7 +2729,11 @@ fn board_add_column_picker_excludes_existing_section_columns() {
     app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("attempt duplicate section column");
     assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    assert_eq!(app.board_add_column_create_confirm_name(), None);
+    let confirm_name = app
+        .board_add_column
+        .as_ref()
+        .and_then(|s| s.create_confirm_name.as_deref());
+    assert_eq!(confirm_name, None);
     assert!(
         app.status.contains("already exists in this section"),
         "unexpected status: {}",
