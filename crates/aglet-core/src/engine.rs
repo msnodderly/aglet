@@ -880,27 +880,19 @@ fn sync_assignments(
     Ok(())
 }
 
-fn run_in_savepoint<T, F>(store: &Store, f: F) -> Result<T>
-where
-    F: FnOnce() -> Result<T>,
-{
+/// Run `f` inside a savepoint: released on success, rolled back on error.
+fn run_in_savepoint<T>(store: &Store, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let connection = store.conn();
-
     connection.execute_batch(&format!("SAVEPOINT {PROCESS_ITEM_SAVEPOINT}"))?;
-
-    match f() {
-        Ok(value) => {
-            connection.execute_batch(&format!("RELEASE SAVEPOINT {PROCESS_ITEM_SAVEPOINT}"))?;
-            Ok(value)
-        }
-        Err(err) => {
-            let rollback_sql = format!(
-                "ROLLBACK TO SAVEPOINT {PROCESS_ITEM_SAVEPOINT}; RELEASE SAVEPOINT {PROCESS_ITEM_SAVEPOINT};"
-            );
-            let _ = connection.execute_batch(&rollback_sql);
-            Err(err)
-        }
+    let result = f();
+    if result.is_ok() {
+        connection.execute_batch(&format!("RELEASE SAVEPOINT {PROCESS_ITEM_SAVEPOINT}"))?;
+    } else {
+        let _ = connection.execute_batch(&format!(
+            "ROLLBACK TO SAVEPOINT {PROCESS_ITEM_SAVEPOINT}; RELEASE SAVEPOINT {PROCESS_ITEM_SAVEPOINT};"
+        ));
     }
+    result
 }
 
 #[cfg(test)]
