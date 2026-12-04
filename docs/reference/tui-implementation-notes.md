@@ -1,6 +1,6 @@
 ---
 title: TUI Implementation Notes
-updated: 2026-06-12
+updated: 2026-12-04
 ---
 
 # TUI Implementation Notes
@@ -12,8 +12,8 @@ this file as a routing checklist when changing the named area.
 ## ViewEdit
 
 - The view editor is rooted at `crates/aglet-tui/src/modes/view_edit/`.
-- Organize new code by responsibility: picker, editor, inline, overlay,
-  sections, details, and state.
+- Organize new code by responsibility: picker (`modes/view_picker.rs`),
+  editor, inline, overlay, sections, details, and state.
 - Keep criteria row order stable unless render/input handling carries explicit
   source indices. `state.criteria_index` edits the draft vector by index, so
   sorting only the displayed rows can make highlight and edit target diverge.
@@ -71,9 +71,9 @@ this file as a routing checklist when changing the named area.
 - Board table `column_spacing` consumes width budget. If spacing is non-zero,
   subtract spacing from layout calculations, including any synthetic
   "All Categories" column.
-- Marking an item done while it blocks others reuses `Mode::ConfirmDelete` with
-  `App.done_blocks_confirm`; confirm UI copy and footer hints must cover both
-  delete and done-blocker flows.
+- Marking an item done while it blocks others uses `Mode::DoneBlocksConfirm`
+  with a `DoneBlocksConfirmState`; confirm UI copy and footer hints must cover
+  both delete and done-blocker flows.
 - Normal-mode preview `Info` includes metadata, links, and assignment
   provenance. Clamp preview scroll against the full rendered line count, not
   only assignment rows.
