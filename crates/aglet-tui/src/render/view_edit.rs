@@ -187,11 +187,20 @@ impl Rows {
     }
 
     /// Renders a bordered list scrolled to the selected row, with a scrollbar.
-    /// Returns the scroll offset.
-    fn render(self, frame: &mut ratatui::Frame<'_>, area: Rect, block: Block<'static>) -> usize {
+    /// `highlight` is patched onto the selected row. Returns the scroll offset.
+    fn render(
+        self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        block: Block<'static>,
+        highlight: Style,
+    ) -> usize {
         let content_len = self.items.len();
         let mut list_state = App::list_state_for(area, self.selected);
-        frame.render_stateful_widget(List::new(self.items).block(block), area, &mut list_state);
+        let list = List::new(self.items)
+            .block(block)
+            .highlight_style(highlight);
+        frame.render_stateful_widget(list, area, &mut list_state);
         App::render_vertical_scrollbar(frame, area, content_len, list_state.offset());
         list_state.offset()
     }
@@ -654,7 +663,8 @@ impl App {
                 "DETAILS"
             };
             let selected_line = rows.selected;
-            let offset = rows.render(frame, details_area, pane_block(title, focused));
+            let block = pane_block(title, focused);
+            let offset = rows.render(frame, details_area, block, Style::default());
             // Position the terminal cursor on the active inline text input.
             if let (Some(_), Some(line)) = (&state.inline_input, selected_line) {
                 let cursor = state.inline_buf.cursor();
@@ -683,13 +693,13 @@ impl App {
             let filter = &state.sections_filter_buf;
             let title = if filter_editing {
                 let prefix = format!(" {view_label}{dirty_marker}  /");
-                let style = Style::default();
+                let (text, cursor) = (filter.text(), filter.cursor());
                 Line::from(inline_edit_spans(
                     &prefix,
-                    filter.text(),
-                    filter.cursor(),
-                    style,
-                    style,
+                    text,
+                    cursor,
+                    Style::default(),
+                    Style::default(),
                 ))
             } else if !filter.trimmed().is_empty() {
                 Line::from(format!(" {view_label}{dirty_marker}  /{} ", filter.text()))
@@ -766,7 +776,7 @@ impl App {
 
             let selected_line = rows.selected;
             let block = titled_block(title, border(pane_focused));
-            let offset = rows.render(frame, sections_area, block);
+            let offset = rows.render(frame, sections_area, block, Style::default());
             // Position cursor for section title inline editing: " ▸ N. text".
             if let (Some(section_idx), Some(line)) = (inline_editing_section, selected_line) {
                 let prefix = 1 + 1 + 1 + format!("{}.", section_idx + 1).len() + 1;
@@ -786,29 +796,22 @@ impl App {
         if let Some(preview_area) = preview_area {
             let focused = state.pane_focus == ViewEditPaneFocus::Preview;
             let resolved = resolve();
-            let mut items: Vec<ListItem<'_>> = vec![
-                ListItem::new(Line::from(format!("  Matches: {}", state.preview_count))),
-                ListItem::new(Line::from(format!(
-                    "  Sections: {} configured",
-                    state.draft.sections.len()
-                ))),
-                ListItem::new(Line::from("")),
-            ];
+            let mut rows = Rows::default();
+            rows.text(format!("  Matches: {}", state.preview_count));
+            rows.text(format!(
+                "  Sections: {} configured",
+                state.draft.sections.len()
+            ));
+            rows.text("");
             if resolved.sections.is_empty() {
-                items.push(ListItem::new(Line::from("  (no section lanes)")));
+                rows.text("  (no section lanes)");
             }
             let sample_limit = 3usize;
             for section in &resolved.sections {
                 let count = resolved_item_count(section);
-                items.push(ListItem::new(Line::from(format!(
-                    "  {}: {}",
-                    section.title, count
-                ))));
+                rows.text(format!("  {}: {}", section.title, count));
                 if !section.subsections.is_empty() {
-                    items.push(ListItem::new(Line::from(format!(
-                        "    generated: {}",
-                        section.subsections.len()
-                    ))));
+                    rows.text(format!("    generated: {}", section.subsections.len()));
                 }
                 for item in section.items.iter().take(sample_limit) {
                     let truncated = if item.text.len() > 30 {
@@ -816,14 +819,11 @@ impl App {
                     } else {
                         item.text.clone()
                     };
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        format!("    {truncated}"),
-                        fg(DIM),
-                    ))));
+                    rows.text(Span::styled(format!("    {truncated}"), fg(DIM)));
                 }
                 if count > sample_limit {
                     let more = format!("    ({} more)", count - sample_limit);
-                    items.push(ListItem::new(Line::from(Span::styled(more, fg(DIM)))));
+                    rows.text(Span::styled(more, fg(DIM)));
                 }
             }
             let unmatched_count = resolved.unmatched.as_ref().map_or(0, Vec::len);
@@ -837,25 +837,12 @@ impl App {
             } else {
                 "shown"
             };
-            items.push(ListItem::new(Line::from("")));
-            items.push(ListItem::new(Line::from(format!(
-                "  Unmatched: {unmatched} ({unmatched_count})"
-            ))));
-            items.push(ListItem::new(Line::from(format!(
-                "  Dependent items: {dependent}"
-            ))));
-
-            let content_len = items.len();
-            let selected = state.preview_scroll.min(content_len - 1);
-            let mut list_state = Self::list_state_for(preview_area, Some(selected));
-            frame.render_stateful_widget(
-                List::new(items)
-                    .block(titled_block(" PREVIEW ", border(focused)))
-                    .highlight_style(row_style(focused)),
-                preview_area,
-                &mut list_state,
-            );
-            Self::render_vertical_scrollbar(frame, preview_area, content_len, list_state.offset());
+            rows.text("");
+            rows.text(format!("  Unmatched: {unmatched} ({unmatched_count})"));
+            rows.text(format!("  Dependent items: {dependent}"));
+            rows.selected = Some(state.preview_scroll.min(rows.items.len() - 1));
+            let block = titled_block(" PREVIEW ", border(focused));
+            rows.render(frame, preview_area, block, row_style(focused));
         }
 
         // ── Picker overlay ───────────────────────────────────────────────────
