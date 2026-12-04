@@ -1,21 +1,38 @@
 use super::*;
 
-#[derive(Clone, Debug)]
-struct InlineBorderSegment {
+/// A column header written into a section's top border.
+struct InlineBorderSegment<'a> {
     start: usize,
     width: usize,
-    text: String,
-    priority: u8,
+    text: &'a str,
     active: bool,
 }
 
-/// Table cells, column widths, header segments, and optional numeric summary
-/// line for one vertical-flow section.
-struct SlotTable {
-    widths: Vec<usize>,
-    segments: Vec<InlineBorderSegment>,
-    rows: Vec<Row<'static>>,
-    summary: Option<Line<'static>>,
+/// What a vertical-board table column after the marker and note shows.
+enum SlotCell {
+    Item,
+    Section(BoardColumnSpec),
+    /// The date-only When column of a section without configured columns.
+    PlainWhen,
+    AllCategories,
+}
+
+/// One table column after the marker and note, with its border header.
+struct SlotColumn {
+    cell: SlotCell,
+    width: usize,
+    header: Option<String>,
+}
+
+/// Column layout of one vertical-flow section. The first `cursor_columns`
+/// columns are board columns: their header highlights under the board
+/// cursor. `focus_cell` is the table cell highlighted in the focused row.
+struct SlotLayout {
+    marker: usize,
+    note: usize,
+    columns: Vec<SlotColumn>,
+    cursor_columns: usize,
+    focus_cell: Option<usize>,
 }
 
 /// Start column of each table column, with `spacing` between columns.
@@ -47,8 +64,8 @@ fn format_inline_border_segment_text(text: &str, width: usize) -> Option<String>
 }
 
 /// Section top border with the title and column headers written into the
-/// `─` rule. Headers are placed in priority order and skipped when they would
-/// overlap an earlier one; the active header renders white and bold.
+/// `─` rule. Each header stays within its own column span, so headers never
+/// overlap; the active header renders white and bold.
 fn build_segmented_board_border_title_line(
     base_label: &str,
     segments: &[InlineBorderSegment],
@@ -73,24 +90,14 @@ fn build_segmented_board_border_title_line(
         0
     };
 
-    let mut sorted_segments = segments.to_vec();
-    sorted_segments.sort_by_key(|segment| (segment.priority, segment.start));
-    let mut rendered_ranges: Vec<(usize, usize)> = Vec::new();
-    for segment in sorted_segments {
-        if segment.width == 0 || segment.text.trim().is_empty() {
-            continue;
-        }
+    for segment in segments {
         let start = segment.start.max(title_reserved_end);
         let end = (segment.start + segment.width).min(width);
         // Empty spans include columns entirely under the title; the title wins.
-        if start >= end
-            || rendered_ranges
-                .iter()
-                .any(|&(existing_start, existing_end)| start < existing_end && existing_start < end)
-        {
+        if start >= end || segment.text.trim().is_empty() {
             continue;
         }
-        let Some(display) = format_inline_border_segment_text(&segment.text, end - start) else {
+        let Some(display) = format_inline_border_segment_text(segment.text, end - start) else {
             continue;
         };
         let style = if segment.active {
@@ -103,7 +110,6 @@ fn build_segmented_board_border_title_line(
         for (cell, ch) in cells[start..].iter_mut().zip(display.chars()) {
             *cell = (ch, style);
         }
-        rendered_ranges.push((start, (start + display.chars().count()).min(width)));
     }
 
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -170,6 +176,99 @@ fn board_row(
     row
 }
 
+/// Layout of a section without configured columns: item, When, and All
+/// Categories.
+fn plain_slot_layout(inner_width: u16) -> SlotLayout {
+    let w = board_column_widths(inner_width);
+    let column = |cell, width, header: Option<&str>| SlotColumn {
+        cell,
+        width,
+        header: header.map(str::to_string),
+    };
+    SlotLayout {
+        marker: w.marker,
+        note: w.note,
+        columns: vec![
+            column(SlotCell::Item, w.item, None),
+            column(SlotCell::PlainWhen, w.when, Some("When")),
+            column(
+                SlotCell::AllCategories,
+                w.categories,
+                Some("All Categories"),
+            ),
+        ],
+        cursor_columns: 3,
+        focus_cell: None,
+    }
+}
+
+/// Fixed summary footer for numeric columns with a summary function,
+/// aligned under the table columns. None when no column has a value.
+fn summary_line(items: &[Item], layout: &SlotLayout) -> Option<Line<'static>> {
+    if items.is_empty() {
+        return None;
+    }
+    let item_refs: Vec<&Item> = items.iter().collect();
+    // Per column: the spec and its summary value, for numeric columns with
+    // a summary function.
+    let summaries: Vec<Option<(&BoardColumnSpec, Option<rust_decimal::Decimal>)>> = layout
+        .columns
+        .iter()
+        .map(|column| match &column.cell {
+            SlotCell::Section(spec)
+                if spec.heading_value_kind == CategoryValueKind::Numeric
+                    && spec.summary_fn != SummaryFn::None =>
+            {
+                let aggregate = compute_column_aggregates(&item_refs, std::slice::from_ref(spec));
+                let value = aggregate[0]
+                    .as_ref()
+                    .and_then(|agg| agg.value_for(spec.summary_fn));
+                Some((spec, value))
+            }
+            _ => None,
+        })
+        .collect();
+    // Only show the footer if at least one column has a computed value.
+    if !summaries.iter().flatten().any(|(_, value)| value.is_some()) {
+        return None;
+    }
+    let summary_style = Style::default()
+        .fg(Color::White)
+        .bg(Color::DarkGray)
+        .add_modifier(Modifier::BOLD);
+    let pad = |width: usize| Span::styled(" ".repeat(width), Style::default().bg(Color::DarkGray));
+    let spacing = BOARD_TABLE_COLUMN_SPACING as usize;
+    // Pad for marker + note + spacing (border + left padding of block = 1).
+    let mut spans = vec![pad(1 + layout.marker + spacing + layout.note + spacing)];
+    for (position, (column, summary)) in layout.columns.iter().zip(&summaries).enumerate() {
+        if position > 0 {
+            spans.push(pad(spacing));
+        }
+        let width = column.width;
+        let Some((spec, value)) = summary else {
+            spans.push(pad(width));
+            continue;
+        };
+        let label = match value {
+            Some(v) => format!(
+                "{}={}",
+                spec.summary_fn.label(),
+                format_numeric_cell(Some(*v), spec.numeric_format.as_ref()).trim(),
+            ),
+            None => format!("{}=-", spec.summary_fn.label()),
+        };
+        let display = if label.len() > width {
+            label[..width].to_string()
+        } else {
+            format!("{:>width$}", label, width = width)
+        };
+        spans.push(Span::styled(display, summary_style));
+    }
+    // Fill remaining width with reversed background.
+    spans.push(pad(1));
+    Some(Line::from(spans))
+}
+
 impl App {
     /// The single placeholder row of an empty section: the empty-slot message
     /// in the item column `message_index`, every other cell blank.
@@ -192,30 +291,6 @@ impl App {
                 Cell::from("")
             }
         }))
-    }
-
-    fn inline_border_segment_priority(
-        &self,
-        slot_index: usize,
-        board_column_index: usize,
-        column: SlotSortColumn,
-        item_column_index: usize,
-    ) -> u8 {
-        let is_focused = slot_index == self.slot_index && self.column_index == board_column_index;
-        let is_sorted = self
-            .slot_sort_keys
-            .get(slot_index)
-            .map(|keys| keys.iter().any(|key| key.column == column))
-            .unwrap_or(false);
-        if is_focused {
-            0
-        } else if is_sorted {
-            1
-        } else if board_column_index == item_column_index {
-            2
-        } else {
-            3
-        }
     }
 
     /// The section's display-mode override, else the view's mode.
@@ -829,36 +904,70 @@ impl App {
             .width;
         let multi_line =
             self.effective_board_display_mode_for_slot(slot) == BoardDisplayMode::MultiLine;
+        let is_selected_slot = slot_index == self.slot_index;
         let section = slot
             .context
             .section_index()
             .and_then(|index| self.current_view()?.sections.get(index))
             .filter(|section| !section.columns.is_empty());
-        let table = match section {
-            Some(section) => self.dynamic_slot_table(
-                slot_index,
-                slot,
-                section,
-                inner_width,
-                category_names,
-                multi_line,
-            ),
-            None => {
-                self.legacy_slot_table(slot_index, slot, inner_width, category_names, multi_line)
-            }
+        let layout = match section {
+            Some(section) => self.section_slot_layout(slot, section, inner_width, category_names),
+            None => plain_slot_layout(inner_width),
         };
+        let mut widths = vec![layout.marker, layout.note];
+        widths.extend(layout.columns.iter().map(|column| column.width));
+        let offsets = board_column_offsets(&widths, BOARD_TABLE_COLUMN_SPACING as usize);
+        let segments: Vec<InlineBorderSegment> = layout
+            .columns
+            .iter()
+            .zip(&offsets[2..])
+            .enumerate()
+            .filter_map(|(index, (column, &start))| {
+                Some(InlineBorderSegment {
+                    start,
+                    width: column.width,
+                    text: column.header.as_deref()?,
+                    active: is_selected_slot
+                        && index < layout.cursor_columns
+                        && self.column_index == index,
+                })
+            })
+            .collect();
         // Always lead with "Title (count)" — the item-column label renders as
         // a normal column header and never substitutes for the section's
         // identity (UX audit P2-8).
         let border_title = build_segmented_board_border_title_line(
             &self.slot_title(slot_index, slot),
-            &table.segments,
+            &segments,
             inner_width as usize,
             fg(border_color),
         );
 
+        let rows = if slot.items.is_empty() {
+            let item_cell = layout
+                .columns
+                .iter()
+                .position(|column| matches!(column.cell, SlotCell::Item))
+                .unwrap_or(0);
+            vec![self.empty_board_row(slot_index, widths.len(), 2 + item_cell)]
+        } else {
+            slot.items
+                .iter()
+                .enumerate()
+                .map(|(item_index, item)| {
+                    let focused = is_selected_slot && item_index == self.item_index;
+                    let marked = self.is_item_selected(item.id);
+                    let mut texts = vec![board_row_marker(focused, marked), self.item_glyphs(item)];
+                    texts.extend(layout.columns.iter().map(|column| {
+                        self.slot_cell_text(item, column, category_names, multi_line)
+                    }));
+                    board_row(texts, multi_line, focused, marked, layout.focus_cell)
+                })
+                .collect()
+        };
+
         // Split the slot area: table on top, optional 1-line summary footer.
-        let (table_area, summary) = match table.summary {
+        let (table_area, summary) = match summary_line(&slot.items, &layout) {
             Some(summary) if slot_area.height > 4 => {
                 let [table_area, summary_area] =
                     Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(slot_area);
@@ -868,18 +977,16 @@ impl App {
         };
 
         let len = slot.items.len();
-        let selected_row =
-            (slot_index == self.slot_index && len > 0).then(|| self.item_index.min(len - 1));
+        let selected_row = (is_selected_slot && len > 0).then(|| self.item_index.min(len - 1));
         let mut state = Self::table_state_for(table_area, selected_row);
         *state.offset_mut() = self.slot_scroll_offset(slot_index, len, |remembered| {
             Self::stable_table_offset(table_area, selected_row, remembered, len)
         });
-        let constraints = table
-            .widths
+        let constraints = widths
             .iter()
             .map(|width| Constraint::Length((*width).min(u16::MAX as usize) as u16));
         frame.render_stateful_widget(
-            Table::new(table.rows, constraints)
+            Table::new(rows, constraints)
                 .column_spacing(BOARD_TABLE_COLUMN_SPACING)
                 .block(self.board_section_block(border_title, border_color)),
             table_area,
@@ -892,21 +999,43 @@ impl App {
         Self::render_vertical_scrollbar(frame, table_area, len, state.offset());
     }
 
-    /// Table for a section with configured columns. Board columns are the
-    /// section columns with the item column inserted at its index; table
-    /// columns are marker, note, then the board columns, then a synthetic
+    /// Text of one table cell after the marker and note.
+    fn slot_cell_text(
+        &self,
+        item: &Item,
+        column: &SlotColumn,
+        category_names: &HashMap<CategoryId, String>,
+        multi_line: bool,
+    ) -> String {
+        match &column.cell {
+            SlotCell::Item => fit_board_cell(&board_item_label(item), column.width, multi_line),
+            SlotCell::Section(spec) => {
+                self.board_column_cell(item, spec, category_names, multi_line)
+            }
+            SlotCell::PlainWhen => {
+                let when = item
+                    .when_date
+                    .map(|dt| dt.date().to_string())
+                    .unwrap_or_else(|| "-".to_string());
+                truncate_board_cell(&when, column.width)
+            }
+            SlotCell::AllCategories => {
+                self.all_categories_cell(item, category_names, column.width, multi_line)
+            }
+        }
+    }
+
+    /// Layout of a section with configured columns: the section columns
+    /// with the item column inserted at its index, then a synthetic
     /// "All Categories" column when no Standard column is configured and
     /// width allows.
-    fn dynamic_slot_table(
+    fn section_slot_layout(
         &self,
-        slot_index: usize,
         slot: &Slot,
         section: &Section,
         inner_width: u16,
         category_names: &HashMap<CategoryId, String>,
-        multi_line: bool,
-    ) -> SlotTable {
-        let is_selected_slot = slot_index == self.slot_index;
+    ) -> SlotLayout {
         let item_label = self
             .current_view()
             .and_then(|v| v.item_column_label.clone())
@@ -937,245 +1066,38 @@ impl App {
                 }
             }
         }
+        let cursor_columns = layout.columns.len() + 1;
         let item_column = Self::section_item_column_index(section).min(layout.columns.len());
-        let mut widths = vec![layout.marker, layout.note];
-        widths.extend(layout.columns.iter().map(|column| column.width));
-        widths.insert(2 + item_column, item_width);
-        if synthetic_width > 0 {
-            widths.push(synthetic_width);
-        }
-
-        // Board column `b` sits at table column `2 + b`.
-        let offsets = board_column_offsets(&widths, BOARD_TABLE_COLUMN_SPACING as usize);
-        let board_index = |col_idx: usize| {
-            if col_idx < item_column {
-                col_idx
-            } else {
-                col_idx + 1
-            }
-        };
-        let active = |board_column: usize| is_selected_slot && self.column_index == board_column;
-        let mut segments: Vec<InlineBorderSegment> = layout
+        let mut columns: Vec<SlotColumn> = layout
             .columns
-            .iter()
-            .enumerate()
-            .map(|(col_idx, column)| {
-                let board_column = board_index(col_idx);
-                InlineBorderSegment {
-                    start: offsets[2 + board_column],
-                    width: column.width,
-                    text: column.label.clone(),
-                    priority: self.inline_border_segment_priority(
-                        slot_index,
-                        board_column,
-                        SlotSortColumn::SectionColumn {
-                            heading: column.heading_id,
-                            kind: column.kind,
-                        },
-                        item_column,
-                    ),
-                    active: active(board_column),
-                }
+            .into_iter()
+            .map(|spec| SlotColumn {
+                width: spec.width,
+                header: Some(spec.label.clone()),
+                cell: SlotCell::Section(spec),
             })
             .collect();
-        if item_column > 0 {
-            segments.push(InlineBorderSegment {
-                start: offsets[2 + item_column],
+        columns.insert(
+            item_column,
+            SlotColumn {
+                cell: SlotCell::Item,
                 width: item_width,
-                text: layout.item_label.clone(),
-                priority: self.inline_border_segment_priority(
-                    slot_index,
-                    item_column,
-                    SlotSortColumn::ItemText,
-                    item_column,
-                ),
-                active: active(item_column),
-            });
-        }
+                header: (item_column > 0).then_some(item_label),
+            },
+        );
         if synthetic_width > 0 {
-            segments.push(InlineBorderSegment {
-                start: *offsets.last().unwrap_or(&0),
+            columns.push(SlotColumn {
+                cell: SlotCell::AllCategories,
                 width: synthetic_width,
-                text: "All Categories".to_string(),
-                priority: 4,
-                active: false,
+                header: Some("All Categories".to_string()),
             });
         }
-
-        let rows = if slot.items.is_empty() {
-            vec![self.empty_board_row(slot_index, widths.len(), 2 + item_column)]
-        } else {
-            let focus_cell =
-                (self.column_index <= layout.columns.len()).then_some(2 + self.column_index);
-            slot.items
-                .iter()
-                .enumerate()
-                .map(|(item_index, item)| {
-                    let focused = is_selected_slot && item_index == self.item_index;
-                    let marked = self.is_item_selected(item.id);
-                    let mut texts = vec![board_row_marker(focused, marked), self.item_glyphs(item)];
-                    texts.extend(layout.columns.iter().map(|column| {
-                        self.board_column_cell(item, column, category_names, multi_line)
-                    }));
-                    texts.insert(
-                        2 + item_column,
-                        fit_board_cell(&board_item_label(item), item_width, multi_line),
-                    );
-                    if synthetic_width > 0 {
-                        texts.push(self.all_categories_cell(
-                            item,
-                            category_names,
-                            synthetic_width,
-                            multi_line,
-                        ));
-                    }
-                    board_row(texts, multi_line, focused, marked, focus_cell)
-                })
-                .collect()
-        };
-
-        let summary = Self::summary_line(&slot.items, &layout, &widths, item_column);
-        SlotTable {
-            widths,
-            segments,
-            rows,
-            summary,
-        }
-    }
-
-    /// Fixed summary footer for numeric columns with a summary function,
-    /// aligned under the table columns. None when no column has a value.
-    fn summary_line(
-        items: &[Item],
-        layout: &BoardColumnLayout,
-        widths: &[usize],
-        item_column: usize,
-    ) -> Option<Line<'static>> {
-        let has_summary = |spec: &BoardColumnSpec| {
-            spec.heading_value_kind == CategoryValueKind::Numeric
-                && spec.summary_fn != SummaryFn::None
-        };
-        if items.is_empty() || !layout.columns.iter().any(has_summary) {
-            return None;
-        }
-        let item_refs: Vec<&Item> = items.iter().collect();
-        let aggregates = compute_column_aggregates(&item_refs, &layout.columns);
-        // Only show the footer if at least one column has a computed value.
-        let has_any_value = layout.columns.iter().zip(&aggregates).any(|(spec, agg)| {
-            spec.summary_fn != SummaryFn::None
-                && agg
-                    .as_ref()
-                    .and_then(|a| a.value_for(spec.summary_fn))
-                    .is_some()
-        });
-        if !has_any_value {
-            return None;
-        }
-        let summary_style = Style::default()
-            .fg(Color::White)
-            .bg(Color::DarkGray)
-            .add_modifier(Modifier::BOLD);
-        let pad =
-            |width: usize| Span::styled(" ".repeat(width), Style::default().bg(Color::DarkGray));
-        let spacing = BOARD_TABLE_COLUMN_SPACING as usize;
-        // Pad for marker + note + spacing (border + left padding of block = 1).
-        let mut spans = vec![pad(1 + layout.marker + spacing + layout.note + spacing)];
-        // Table columns after marker/note: section columns by index, with
-        // the item column (and any synthetic column) as `None`.
-        let mut table_columns: Vec<Option<usize>> = (0..layout.columns.len()).map(Some).collect();
-        table_columns.insert(item_column, None);
-        table_columns.resize(widths.len() - 2, None);
-        for (position, (column, &width)) in table_columns.iter().zip(&widths[2..]).enumerate() {
-            if position > 0 {
-                spans.push(pad(spacing));
-            }
-            let Some(col_idx) = column.filter(|&i| has_summary(&layout.columns[i])) else {
-                spans.push(pad(width));
-                continue;
-            };
-            let spec = &layout.columns[col_idx];
-            let label = match aggregates[col_idx]
-                .as_ref()
-                .and_then(|agg| agg.value_for(spec.summary_fn))
-            {
-                Some(v) => format!(
-                    "{}={}",
-                    spec.summary_fn.label(),
-                    format_numeric_cell(Some(v), spec.numeric_format.as_ref()).trim(),
-                ),
-                None => format!("{}=-", spec.summary_fn.label()),
-            };
-            let display = if label.len() > width {
-                label[..width].to_string()
-            } else {
-                format!("{:>width$}", label, width = width)
-            };
-            spans.push(Span::styled(display, summary_style));
-        }
-        // Fill remaining width with reversed background.
-        spans.push(pad(1));
-        Some(Line::from(spans))
-    }
-
-    /// Table for a section without configured columns: marker, note, item,
-    /// When, and All Categories.
-    fn legacy_slot_table(
-        &self,
-        slot_index: usize,
-        slot: &Slot,
-        inner_width: u16,
-        category_names: &HashMap<CategoryId, String>,
-        multi_line: bool,
-    ) -> SlotTable {
-        let is_selected_slot = slot_index == self.slot_index;
-        let w = board_column_widths(inner_width);
-        let widths = vec![w.marker, w.note, w.item, w.when, w.categories];
-        let offsets = board_column_offsets(&widths, BOARD_TABLE_COLUMN_SPACING as usize);
-        let segments = vec![
-            InlineBorderSegment {
-                start: offsets[3],
-                width: w.when,
-                text: "When".to_string(),
-                priority: 3,
-                active: is_selected_slot && self.column_index == 1,
-            },
-            InlineBorderSegment {
-                start: offsets[4],
-                width: w.categories,
-                text: "All Categories".to_string(),
-                priority: 4,
-                active: is_selected_slot && self.column_index == 2,
-            },
-        ];
-        let rows = if slot.items.is_empty() {
-            vec![self.empty_board_row(slot_index, widths.len(), 2)]
-        } else {
-            slot.items
-                .iter()
-                .enumerate()
-                .map(|(item_index, item)| {
-                    let focused = is_selected_slot && item_index == self.item_index;
-                    let marked = self.is_item_selected(item.id);
-                    let when = item
-                        .when_date
-                        .map(|dt| dt.date().to_string())
-                        .unwrap_or_else(|| "-".to_string());
-                    let texts = vec![
-                        board_row_marker(focused, marked),
-                        self.item_glyphs(item),
-                        fit_board_cell(&board_item_label(item), w.item, multi_line),
-                        truncate_board_cell(&when, w.when),
-                        self.all_categories_cell(item, category_names, w.categories, multi_line),
-                    ];
-                    board_row(texts, multi_line, focused, marked, None)
-                })
-                .collect()
-        };
-        SlotTable {
-            widths,
-            segments,
-            rows,
-            summary: None,
+        SlotLayout {
+            marker: layout.marker,
+            note: layout.note,
+            columns,
+            cursor_columns,
+            focus_cell: (self.column_index < cursor_columns).then_some(2 + self.column_index),
         }
     }
 
