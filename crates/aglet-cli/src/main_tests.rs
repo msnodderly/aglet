@@ -9,10 +9,10 @@ use super::{
     retain_items_with_all_categories, retain_items_with_any_categories, section_summary_entries,
     section_summary_line, tui_launch_debug, unknown_hashtag_feedback_line, view_by_name,
     view_category_alias_rows, write_output_allow_broken_pipe, write_stdout_allow_broken_pipe,
-    CategoryCommand, Cli, CliColumnKind, CliSummaryFn, Command, ConditionMatchModeArg,
-    DateSourceArg, ImportCommand, LinkCommand, ListFilters, NumericFilter, NumericPredicate,
-    OutputFormatArg, SortDirection, SortField, SortKey, TableStyle, UnlinkCommand,
-    ViewAliasCommand, ViewColumnCommand, ViewCommand, ViewSectionCommand,
+    AddArgs, CategoryCommand, Cli, CliColumnKind, CliSummaryFn, Command, ConditionMatchModeArg,
+    DateSourceArg, ImportCommand, LinkCommand, ListArgs, ListFilters, NumericFilter,
+    NumericPredicate, OutputFormatArg, SortDirection, SortField, SortKey, TableStyle,
+    UnlinkCommand, ViewAliasCommand, ViewColumnCommand, ViewCommand, ViewSectionCommand,
 };
 use aglet_core::aglet::Aglet;
 use aglet_core::matcher::SubstringClassifier;
@@ -116,13 +116,13 @@ fn clap_parses_add_with_when_categories_and_values() {
     .expect("parse cli");
 
     match cli.command {
-        Some(Command::Add {
+        Some(Command::Add(AddArgs {
             text,
             when,
             categories,
             values,
             ..
-        }) => {
+        })) => {
             assert_eq!(text, "DRZ Payment");
             assert_eq!(when.as_deref(), Some("2026-02-20"));
             assert_eq!(categories, vec!["Budget".to_string(), "Vendor".to_string()]);
@@ -566,7 +566,7 @@ fn clap_parses_list_with_repeated_sort_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { sort, .. }) => {
+        Some(Command::List(ListArgs { sort, .. })) => {
             assert_eq!(
                 sort,
                 vec!["item:desc".to_string(), "Priority:asc".to_string()]
@@ -589,7 +589,7 @@ fn clap_parses_list_with_repeated_category_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { category, .. }) => {
+        Some(Command::List(ListArgs { category, .. })) => {
             assert_eq!(
                 category,
                 vec!["Feature request".to_string(), "Ready".to_string()]
@@ -631,7 +631,7 @@ fn clap_parses_list_with_repeated_any_category_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { any_category, .. }) => {
+        Some(Command::List(ListArgs { any_category, .. })) => {
             assert_eq!(any_category, vec!["Aglet".to_string(), "NeoNV".to_string()]);
         }
         other => panic!("unexpected parse result: {other:?}"),
@@ -651,9 +651,9 @@ fn clap_parses_list_with_repeated_exclude_category_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List {
+        Some(Command::List(ListArgs {
             exclude_category, ..
-        }) => {
+        })) => {
             assert_eq!(
                 exclude_category,
                 vec!["Complete".to_string(), "Deferred".to_string()]
@@ -668,7 +668,7 @@ fn clap_parses_list_with_blocked_flag() {
     let cli = Cli::try_parse_from(["aglet", "list", "--blocked"]).expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { blocked, .. }) => assert!(blocked),
+        Some(Command::List(ListArgs { blocked, .. })) => assert!(blocked),
         other => panic!("unexpected parse result: {other:?}"),
     }
 }
@@ -678,7 +678,7 @@ fn clap_parses_list_with_not_blocked_flag() {
     let cli = Cli::try_parse_from(["aglet", "list", "--not-blocked"]).expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { not_blocked, .. }) => assert!(not_blocked),
+        Some(Command::List(ListArgs { not_blocked, .. })) => assert!(not_blocked),
         other => panic!("unexpected parse result: {other:?}"),
     }
 }
@@ -698,7 +698,7 @@ fn clap_parses_list_with_repeated_value_eq_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { value_eq, .. }) => {
+        Some(Command::List(ListArgs { value_eq, .. })) => {
             assert_eq!(
                 value_eq,
                 vec![
@@ -728,7 +728,7 @@ fn clap_parses_list_with_repeated_value_in_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { value_in, .. }) => {
+        Some(Command::List(ListArgs { value_in, .. })) => {
             assert_eq!(
                 value_in,
                 vec![
@@ -758,7 +758,7 @@ fn clap_parses_list_with_repeated_value_max_flags() {
     .expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { value_max, .. }) => {
+        Some(Command::List(ListArgs { value_max, .. })) => {
             assert_eq!(
                 value_max,
                 vec![
@@ -816,7 +816,7 @@ fn clap_parses_list_with_json_format() {
     let cli = Cli::try_parse_from(["aglet", "list", "--format", "json"]).expect("parse CLI");
 
     match cli.command {
-        Some(Command::List { format, .. }) => {
+        Some(Command::List(ListArgs { format, .. })) => {
             assert_eq!(format, OutputFormatArg::Json);
         }
         other => panic!("unexpected parse result: {other:?}"),

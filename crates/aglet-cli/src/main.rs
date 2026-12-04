@@ -24,7 +24,7 @@ use aglet_core::workflow::{
     blocked_item_ids, build_ready_queue_view, claimable_item_ids, resolve_workflow_config,
     retain_items_by_dependency_state, workflow_setup_error_message, READY_QUEUE_VIEW_NAME,
 };
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use jiff::civil::{Date, DateTime};
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -74,58 +74,27 @@ fn run() -> CliResult {
 
     // `aglet item <verb>` shares the top-level command handlers.
     match command {
-        Command::Add {
-            text,
-            note,
-            when,
-            categories,
-            values,
-        }
-        | Command::Item(ItemCommand::Add {
-            text,
-            note,
-            when,
-            categories,
-            values,
-        }) => cmd_add(&aglet, text, note, when, categories, values),
-        Command::Edit {
-            item_id,
-            text,
-            note,
-            append_note,
-            note_stdin,
-            clear_note,
-            done,
-            when,
-            clear_when,
-            recurrence,
-            clear_recurrence,
-        }
-        | Command::Item(ItemCommand::Edit {
-            item_id,
-            text,
-            note,
-            append_note,
-            note_stdin,
-            clear_note,
-            done,
-            when,
-            clear_when,
-            recurrence,
-            clear_recurrence,
-        }) => cmd_edit(
+        Command::Add(args) | Command::Item(ItemCommand::Add(args)) => cmd_add(
             &aglet,
-            item_id,
-            text,
-            note,
-            append_note,
-            note_from_stdin_flag(note_stdin)?,
-            clear_note,
-            done,
-            when,
-            clear_when,
-            recurrence,
-            clear_recurrence,
+            args.text,
+            args.note,
+            args.when,
+            args.categories,
+            args.values,
+        ),
+        Command::Edit(args) | Command::Item(ItemCommand::Edit(args)) => cmd_edit(
+            &aglet,
+            args.item_id,
+            args.text,
+            args.note,
+            args.append_note,
+            note_from_stdin_flag(args.note_stdin)?,
+            args.clear_note,
+            args.done,
+            args.when,
+            args.clear_when,
+            args.recurrence,
+            args.clear_recurrence,
         ),
         Command::Show { item_id } | Command::Item(ItemCommand::Show { item_id }) => {
             cmd_show(&store, item_id)
@@ -133,51 +102,25 @@ fn run() -> CliResult {
         Command::Claim { item_id } => cmd_claim(&aglet, &store, item_id),
         Command::Ready { sort, format } => cmd_ready(&store, sort, format),
         Command::Release { item_id } => cmd_release(&aglet, &store, item_id),
-        Command::List {
-            view,
-            category,
-            any_category,
-            exclude_category,
-            blocked,
-            not_blocked,
-            value_eq,
-            value_in,
-            value_max,
-            sort,
-            format,
-            include_done,
-            verbose,
-        }
-        | Command::Item(ItemCommand::List {
-            view,
-            category,
-            any_category,
-            exclude_category,
-            blocked,
-            not_blocked,
-            value_eq,
-            value_in,
-            value_max,
-            sort,
-            format,
-            include_done,
-            verbose,
-        }) => cmd_list(
+        Command::List(args) | Command::Item(ItemCommand::List(args)) => cmd_list(
             &store,
-            view,
+            args.view,
             ListFilters {
-                all_categories: category,
-                any_categories: any_category,
-                exclude_categories: exclude_category,
-                dependency_state_filter: dependency_state_filter_from_flags(blocked, not_blocked),
-                value_eq,
-                value_in,
-                value_max,
-                include_done,
+                all_categories: args.category,
+                any_categories: args.any_category,
+                exclude_categories: args.exclude_category,
+                dependency_state_filter: dependency_state_filter_from_flags(
+                    args.blocked,
+                    args.not_blocked,
+                ),
+                value_eq: args.value_eq,
+                value_in: args.value_in,
+                value_max: args.value_max,
+                include_done: args.include_done,
             },
-            sort,
-            format,
-            table_style_from_verbose(verbose),
+            args.sort,
+            args.format,
+            table_style_from_verbose(args.verbose),
         ),
         Command::Search {
             query,
