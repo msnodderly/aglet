@@ -1,20 +1,31 @@
 use crate::modes::confirm_delete::DeleteTarget;
 use crate::*;
 
+/// The `f` cycle of numeric formats: (decimal places, thousands separator,
+/// currency) and the status label of each.
+const NUMERIC_FORMAT_PRESETS: [((u8, bool, bool), &str); 5] = [
+    ((0, false, false), "Integer"),
+    ((1, false, false), "1 decimal place"),
+    ((2, false, false), "2 decimal places"),
+    ((2, true, false), "2dp, thousands"),
+    ((2, true, true), "Currency"),
+];
+
+/// Position of `fmt` in `NUMERIC_FORMAT_PRESETS`, if it is one.
+fn numeric_format_preset(fmt: &NumericFormat) -> Option<usize> {
+    let key = (
+        fmt.decimal_places,
+        fmt.use_thousands_separator,
+        fmt.currency_symbol.is_some(),
+    );
+    NUMERIC_FORMAT_PRESETS.iter().position(|(p, _)| *p == key)
+}
+
 /// Cycle: integer → 1dp → 2dp → 2dp+thousands → currency (2dp+thousands+$) → integer
 pub(super) fn cycle_numeric_format_preset(current: &NumericFormat) -> NumericFormat {
-    let (decimal_places, use_thousands_separator, currency) = match (
-        current.decimal_places,
-        current.use_thousands_separator,
-        current.currency_symbol.is_some(),
-    ) {
-        (0, false, false) => (1, false, false),
-        (1, false, false) => (2, false, false),
-        (2, false, false) => (2, true, false),
-        (2, true, false) => (2, true, true),
-        // Currency or any custom state → back to integer
-        _ => (0, false, false),
-    };
+    // Currency or any custom state → back to integer
+    let next = numeric_format_preset(current).map_or(0, |i| (i + 1) % NUMERIC_FORMAT_PRESETS.len());
+    let ((decimal_places, use_thousands_separator, currency), _) = NUMERIC_FORMAT_PRESETS[next];
     NumericFormat {
         decimal_places,
         currency_symbol: currency.then(|| "$".to_string()),
@@ -23,18 +34,10 @@ pub(super) fn cycle_numeric_format_preset(current: &NumericFormat) -> NumericFor
 }
 
 pub(crate) fn describe_numeric_format(fmt: &NumericFormat) -> &'static str {
-    let has_currency = fmt.currency_symbol.is_some();
-    match (
-        fmt.decimal_places,
-        fmt.use_thousands_separator,
-        has_currency,
-    ) {
-        (0, false, false) => "Integer",
-        (1, false, false) => "1 decimal place",
-        (2, false, false) => "2 decimal places",
-        (2, true, false) => "2dp, thousands",
-        (_, _, true) => "Currency",
-        _ => "Custom",
+    match numeric_format_preset(fmt) {
+        Some(index) => NUMERIC_FORMAT_PRESETS[index].1,
+        None if fmt.currency_symbol.is_some() => "Currency",
+        None => "Custom",
     }
 }
 
@@ -373,11 +376,7 @@ impl App {
 
     /// `=`: queues background classification for the selected item(s).
     fn classify_selected_items(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let item_ids: Vec<ItemId> = if self.has_selected_items() {
-            self.selected_item_ids_in_view_order()
-        } else {
-            self.selected_item_id().into_iter().collect()
-        };
+        let item_ids = self.effective_action_item_ids();
         if item_ids.is_empty() {
             self.status = "No item selected to classify".to_string();
             return Ok(());
@@ -512,24 +511,17 @@ impl App {
         self.apply_done_toggle_action(aglet, item_id, was_done, origin, &[])
     }
 
-    fn loaded_item(&self, item_id: ItemId) -> Option<&Item> {
-        self.all_items.iter().find(|item| item.id == item_id)
-    }
-
     fn item_has_actionable_assignment(&self, item: &Item) -> bool {
-        item.assignments.keys().any(|category_id| {
-            self.categories
-                .iter()
-                .find(|category| category.id == *category_id)
-                .is_some_and(|category| category.is_actionable)
-        })
+        item.assignments
+            .keys()
+            .any(|id| self.category_by_id(*id).is_some_and(|c| c.is_actionable))
     }
 
     /// A batch marks done unless every item is already done.
     fn batch_marks_done(&self, item_ids: &[ItemId]) -> bool {
         !item_ids
             .iter()
-            .all(|item_id| self.loaded_item(*item_id).is_some_and(|item| item.is_done))
+            .all(|item_id| self.item_by_id(*item_id).is_some_and(|item| item.is_done))
     }
 
     pub(crate) fn batch_toggle_selected_items_done(
@@ -547,7 +539,7 @@ impl App {
             // Count blockers among the items that would actually be marked done.
             let blocked_counts: Vec<usize> = action_item_ids
                 .iter()
-                .filter_map(|item_id| self.loaded_item(*item_id))
+                .filter_map(|item_id| self.item_by_id(*item_id))
                 .filter(|item| !item.is_done && self.item_has_actionable_assignment(item))
                 .map(|item| self.blocked_item_ids(item.id).len())
                 .filter(|count| *count > 0)
@@ -595,7 +587,7 @@ impl App {
         let mut toggled_ids: Vec<ItemId> = Vec::new();
 
         for item_id in item_ids {
-            let error = match self.loaded_item(*item_id) {
+            let error = match self.item_by_id(*item_id) {
                 None => Some(format!("item {} is no longer available", item_id)),
                 Some(item) if item.is_done == mark_done => {
                     skipped += 1;
@@ -732,7 +724,6 @@ impl App {
             self.status = "No column selected".to_string();
             return None;
         };
-        section.columns.get(column_index)?;
         Some((view, section_index, column_index))
     }
 
@@ -742,9 +733,7 @@ impl App {
         };
         let column = &mut view.sections[section_index].columns[column_index];
         let is_numeric = self
-            .categories
-            .iter()
-            .find(|c| c.id == column.heading)
+            .category_by_id(column.heading)
             .is_some_and(|c| c.value_kind == CategoryValueKind::Numeric);
         if !is_numeric {
             self.status = "Summary functions only apply to numeric columns".to_string();
@@ -763,7 +752,7 @@ impl App {
             return Ok(());
         };
         let heading = view.sections[section_index].columns[column_index].heading;
-        let Some(category) = self.categories.iter().find(|c| c.id == heading) else {
+        let Some(category) = self.category_by_id(heading) else {
             return Ok(());
         };
         if category.value_kind != CategoryValueKind::Numeric {
@@ -786,10 +775,8 @@ impl App {
     fn save_view_keeping_selection(&mut self, aglet: &Aglet<'_>, view: &View) -> TuiResult<()> {
         let selected_slot_index = self.slot_index;
         let selected_item_id = self.selected_item_id();
-        aglet.store().update_view(view)?;
-        self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view.name);
-        self.slot_index = selected_slot_index.min(self.slots.len().saturating_sub(1));
+        self.save_and_reselect(aglet, Some(view), None)?;
+        self.restore_slot_index(selected_slot_index);
         if let Some(item_id) = selected_item_id {
             self.set_item_selection_by_id(item_id);
         }
@@ -875,10 +862,7 @@ impl App {
         let (window_start, window_end) =
             aglet_core::query::compute_datebook_window(config, jiff::Zoned::now().date());
 
-        aglet.store().update_view(&view)?;
-        self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view.name);
-
+        self.save_and_reselect(aglet, Some(&view), None)?;
         self.status = match offset {
             // Bucket offsets have no simple relative phrase; report the
             // visible range instead.
@@ -910,26 +894,21 @@ impl App {
         }
         let labels: Vec<String> = sort_keys
             .iter()
-            .map(|key| self.sort_key_label(key))
+            .map(|key| {
+                let column = match key.column {
+                    SlotSortColumn::ItemText => "Item".to_string(),
+                    SlotSortColumn::SectionColumn { heading, .. } => self
+                        .category_by_id(heading)
+                        .map_or_else(|| heading.to_string(), |c| c.name.clone()),
+                };
+                let direction = match key.direction {
+                    SortDirection::Asc => "asc",
+                    SortDirection::Desc => "desc",
+                };
+                format!("{column} {direction}")
+            })
             .collect();
         format!("{prefix}: {}", labels.join(" then "))
-    }
-
-    fn sort_key_label(&self, key: &SlotSortKey) -> String {
-        let direction_label = match key.direction {
-            SortDirection::Asc => "asc",
-            SortDirection::Desc => "desc",
-        };
-        let column_label = match key.column {
-            SlotSortColumn::ItemText => "Item".to_string(),
-            SlotSortColumn::SectionColumn { heading, .. } => self
-                .categories
-                .iter()
-                .find(|category| category.id == heading)
-                .map(|category| category.name.clone())
-                .unwrap_or_else(|| heading.to_string()),
-        };
-        format!("{column_label} {direction_label}")
     }
 
     pub(crate) fn handle_normal_key_event(

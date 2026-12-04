@@ -9,6 +9,32 @@ fn pane_style(focused: bool) -> Style {
     }
 }
 
+/// Wizard pane titled `"Title *"` with a yellow border while focused.
+fn pane(title: &str, focused: bool) -> Block<'static> {
+    let title = if focused {
+        format!("{title} *")
+    } else {
+        title.to_string()
+    };
+    Block::bordered()
+        .title(title)
+        .border_style(pane_style(focused))
+}
+
+/// Wizard rows: source line (`source_rows` tall), actions, target query,
+/// target matches, preview, help.
+fn wizard_rows(area: Rect, source_rows: u16) -> std::rc::Rc<[Rect]> {
+    Layout::vertical([
+        Constraint::Length(source_rows),
+        Constraint::Length(7),
+        Constraint::Length(3),
+        Constraint::Min(5),
+        Constraint::Length(4),
+        Constraint::Length(2),
+    ])
+    .split(inner_area(area))
+}
+
 impl App {
     pub(crate) fn render_link_wizard(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
         frame.render_widget(Clear, area);
@@ -27,15 +53,7 @@ impl App {
         let selected_target_id = self.link_wizard_selected_target_id();
         let target_focused = state.focus == LinkWizardFocus::Target;
 
-        let rows = Layout::vertical([
-            Constraint::Length(1), // source line
-            Constraint::Length(7), // actions
-            Constraint::Length(3), // target query
-            Constraint::Min(5),    // target matches
-            Constraint::Length(4), // preview
-            Constraint::Length(2), // help
-        ])
-        .split(inner_area(area));
+        let rows = wizard_rows(area, 1);
 
         // Plain source line — a 2-row bordered box clipped its own content
         // and rendered as an empty rectangle (UX audit P3-3).
@@ -67,23 +85,13 @@ impl App {
                 ))
             })
             .collect();
-        let scope_focused = state.focus == LinkWizardFocus::ScopeAction;
-        let action_block = Block::bordered()
-            .title(if scope_focused {
-                "Relationship *"
-            } else {
-                "Relationship"
-            })
-            .border_style(pane_style(scope_focused));
+        let action_block = pane("Relationship", state.focus == LinkWizardFocus::ScopeAction);
         frame.render_widget(List::new(action_items).block(action_block), rows[1]);
 
-        let target_block = Block::bordered()
-            .title(if target_focused { "Target *" } else { "Target" })
-            .border_style(if !target_focused && !action.requires_target() {
-                fg(Color::DarkGray)
-            } else {
-                pane_style(target_focused)
-            });
+        let mut target_block = pane("Target", target_focused);
+        if !target_focused && !action.requires_target() {
+            target_block = target_block.border_style(fg(Color::DarkGray));
+        }
         let target_text = if action.requires_target() {
             format!("Search> {}", state.target_filter.text())
         } else {
@@ -99,9 +107,7 @@ impl App {
                 .iter()
                 .map(|item_id| {
                     let label = self
-                        .all_items
-                        .iter()
-                        .find(|item| item.id == *item_id)
+                        .item_by_id(*item_id)
                         .map(|item| {
                             // Board glyph vocabulary, not debug-style "open |".
                             let glyph = if item.is_done { '\u{2713}' } else { ' ' };
@@ -134,8 +140,7 @@ impl App {
             );
         }
 
-        let target =
-            selected_target_id.and_then(|id| self.all_items.iter().find(|item| item.id == id));
+        let target = selected_target_id.and_then(|id| self.item_by_id(id));
         let (first, second) = match (action, target) {
             (LinkWizardAction::ClearDependencies, _) => (
                 if source_count > 1 {
@@ -202,13 +207,9 @@ impl App {
             Line::from(second),
             Line::from(""),
         ];
-        let confirm_focused = state.focus == LinkWizardFocus::Confirm;
         frame.render_widget(
-            Paragraph::new(preview_lines).block(
-                Block::bordered()
-                    .title(if confirm_focused { "Apply *" } else { "Apply" })
-                    .border_style(pane_style(confirm_focused)),
-            ),
+            Paragraph::new(preview_lines)
+                .block(pane("Apply", state.focus == LinkWizardFocus::Confirm)),
             rows[4],
         );
 
@@ -230,15 +231,9 @@ impl App {
             return None;
         }
 
-        let rows = Layout::vertical([
-            Constraint::Length(2), // anchor
-            Constraint::Length(7), // actions
-            Constraint::Length(3), // target query
-            Constraint::Min(5),    // target matches
-            Constraint::Length(4), // preview
-            Constraint::Length(2), // help
-        ])
-        .split(inner_area(area));
+        // Two source rows here, one in the render: the cursor sits one row
+        // below the query box's text row. Kept as is.
+        let rows = wizard_rows(area, 2);
         Some(boxed_input_cursor(
             rows[2],
             "Search> ",

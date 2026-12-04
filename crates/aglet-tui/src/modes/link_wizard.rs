@@ -45,9 +45,7 @@ impl App {
 
     /// Board label of a loaded item, or its id when it is not loaded.
     pub(crate) fn link_item_label(&self, item_id: ItemId) -> String {
-        self.all_items
-            .iter()
-            .find(|item| item.id == item_id)
+        self.item_by_id(item_id)
             .map(board_item_label)
             .unwrap_or_else(|| item_id.to_string())
     }
