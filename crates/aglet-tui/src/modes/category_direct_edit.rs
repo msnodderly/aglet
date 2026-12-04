@@ -245,10 +245,14 @@ impl App {
         self.collect_assigned_child_categories_for_parent(item, meta.parent_id)
     }
 
+    /// The parent category of the board column under the cursor.
+    fn current_column_parent(&self) -> Option<&Category> {
+        let meta = self.current_category_direct_edit_column_meta()?;
+        self.categories.iter().find(|c| c.id == meta.parent_id)
+    }
+
     pub(crate) fn current_column_parent_is_exclusive(&self) -> bool {
-        self.current_category_direct_edit_column_meta()
-            .and_then(|meta| self.categories.iter().find(|c| c.id == meta.parent_id))
-            .is_some_and(|c| c.is_exclusive)
+        self.current_column_parent().is_some_and(|c| c.is_exclusive)
     }
 
     pub(crate) fn category_direct_edit_add_blank_row_guarded(&mut self) -> bool {
@@ -314,8 +318,7 @@ impl App {
     }
 
     pub(crate) fn get_current_column_child_ids(&self) -> Vec<CategoryId> {
-        self.current_category_direct_edit_column_meta()
-            .and_then(|meta| self.categories.iter().find(|c| c.id == meta.parent_id))
+        self.current_column_parent()
             .map(|c| c.children.clone())
             .unwrap_or_default()
     }
@@ -398,19 +401,7 @@ impl App {
         else {
             return Ok(());
         };
-        let child_parent_id = self.current_view().and_then(|view| {
-            let section = match self.current_slot()?.context {
-                SlotContext::Section { section_index }
-                | SlotContext::GeneratedSection { section_index, .. } => {
-                    view.sections.get(section_index)
-                }
-                SlotContext::Unmatched => None,
-            }?;
-            let section_column_index =
-                Self::board_column_to_section_column_index(section, self.column_index)?;
-            Some(section.columns.get(section_column_index)?.heading)
-        });
-        let Some(parent_id) = child_parent_id else {
+        let Some(parent_id) = self.current_column_parent().map(|c| c.id) else {
             self.set_direct_edit_create_confirm_name(None);
             return Ok(());
         };

@@ -1,3 +1,4 @@
+use super::confirm_delete::plural;
 use crate::*;
 
 impl App {
@@ -13,17 +14,9 @@ impl App {
             .iter()
             .filter(|item| !item.suggestions.is_empty())
             .map(|item| SuggestionReviewItem {
-                item_text: item.item_text.clone(),
-                note_excerpt: item.note_excerpt.clone(),
-                current_assignments: item.current_assignments.clone(),
-                suggestions: item
-                    .suggestions
-                    .iter()
-                    .map(|s| ReviewSuggestion {
-                        suggestion: s.clone(),
-                        accepted: true, // default to accept in bulk triage
-                    })
-                    .collect(),
+                // Bulk triage defaults every suggestion to accept.
+                accepted: vec![true; item.suggestions.len()],
+                review: item.clone(),
             })
             .collect();
 
@@ -79,15 +72,15 @@ impl App {
             return Ok(());
         };
         let mut accepted = 0usize;
-        for review in &item.suggestions {
-            if review.accepted {
-                aglet.accept_classification_suggestion(review.suggestion.id)?;
+        for (suggestion, &accept) in item.review.suggestions.iter().zip(&item.accepted) {
+            if accept {
+                aglet.accept_classification_suggestion(suggestion.id)?;
                 accepted += 1;
             } else {
-                aglet.reject_classification_suggestion(review.suggestion.id)?;
+                aglet.reject_classification_suggestion(suggestion.id)?;
             }
         }
-        let rejected = item.suggestions.len() - accepted;
+        let rejected = item.accepted.len() - accepted;
 
         state.resolved_count += accepted + rejected;
         state.resolved_items += 1;
@@ -101,7 +94,6 @@ impl App {
         }
 
         self.refresh(aglet.store())?;
-        let plural = |count: usize| if count == 1 { "" } else { "s" };
         if remaining == 0 {
             self.classification.suggestion_review = None;
             self.mode = Mode::Normal;

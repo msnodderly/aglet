@@ -6,6 +6,22 @@ enum ItemAssignEnterResolution {
     WouldCreate(String),
 }
 
+/// Moves `current` by `delta` among the navigable section rows (view
+/// headings are skipped), wrapping.
+fn next_section_row(rows: &[ViewAssignRow], current: usize, delta: i32) -> usize {
+    let navigable: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r, ViewAssignRow::SectionRow { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    if navigable.is_empty() {
+        return current;
+    }
+    let pos = navigable.iter().position(|&i| i == current).unwrap_or(0);
+    navigable[next_index(pos, navigable.len(), delta)]
+}
+
 impl App {
     /// Resolves the assign-input Enter without side effects: existing exact
     /// match, unique visible match, or "would create" (the create itself is
@@ -226,20 +242,21 @@ impl App {
         if code != KeyCode::Enter {
             self.item_assign_create_confirm = None;
         }
-        // Route to view/section pane handler when that pane is active.
-        if self.item_assign_pane == ItemAssignPane::ViewSection {
-            return self.handle_item_assign_view_key(key, aglet);
-        }
+        let in_views = self.item_assign_pane == ItemAssignPane::ViewSection;
 
         match code {
             KeyCode::Tab | KeyCode::BackTab => {
-                self.item_assign_pane = ItemAssignPane::ViewSection;
-                // Advance past any leading ViewHeader rows.
-                self.item_assign_view_row_index = self
-                    .view_assign_rows
-                    .iter()
-                    .position(|r| matches!(r, ViewAssignRow::SectionRow { .. }))
-                    .unwrap_or(0);
+                if in_views {
+                    self.item_assign_pane = ItemAssignPane::Categories;
+                } else {
+                    self.item_assign_pane = ItemAssignPane::ViewSection;
+                    // Advance past any leading ViewHeader rows.
+                    self.item_assign_view_row_index = self
+                        .view_assign_rows
+                        .iter()
+                        .position(|r| matches!(r, ViewAssignRow::SectionRow { .. }))
+                        .unwrap_or(0);
+                }
                 self.item_assign_preview = AssignmentPreview::default();
                 self.compute_assignment_preview(aglet);
             }
@@ -252,6 +269,15 @@ impl App {
                 } else {
                     -1
                 };
+                if in_views {
+                    self.item_assign_view_row_index = next_section_row(
+                        &self.view_assign_rows,
+                        self.item_assign_view_row_index,
+                        delta,
+                    );
+                    self.compute_assignment_preview(aglet);
+                    return Ok(false);
+                }
                 let visible_len = self.item_assign_visible_category_row_indices().len();
                 if visible_len > 0 {
                     let current_visible_index =
@@ -264,7 +290,12 @@ impl App {
                     self.compute_assignment_preview(aglet);
                 }
             }
-            KeyCode::Char('n' | '/') => {
+            // Space places the items in the selected section (or the view's
+            // unmatched slot); `r` removes them from the view.
+            KeyCode::Char(' ' | 'r') if in_views => {
+                self.place_item_assign_view_row(code == KeyCode::Char('r'), aglet)?;
+            }
+            KeyCode::Char('n' | '/') if !in_views => {
                 // `n` starts a fresh name; `/` keeps any existing filter text
                 // so returning to search refines it.
                 self.mode = Mode::ItemAssignInput;
@@ -404,24 +435,20 @@ impl App {
                         });
                 }
             }
-            KeyCode::Enter => {
-                if !self.input.trimmed().is_empty() {
-                    self.apply_item_assign_category_by_name(
-                        aglet,
-                        Mode::ItemAssignPicker,
-                        "Category name entry canceled (empty)",
-                    )?;
-                    // An armed create confirm keeps the session open for the
-                    // confirming second Enter.
-                    if self.mode == Mode::ItemAssignPicker
-                        && self.item_assign_create_confirm.is_none()
-                    {
-                        self.close_item_assign_session(self.status.clone());
-                    }
-                    return Ok(false);
+            KeyCode::Enter if !in_views && !self.input.trimmed().is_empty() => {
+                self.apply_item_assign_category_by_name(
+                    aglet,
+                    Mode::ItemAssignPicker,
+                    "Category name entry canceled (empty)",
+                )?;
+                // An armed create confirm keeps the session open for the
+                // confirming second Enter.
+                if self.mode == Mode::ItemAssignPicker && self.item_assign_create_confirm.is_none()
+                {
+                    self.close_item_assign_session(self.status.clone());
                 }
-                self.apply_and_close_item_assign(aglet, Self::handle_item_assign_category_key)?;
             }
+            KeyCode::Enter => self.apply_and_close_item_assign(aglet)?,
             _ => {}
         }
 
@@ -431,13 +458,9 @@ impl App {
     /// Enter in the picker: close if something was already applied this
     /// session; otherwise apply the row under the cursor (as Space), then
     /// close unless that opened another mode.
-    fn apply_and_close_item_assign(
-        &mut self,
-        aglet: &Aglet<'_>,
-        apply: fn(&mut Self, KeyEvent, &Aglet<'_>) -> TuiResult<bool>,
-    ) -> TuiResult<()> {
+    fn apply_and_close_item_assign(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
         if !self.item_assign_dirty {
-            apply(self, KeyCode::Char(' ').into(), aglet)?;
+            self.handle_item_assign_category_key(KeyCode::Char(' ').into(), aglet)?;
             if self.mode != Mode::ItemAssignPicker {
                 return Ok(());
             }
@@ -446,144 +469,91 @@ impl App {
         Ok(())
     }
 
-    /// Handle key input when the View/Section pane is active inside the assign panel.
-    fn handle_item_assign_view_key(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<bool> {
-        let code = key.code;
-        // Helper: advance view_row_index by `delta`, skipping ViewHeader rows.
-        fn next_section_row(rows: &[ViewAssignRow], current: usize, delta: i32) -> usize {
-            let navigable: Vec<usize> = rows
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| matches!(r, ViewAssignRow::SectionRow { .. }))
-                .map(|(i, _)| i)
-                .collect();
-            if navigable.is_empty() {
-                return current;
+    /// Space/`r` in the View/Section pane: places the items in the selected
+    /// section (or the view's unmatched slot), or with `remove` takes them
+    /// out of the view.
+    fn place_item_assign_view_row(&mut self, remove: bool, aglet: &Aglet<'_>) -> TuiResult<()> {
+        let Some(ViewAssignRow::SectionRow {
+            view_idx,
+            section_idx,
+            ..
+        }) = self
+            .view_assign_rows
+            .get(self.item_assign_view_row_index)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let Some(view) = self.views.get(view_idx).cloned() else {
+            return Ok(());
+        };
+        let to_section = section_idx.and_then(|si| view.sections.get(si));
+        let action_ids = self.effective_action_item_ids();
+        if !remove && action_ids.is_empty() {
+            return Ok(());
+        }
+        let Some(focused_item_id) = self
+            .item_assign_anchor_id()
+            .or_else(|| self.selected_item_id())
+        else {
+            return Ok(());
+        };
+        let reference_date = jiff::Zoned::now().date();
+        let result = resolve_view(&view, &self.all_items, &self.categories, reference_date);
+
+        let mut changed = 0usize;
+        let mut first_error: Option<String> = None;
+        for &item_id in &action_ids {
+            let placement = Self::item_membership_in_view_result(item_id, &result);
+            // `None` when the item needs no change.
+            let outcome = match (placement, section_idx) {
+                (None, _) if remove => None,
+                _ if remove => Some(aglet.remove_item_from_view(item_id, &view).map(|_| ())),
+                (Some(Some(from)), Some(to)) if from == to => None,
+                (Some(Some(from)), Some(_)) => Some(
+                    aglet
+                        .move_item_between_sections(
+                            item_id,
+                            &view,
+                            &view.sections[from],
+                            to_section.unwrap(),
+                        )
+                        .map(|_| ()),
+                ),
+                (Some(Some(from)), None) => Some(
+                    aglet
+                        .remove_item_from_section(item_id, &view, &view.sections[from])
+                        .map(|_| ()),
+                ),
+                (Some(None), None) => None,
+                (_, Some(_)) => Some(
+                    aglet
+                        .insert_item_in_section(item_id, &view, to_section.unwrap())
+                        .map(|_| ()),
+                ),
+                (None, None) => Some(aglet.insert_item_in_unmatched(item_id, &view).map(|_| ())),
+            };
+            match outcome {
+                Some(Ok(())) => changed += 1,
+                Some(Err(err)) => {
+                    first_error.get_or_insert_with(|| err.to_string());
+                }
+                None => {}
             }
-            let pos = navigable.iter().position(|&i| i == current).unwrap_or(0);
-            let next_pos = next_index(pos, navigable.len(), delta);
-            navigable[next_pos]
         }
 
-        match code {
-            KeyCode::Tab | KeyCode::BackTab => {
-                // Switch back to Categories pane.
-                self.item_assign_pane = ItemAssignPane::Categories;
-                self.item_assign_preview = AssignmentPreview::default();
-                self.compute_assignment_preview(aglet);
-            }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-                let delta = if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
-                    1
-                } else {
-                    -1
-                };
-                self.item_assign_view_row_index = next_section_row(
-                    &self.view_assign_rows,
-                    self.item_assign_view_row_index,
-                    delta,
-                );
-                self.compute_assignment_preview(aglet);
-            }
-            // Space places the items in the selected section (or the view's
-            // unmatched slot); `r` removes them from the view.
-            KeyCode::Char(' ' | 'r') => {
-                let remove = code == KeyCode::Char('r');
-                let Some(ViewAssignRow::SectionRow {
-                    view_idx,
-                    section_idx,
-                    ..
-                }) = self
-                    .view_assign_rows
-                    .get(self.item_assign_view_row_index)
-                    .cloned()
-                else {
-                    return Ok(false);
-                };
-                let Some(view) = self.views.get(view_idx).cloned() else {
-                    return Ok(false);
-                };
-                let to_section = section_idx.and_then(|si| view.sections.get(si));
-                let action_ids = self.effective_action_item_ids();
-                if !remove && action_ids.is_empty() {
-                    return Ok(false);
-                }
-                let Some(focused_item_id) = self
-                    .item_assign_anchor_id()
-                    .or_else(|| self.selected_item_id())
-                else {
-                    return Ok(false);
-                };
-                let reference_date = jiff::Zoned::now().date();
-                let result = resolve_view(&view, &self.all_items, &self.categories, reference_date);
-
-                let mut changed = 0usize;
-                let mut first_error: Option<String> = None;
-                for &item_id in &action_ids {
-                    let placement = Self::item_membership_in_view_result(item_id, &result);
-                    // `None` when the item needs no change.
-                    let outcome = match (placement, section_idx) {
-                        (None, _) if remove => None,
-                        _ if remove => {
-                            Some(aglet.remove_item_from_view(item_id, &view).map(|_| ()))
-                        }
-                        (Some(Some(from)), Some(to)) if from == to => None,
-                        (Some(Some(from)), Some(_)) => Some(
-                            aglet
-                                .move_item_between_sections(
-                                    item_id,
-                                    &view,
-                                    &view.sections[from],
-                                    to_section.unwrap(),
-                                )
-                                .map(|_| ()),
-                        ),
-                        (Some(Some(from)), None) => Some(
-                            aglet
-                                .remove_item_from_section(item_id, &view, &view.sections[from])
-                                .map(|_| ()),
-                        ),
-                        (Some(None), None) => None,
-                        (_, Some(_)) => Some(
-                            aglet
-                                .insert_item_in_section(item_id, &view, to_section.unwrap())
-                                .map(|_| ()),
-                        ),
-                        (None, None) => {
-                            Some(aglet.insert_item_in_unmatched(item_id, &view).map(|_| ()))
-                        }
-                    };
-                    match outcome {
-                        Some(Ok(())) => changed += 1,
-                        Some(Err(err)) => {
-                            first_error.get_or_insert_with(|| err.to_string());
-                        }
-                        None => {}
-                    }
-                }
-
-                self.refresh(aglet.store())?;
-                self.set_item_selection_by_id(focused_item_id);
-                self.view_assign_rows = build_view_assign_rows(&self.views);
-                self.item_assign_dirty = true;
-                self.compute_assignment_preview(aglet);
-                self.status = match (first_error, remove) {
-                    (None, false) => format!("Moved {changed} item(s) to section"),
-                    (None, true) => format!("Removed {changed} item(s) from view"),
-                    (Some(err), false) => format!("Partial move ({changed} ok): {err}"),
-                    (Some(err), true) => format!("Partial remove ({changed} ok): {err}"),
-                };
-            }
-            KeyCode::Enter => {
-                self.apply_and_close_item_assign(aglet, Self::handle_item_assign_view_key)?;
-            }
-            KeyCode::Esc => {
-                self.close_item_assign_session("Assign canceled");
-            }
-            _ => {}
-        }
-
-        Ok(false)
+        self.refresh(aglet.store())?;
+        self.set_item_selection_by_id(focused_item_id);
+        self.view_assign_rows = build_view_assign_rows(&self.views);
+        self.item_assign_dirty = true;
+        self.compute_assignment_preview(aglet);
+        self.status = match (first_error, remove) {
+            (None, false) => format!("Moved {changed} item(s) to section"),
+            (None, true) => format!("Removed {changed} item(s) from view"),
+            (Some(err), false) => format!("Partial move ({changed} ok): {err}"),
+            (Some(err), true) => format!("Partial remove ({changed} ok): {err}"),
+        };
+        Ok(())
     }
 
     pub(crate) fn handle_item_assign_category_input_key(

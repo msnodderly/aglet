@@ -350,7 +350,8 @@ impl App {
 
         if kind == InputPanelKind::EditItem && panel.details_popup_open {
             let last_line = self
-                .input_panel_edit_details_line_count(panel)
+                .input_panel_edit_details_lines(panel)
+                .len()
                 .saturating_sub(1);
             let panel = self
                 .input_panel
@@ -469,10 +470,9 @@ impl App {
             }
             InputPanelAction::ToggleCategory => self.toggle_input_panel_category_at_cursor(),
             InputPanelAction::MoveCategoryCursor(delta) => {
-                let len = self.input_panel_category_total_len() as i64;
+                let len = self.input_panel_category_total_len();
                 if let Some(panel) = self.input_panel.as_mut().filter(|_| len > 0) {
-                    let next = (panel.category_cursor as i64 + delta as i64).rem_euclid(len);
-                    panel.category_cursor = next as usize;
+                    panel.category_cursor = next_index(panel.category_cursor, len, delta);
                 }
             }
             InputPanelAction::Handled => {
@@ -566,18 +566,38 @@ impl App {
         );
     }
 
-    /// Appends the classification follow-up for a just-saved item to `status`.
-    fn with_classification_feedback(
+    /// Parses the panel's When buffer. The rule from recalculation (Tab/Enter)
+    /// wins over the re-parsed one, which covers a direct save (capital S).
+    fn parse_input_panel_when(
+        panel: &input_panel::InputPanel,
+    ) -> TuiResult<Option<(DateTime, Option<RecurrenceRule>)>> {
+        let parsed = Self::parse_when_datetime_input(panel.when_buffer.trimmed())?;
+        Ok(parsed.map(|(dt, rule)| (dt, panel.parsed_recurrence_rule.clone().or(rule))))
+    }
+
+    /// Closes a saved Add/Edit Item panel: records `undo`, reloads, selects
+    /// the item, shows `status` with the classification follow-up appended,
+    /// and submits background classification (Ollama) if enabled.
+    fn finish_item_panel_save(
         &mut self,
-        status: String,
+        aglet: &Aglet<'_>,
         item_id: ItemId,
+        undo: UndoEntry,
+        status: String,
         result: &aglet_core::engine::ProcessItemResult,
-    ) -> String {
-        match self.classification_feedback_for_saved_item(item_id, result) {
+    ) -> TuiResult<()> {
+        self.push_undo(undo);
+        self.refresh(aglet.store())?;
+        self.set_item_selection_by_id(item_id);
+        self.input_panel = None;
+        self.mode = Mode::Normal;
+        self.status = match self.classification_feedback_for_saved_item(item_id, result) {
             Some((suffix, true)) => format!("{status} | {suffix}. Press C to review."),
             Some((suffix, false)) => format!("{status} | {suffix}."),
             None => status,
-        }
+        };
+        let _ = self.submit_background_classification(aglet, item_id);
+        Ok(())
     }
 
     /// Save an InputPanel(AddItem) to the store.
@@ -604,13 +624,11 @@ impl App {
 
         // Parse and apply when-date + recurrence from panel buffer.
         let mut when_parse_error = None;
-        match Self::parse_when_datetime_input(&when_text) {
-            Ok(Some((dt, parsed_rule))) => {
+        match Self::parse_input_panel_when(panel) {
+            Ok(Some((dt, rule))) => {
                 aglet.set_item_when_date(item.id, Some(dt), origin())?;
-                // Prefer rule from recalculate (Tab/Enter) over re-parse,
-                // but fall back to re-parse for direct-save (capital S).
-                if let Some(rule) = panel.parsed_recurrence_rule.clone().or(parsed_rule) {
-                    aglet.set_item_recurrence_rule(item.id, Some(rule))?;
+                if rule.is_some() {
+                    aglet.set_item_recurrence_rule(item.id, rule)?;
                 }
             }
             Ok(None) => {}
@@ -626,12 +644,6 @@ impl App {
             loaded.modified_at = Timestamp::now();
             let note_update_result = aglet
                 .update_item_with(&loaded, SaveOptions::on(reference_date).without_semantic())?;
-            process_result
-                .new_assignments
-                .extend(note_update_result.new_assignments);
-            process_result
-                .deferred_removals
-                .extend(note_update_result.deferred_removals);
             process_result.semantic_candidates_seen += note_update_result.semantic_candidates_seen;
             process_result.semantic_candidates_queued_review +=
                 note_update_result.semantic_candidates_queued_review;
@@ -683,12 +695,6 @@ impl App {
             .collect();
         let unknown_hashtags = unknown_hashtag_tokens(&text, &category_names);
         let created = aglet.store().get_item(item.id)?;
-
-        self.push_undo(UndoEntry::ItemCreated { item_id: item.id });
-        self.refresh(aglet.store())?;
-        self.set_item_selection_by_id(item.id);
-        self.input_panel = None;
-        self.mode = Mode::Normal;
         let mut status =
             add_capture_status_message(created.when_date, &when_text, &unknown_hashtags);
         if let Some(when_error) = when_parse_error {
@@ -700,10 +706,8 @@ impl App {
                 auto_assigned_names.join(", ")
             );
         }
-        self.status = self.with_classification_feedback(status, item.id, &process_result);
-        // Submit background classification (Ollama) if enabled.
-        let _ = self.submit_background_classification(aglet, item.id);
-        Ok(())
+        let undo = UndoEntry::ItemCreated { item_id: item.id };
+        self.finish_item_panel_save(aglet, item.id, undo, status, &process_result)
     }
 
     /// Save an InputPanel(EditItem) to the store (text, note, when, suggestion decisions).
@@ -748,15 +752,10 @@ impl App {
             return Ok(());
         }
 
-        let panel_recurrence_rule = panel.parsed_recurrence_rule.clone();
         // Validate when-date input before making any changes.
         let (parsed_when, recurrence_rule) = if when_changed {
-            match Self::parse_when_datetime_input(&when_text) {
-                // Prefer rule from recalculate (Tab/Enter) over re-parse,
-                // but fall back to re-parse for direct-save (capital S).
-                Ok(Some((dt, parsed_rule))) => {
-                    (Some(Some(dt)), panel_recurrence_rule.or(parsed_rule))
-                }
+            match Self::parse_input_panel_when(panel) {
+                Ok(Some((dt, rule))) => (Some(Some(dt)), rule),
                 // Empty input clears the when date and recurrence.
                 Ok(None) => (Some(None), None),
                 Err(e) => {
@@ -768,7 +767,7 @@ impl App {
             // When text unchanged, but recurrence may have been set via
             // recalculate_input_panel_when (e.g., "every monday" normalized to
             // the same date the item already had).
-            (None, panel_recurrence_rule)
+            (None, panel.parsed_recurrence_rule.clone())
         };
 
         // Update text and note.
@@ -822,15 +821,6 @@ impl App {
             let _ = aglet.assign_item_numeric_manual(item_id, *category_id, *value, origin());
         }
 
-        self.push_undo(UndoEntry::ItemEdited {
-            item_id,
-            old_text: undo_old_text,
-            old_note: undo_old_note,
-        });
-        self.refresh(aglet.store())?;
-        self.set_item_selection_by_id(item_id);
-        self.input_panel = None;
-        self.mode = Mode::Normal;
         let mut status = "Item updated".to_string();
         let category_counts: Vec<String> = [("+", &categories_added), ("-", &categories_removed)]
             .into_iter()
@@ -852,10 +842,12 @@ impl App {
                 "{status} ({suggestion_accepted} accepted, {suggestion_rejected} rejected)"
             );
         }
-        self.status = self.with_classification_feedback(status, item_id, &process_result);
-        // Submit background classification (Ollama) if enabled.
-        let _ = self.submit_background_classification(aglet, item_id);
-        Ok(())
+        let undo = UndoEntry::ItemEdited {
+            item_id,
+            old_text: undo_old_text,
+            old_note: undo_old_note,
+        };
+        self.finish_item_panel_save(aglet, item_id, undo, status, &process_result)
     }
 
     /// Returns the mode to return to when a NameInput panel is canceled or completed.
@@ -968,19 +960,16 @@ impl App {
                     self.status = format!("View \"{name}\" already exists");
                     return Ok(());
                 }
-                self.input_panel = None;
-                self.name_input_context = None;
+                let mode = Mode::ViewPicker {
+                    index: picker_index,
+                };
+                self.finish_name_input(mode, String::new());
                 match aglet.store().clone_view(view_id, name.clone()) {
                     Ok(_cloned) => {
                         let status = format!("Cloned view as '{name}'");
                         self.reopen_view_picker_at(aglet, &name, status)?;
                     }
-                    Err(err) => {
-                        self.mode = Mode::ViewPicker {
-                            index: picker_index,
-                        };
-                        self.status = format!("Clone failed: {err}");
-                    }
+                    Err(err) => self.status = format!("Clone failed: {err}"),
                 }
             }
             Some(ViewRename {
@@ -988,11 +977,10 @@ impl App {
                 picker_index,
             }) => {
                 let name = input_text;
-                self.input_panel = None;
-                self.name_input_context = None;
-                self.mode = Mode::ViewPicker {
+                let mode = Mode::ViewPicker {
                     index: picker_index,
                 };
+                self.finish_name_input(mode, String::new());
                 let Some(mut view) = self.views.iter().find(|v| v.id == view_id).cloned() else {
                     self.status = "View rename failed: selected view not found".to_string();
                     return Ok(());
@@ -1039,7 +1027,7 @@ impl App {
                     .find(|i| i.id == target.item_id)
                     .and_then(|i| i.assignments.get(&target.category_id))
                     .and_then(|a| a.numeric_value);
-                match aglet.assign_item_numeric_manual(
+                let status = match aglet.assign_item_numeric_manual(
                     target.item_id,
                     target.category_id,
                     decimal_value,
@@ -1052,13 +1040,11 @@ impl App {
                             old_value,
                         });
                         self.refresh(aglet.store())?;
-                        let status = format!("Set value to {}", decimal_value.normalize());
-                        self.finish_name_input(Mode::Normal, status);
+                        format!("Set value to {}", decimal_value.normalize())
                     }
-                    Err(err) => {
-                        self.finish_name_input(Mode::Normal, format!("Numeric save failed: {err}"))
-                    }
-                }
+                    Err(err) => format!("Numeric save failed: {err}"),
+                };
+                self.finish_name_input(Mode::Normal, status);
             }
             Some(WhenDateEdit) => {
                 let Some(target) = self.when_edit_target.take() else {
@@ -1075,7 +1061,7 @@ impl App {
                         return Ok(());
                     }
                 };
-                match aglet.set_item_when_date(
+                let status = match aglet.set_item_when_date(
                     target.item_id,
                     parsed_when,
                     Some("manual:tui.when-edit".to_string()),
@@ -1087,18 +1073,16 @@ impl App {
                         }
                         self.refresh(aglet.store())?;
                         self.set_item_selection_by_id(target.item_id);
-                        let status = match parsed_when {
+                        match parsed_when {
                             Some(value) => {
                                 format!("When set to {}", value.strftime("%Y-%m-%d %H:%M"))
                             }
                             None => "When cleared".to_string(),
-                        };
-                        self.finish_name_input(Mode::Normal, status);
+                        }
                     }
-                    Err(err) => {
-                        self.finish_name_input(Mode::Normal, format!("When save failed: {err}"))
-                    }
-                }
+                    Err(err) => format!("When save failed: {err}"),
+                };
+                self.finish_name_input(Mode::Normal, status);
             }
             // Should not be reached — CategoryCreate has its own save function
             Some(CategoryCreate) => self.finish_name_input(
