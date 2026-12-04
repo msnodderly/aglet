@@ -225,6 +225,41 @@ pub(crate) struct ActionEditState {
     pub(crate) picker_index: usize,
 }
 
+/// The two multi-line text fields of the category manager's details pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum DetailsText {
+    Note,
+    AlsoMatch,
+}
+
+impl DetailsText {
+    pub(crate) fn focus(self) -> CategoryManagerDetailsFocus {
+        match self {
+            Self::Note => CategoryManagerDetailsFocus::Note,
+            Self::AlsoMatch => CategoryManagerDetailsFocus::AlsoMatch,
+        }
+    }
+}
+
+/// Unsaved draft of one details text field, loaded from `category_id`.
+#[derive(Clone, Default)]
+pub(crate) struct DetailsTextDraft {
+    pub(crate) category_id: Option<CategoryId>,
+    pub(crate) buffer: text_buffer::TextBuffer,
+    pub(crate) dirty: bool,
+    pub(crate) editing: bool,
+}
+
+impl DetailsTextDraft {
+    pub(crate) fn loaded(category_id: Option<CategoryId>, text: String) -> Self {
+        Self {
+            category_id,
+            buffer: text_buffer::TextBuffer::new(text),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct CategoryManagerState {
     pub(crate) focus: CategoryManagerFocus,
@@ -233,14 +268,8 @@ pub(crate) struct CategoryManagerState {
     pub(crate) structure_move_prefix: Option<char>,
     pub(crate) discard_confirm: bool,
     pub(crate) details_focus: CategoryManagerDetailsFocus,
-    pub(crate) details_note_category_id: Option<CategoryId>,
-    pub(crate) details_note: text_buffer::TextBuffer,
-    pub(crate) details_note_dirty: bool,
-    pub(crate) details_note_editing: bool,
-    pub(crate) details_also_match_category_id: Option<CategoryId>,
-    pub(crate) details_also_match: text_buffer::TextBuffer,
-    pub(crate) details_also_match_dirty: bool,
-    pub(crate) details_also_match_editing: bool,
+    pub(crate) details_note: DetailsTextDraft,
+    pub(crate) details_also_match: DetailsTextDraft,
     pub(crate) details_inline_input: Option<CategoryManagerDetailsInlineInput>,
     pub(crate) tree_index: usize,
     pub(crate) visible_row_indices: Vec<usize>,
@@ -248,6 +277,22 @@ pub(crate) struct CategoryManagerState {
     pub(crate) inline_action: Option<CategoryInlineAction>,
     pub(crate) condition_edit: Option<ConditionEditState>,
     pub(crate) action_edit: Option<ActionEditState>,
+}
+
+impl CategoryManagerState {
+    pub(crate) fn draft(&self, text: DetailsText) -> &DetailsTextDraft {
+        match text {
+            DetailsText::Note => &self.details_note,
+            DetailsText::AlsoMatch => &self.details_also_match,
+        }
+    }
+
+    pub(crate) fn draft_mut(&mut self, text: DetailsText) -> &mut DetailsTextDraft {
+        match text {
+            DetailsText::Note => &mut self.details_note,
+            DetailsText::AlsoMatch => &mut self.details_also_match,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

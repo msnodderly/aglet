@@ -78,8 +78,8 @@ use state::category::{
     CategoryDirectEditRow, CategoryDirectEditState, CategoryInlineAction, CategoryListRow,
     CategoryManagerDetailsFocus, CategoryManagerDetailsInlineInput, CategoryManagerFocus,
     CategoryManagerState, ConditionEditState, ConditionEditorKind, DateConditionDraft,
-    DateConditionDraftKind, DateConditionField, GlobalSettingsRow, GlobalSettingsState,
-    OllamaModelPickerState, WorkflowRolePickerOrigin, WorkflowRolePickerState,
+    DateConditionDraftKind, DateConditionField, DetailsText, DetailsTextDraft, GlobalSettingsRow,
+    GlobalSettingsState, OllamaModelPickerState, WorkflowRolePickerOrigin, WorkflowRolePickerState,
 };
 use state::classification::{
     ClassificationReviewItem, ClassificationUiState, SuggestionDecision, SuggestionReviewFocus,

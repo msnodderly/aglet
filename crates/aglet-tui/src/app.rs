@@ -1539,10 +1539,8 @@ impl App {
         let (note, also_match, details_focus) = self.category_details_draft();
         self.category_manager = Some(CategoryManagerState {
             details_focus,
-            details_note_category_id: selected_category_id,
-            details_note: text_buffer::TextBuffer::new(note),
-            details_also_match_category_id: selected_category_id,
-            details_also_match: text_buffer::TextBuffer::new(also_match),
+            details_note: DetailsTextDraft::loaded(selected_category_id, note),
+            details_also_match: DetailsTextDraft::loaded(selected_category_id, also_match),
             tree_index: self.category_index,
             selected_category_id,
             ..CategoryManagerState::default()
@@ -1575,6 +1573,7 @@ impl App {
     /// selection moved, reloads the details drafts (dropping unsaved edits).
     pub(crate) fn sync_category_manager_state_from_selection(&mut self) {
         let selected = self.selected_category_id();
+        let (note, also_match, details_focus) = self.category_details_draft();
         let rows = &self.category_rows;
         let Some(state) = &mut self.category_manager else {
             return;
@@ -1585,19 +1584,16 @@ impl App {
             .iter()
             .position(|row_index| rows.get(*row_index).map(|r| r.id) == selected)
             .unwrap_or(state.tree_index.min(visible.len().saturating_sub(1)));
-        if state.details_note_category_id == selected
-            && state.details_also_match_category_id == selected
+        if state.details_note.category_id == selected
+            && state.details_also_match.category_id == selected
         {
             return;
         }
-        let dropped_dirty = state.details_note_dirty || state.details_also_match_dirty;
-        self.reload_category_manager_details_note_from_selected();
-        self.reload_category_manager_details_also_match_from_selected();
-        let (_, _, details_focus) = self.category_details_draft();
-        self.update_cm(|state| {
-            state.details_inline_input = None;
-            state.details_focus = details_focus;
-        });
+        let dropped_dirty = state.details_note.dirty || state.details_also_match.dirty;
+        state.details_note = DetailsTextDraft::loaded(selected, note);
+        state.details_also_match = DetailsTextDraft::loaded(selected, also_match);
+        state.details_inline_input = None;
+        state.details_focus = details_focus;
         if dropped_dirty {
             self.status =
                 "Discarded unsaved category detail draft after selection changed".to_string();
@@ -1605,12 +1601,12 @@ impl App {
     }
 
     /// The open category manager session, if any.
-    fn cm(&self) -> Option<&CategoryManagerState> {
+    pub(crate) fn cm(&self) -> Option<&CategoryManagerState> {
         self.category_manager.as_ref()
     }
 
     /// Applies `update` to the open category manager session, if any.
-    fn update_cm(&mut self, update: impl FnOnce(&mut CategoryManagerState)) {
+    pub(crate) fn update_cm(&mut self, update: impl FnOnce(&mut CategoryManagerState)) {
         if let Some(state) = &mut self.category_manager {
             update(state);
         }
@@ -1620,14 +1616,6 @@ impl App {
         Some(&self.cm()?.visible_row_indices)
     }
 
-    pub(crate) fn category_manager_visible_tree_index(&self) -> Option<usize> {
-        Some(self.cm()?.tree_index)
-    }
-
-    pub(crate) fn category_manager_inline_action(&self) -> Option<&CategoryInlineAction> {
-        self.cm()?.inline_action.as_ref()
-    }
-
     pub(crate) fn set_category_manager_inline_action(
         &mut self,
         action: Option<CategoryInlineAction>,
@@ -1635,24 +1623,8 @@ impl App {
         self.update_cm(|state| state.inline_action = action);
     }
 
-    pub(crate) fn category_manager_structure_move_prefix(&self) -> Option<char> {
-        self.cm()?.structure_move_prefix
-    }
-
-    pub(crate) fn set_category_manager_structure_move_prefix(&mut self, prefix: Option<char>) {
-        self.update_cm(|state| state.structure_move_prefix = prefix);
-    }
-
-    pub(crate) fn category_manager_filter_text(&self) -> Option<&str> {
-        Some(self.cm()?.filter.text())
-    }
-
     pub(crate) fn category_manager_filter_mut(&mut self) -> Option<&mut text_buffer::TextBuffer> {
         Some(&mut self.category_manager.as_mut()?.filter)
-    }
-
-    pub(crate) fn category_manager_filter_editing(&self) -> bool {
-        self.cm().is_some_and(|state| state.filter_editing)
     }
 
     pub(crate) fn set_category_manager_filter_editing(&mut self, editing: bool) {
@@ -1663,14 +1635,6 @@ impl App {
         Some(self.cm()?.focus)
     }
 
-    pub(crate) fn category_manager_discard_confirm(&self) -> bool {
-        self.cm().is_some_and(|state| state.discard_confirm)
-    }
-
-    pub(crate) fn set_category_manager_discard_confirm(&mut self, discard_confirm: bool) {
-        self.update_cm(|state| state.discard_confirm = discard_confirm);
-    }
-
     pub(crate) fn set_category_manager_focus(&mut self, focus: CategoryManagerFocus) {
         self.update_cm(|state| {
             state.focus = focus;
@@ -1678,8 +1642,8 @@ impl App {
                 state.filter_editing = false;
             }
             if focus != CategoryManagerFocus::Details {
-                state.details_note_editing = false;
-                state.details_also_match_editing = false;
+                state.details_note.editing = false;
+                state.details_also_match.editing = false;
             }
         });
     }
@@ -1699,8 +1663,8 @@ impl App {
                 -1 => state.details_focus.prev(is_numeric, integer_mode),
                 _ => state.details_focus,
             };
-            state.details_note_editing = false;
-            state.details_also_match_editing = false;
+            state.details_note.editing = false;
+            state.details_also_match.editing = false;
             state.details_inline_input = None;
         });
         self.normalize_category_manager_details_focus();
@@ -1713,10 +1677,10 @@ impl App {
         self.update_cm(|state| {
             state.details_focus = focus;
             if focus != CategoryManagerDetailsFocus::Note {
-                state.details_note_editing = false;
+                state.details_note.editing = false;
             }
             if focus != CategoryManagerDetailsFocus::AlsoMatch {
-                state.details_also_match_editing = false;
+                state.details_also_match.editing = false;
             }
             // The inline input only ever edits Decimal places or Currency symbol.
             let keep_inline = state
@@ -1731,40 +1695,31 @@ impl App {
     }
 
     pub(crate) fn category_manager_details_note_editing(&self) -> bool {
-        self.cm().is_some_and(|state| state.details_note_editing)
-    }
-
-    pub(crate) fn set_category_manager_details_note_editing(&mut self, editing: bool) {
-        self.update_cm(|state| {
-            state.details_note_editing = editing;
-            if editing {
-                state.details_focus = CategoryManagerDetailsFocus::Note;
-                state.details_also_match_editing = false;
-                state.details_inline_input = None;
-            }
-        });
+        self.cm().is_some_and(|state| state.details_note.editing)
     }
 
     pub(crate) fn category_manager_details_also_match_editing(&self) -> bool {
         self.cm()
-            .is_some_and(|state| state.details_also_match_editing)
+            .is_some_and(|state| state.details_also_match.editing)
     }
 
-    pub(crate) fn set_category_manager_details_also_match_editing(&mut self, editing: bool) {
+    /// The open session's draft of a details text field.
+    pub(crate) fn details_draft(&self, text: DetailsText) -> Option<&DetailsTextDraft> {
+        Some(self.cm()?.draft(text))
+    }
+
+    /// Starts or stops editing a details text field. Starting focuses it and
+    /// ends any other details edit.
+    pub(crate) fn set_details_text_editing(&mut self, text: DetailsText, editing: bool) {
         self.update_cm(|state| {
-            state.details_also_match_editing = editing;
             if editing {
-                state.details_focus = CategoryManagerDetailsFocus::AlsoMatch;
-                state.details_note_editing = false;
+                state.details_focus = text.focus();
+                state.details_note.editing = false;
+                state.details_also_match.editing = false;
                 state.details_inline_input = None;
             }
+            state.draft_mut(text).editing = editing;
         });
-    }
-
-    pub(crate) fn category_manager_details_inline_input(
-        &self,
-    ) -> Option<&CategoryManagerDetailsInlineInput> {
-        self.cm()?.details_inline_input.as_ref()
     }
 
     pub(crate) fn category_manager_details_inline_input_mut(
@@ -1774,13 +1729,6 @@ impl App {
             .as_mut()?
             .details_inline_input
             .as_mut()
-    }
-
-    pub(crate) fn set_category_manager_details_inline_input(
-        &mut self,
-        input: Option<CategoryManagerDetailsInlineInput>,
-    ) {
-        self.update_cm(|state| state.details_inline_input = input);
     }
 
     pub(crate) fn category_manager_condition_edit(&self) -> Option<&ConditionEditState> {
@@ -1819,62 +1767,31 @@ impl App {
         }
     }
 
+    /// Used by tests; product code reads drafts through `details_draft`.
+    #[allow(dead_code)]
     pub(crate) fn category_manager_details_note_text(&self) -> Option<&str> {
-        Some(self.cm()?.details_note.text())
+        Some(self.cm()?.details_note.buffer.text())
     }
 
     pub(crate) fn category_manager_details_note_dirty(&self) -> bool {
-        self.cm().is_some_and(|state| state.details_note_dirty)
-    }
-
-    pub(crate) fn category_manager_details_note_edit_mut(
-        &mut self,
-    ) -> Option<&mut text_buffer::TextBuffer> {
-        Some(&mut self.category_manager.as_mut()?.details_note)
-    }
-
-    pub(crate) fn mark_category_manager_details_note_dirty(&mut self, dirty: bool) {
-        self.update_cm(|state| state.details_note_dirty = dirty);
-    }
-
-    pub(crate) fn category_manager_details_also_match_text(&self) -> Option<&str> {
-        Some(self.cm()?.details_also_match.text())
+        self.cm().is_some_and(|state| state.details_note.dirty)
     }
 
     pub(crate) fn category_manager_details_also_match_dirty(&self) -> bool {
         self.cm()
-            .is_some_and(|state| state.details_also_match_dirty)
+            .is_some_and(|state| state.details_also_match.dirty)
     }
 
-    pub(crate) fn category_manager_details_also_match_edit_mut(
-        &mut self,
-    ) -> Option<&mut text_buffer::TextBuffer> {
-        Some(&mut self.category_manager.as_mut()?.details_also_match)
-    }
-
-    pub(crate) fn mark_category_manager_details_also_match_dirty(&mut self, dirty: bool) {
-        self.update_cm(|state| state.details_also_match_dirty = dirty);
-    }
-
-    pub(crate) fn reload_category_manager_details_note_from_selected(&mut self) {
+    /// Reloads a details text draft from the selected category, dropping edits.
+    pub(crate) fn reload_details_text(&mut self, text: DetailsText) {
         let selected_id = self.selected_category_id();
-        let (note, _, _) = self.category_details_draft();
+        let (note, also_match, _) = self.category_details_draft();
+        let saved = match text {
+            DetailsText::Note => note,
+            DetailsText::AlsoMatch => also_match,
+        };
         self.update_cm(|state| {
-            state.details_note_category_id = selected_id;
-            state.details_note = text_buffer::TextBuffer::new(note);
-            state.details_note_dirty = false;
-            state.details_note_editing = false;
-        });
-    }
-
-    pub(crate) fn reload_category_manager_details_also_match_from_selected(&mut self) {
-        let selected_id = self.selected_category_id();
-        let (_, also_match, _) = self.category_details_draft();
-        self.update_cm(|state| {
-            state.details_also_match_category_id = selected_id;
-            state.details_also_match = text_buffer::TextBuffer::new(also_match);
-            state.details_also_match_dirty = false;
-            state.details_also_match_editing = false;
+            *state.draft_mut(text) = DetailsTextDraft::loaded(selected_id, saved)
         });
     }
 

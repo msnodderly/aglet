@@ -32,22 +32,6 @@ const CONDITION_LIST_HINTS: &str =
     "m:toggle  a:add profile  d:add date  Enter:edit  x:delete  Esc:close";
 const LIST_HINTS: &str = "a:add  Enter:edit  x:delete  Esc:close";
 
-/// The two multi-line text fields of the details pane.
-#[derive(Clone, Copy, PartialEq)]
-enum DetailsText {
-    Note,
-    AlsoMatch,
-}
-
-impl DetailsText {
-    fn focus(self) -> Field {
-        match self {
-            Self::Note => Field::Note,
-            Self::AlsoMatch => Field::AlsoMatch,
-        }
-    }
-}
-
 /// Selected-category config fields shown as `[x]` flag rows, with the name
 /// used in the status line after a toggle.
 fn category_flag(category: &mut Category, field: Field) -> Option<(&mut bool, &'static str)> {
@@ -477,7 +461,7 @@ impl App {
                 );
             }
             KeyCode::Esc => {
-                self.set_category_manager_discard_confirm(false);
+                self.update_cm(|state| state.discard_confirm = false);
                 self.status =
                     "Kept category manager open; unsaved detail drafts retained".to_string();
             }
@@ -582,7 +566,7 @@ impl App {
         category_id: CategoryId,
         category_name: String,
     ) -> TuiResult<()> {
-        let old_visible_index = self.category_manager_visible_tree_index().unwrap_or(0);
+        let old_visible_index = self.cm().map_or(0, |state| state.tree_index);
         match aglet.store().delete_category(category_id) {
             Ok(()) => {
                 self.refresh(aglet.store())?;
@@ -603,62 +587,39 @@ impl App {
     }
 
     fn details_text_editing(&self, text: DetailsText) -> bool {
-        match text {
-            DetailsText::Note => self.category_manager_details_note_editing(),
-            DetailsText::AlsoMatch => self.category_manager_details_also_match_editing(),
-        }
-    }
-
-    fn set_details_text_editing(&mut self, text: DetailsText, editing: bool) {
-        match text {
-            DetailsText::Note => self.set_category_manager_details_note_editing(editing),
-            DetailsText::AlsoMatch => self.set_category_manager_details_also_match_editing(editing),
-        }
+        self.details_draft(text).is_some_and(|draft| draft.editing)
     }
 
     fn details_text_dirty(&self, text: DetailsText) -> bool {
-        match text {
-            DetailsText::Note => self.category_manager_details_note_dirty(),
-            DetailsText::AlsoMatch => self.category_manager_details_also_match_dirty(),
-        }
+        self.details_draft(text).is_some_and(|draft| draft.dirty)
     }
 
     fn mark_details_text_dirty(&mut self, text: DetailsText, dirty: bool) {
-        match text {
-            DetailsText::Note => self.mark_category_manager_details_note_dirty(dirty),
-            DetailsText::AlsoMatch => self.mark_category_manager_details_also_match_dirty(dirty),
-        }
+        self.update_cm(|state| state.draft_mut(text).dirty = dirty);
     }
 
-    fn reload_details_text(&mut self, text: DetailsText) {
-        match text {
-            DetailsText::Note => self.reload_category_manager_details_note_from_selected(),
-            DetailsText::AlsoMatch => {
-                self.reload_category_manager_details_also_match_from_selected()
-            }
-        }
+    /// The field's draft text; empty without a session.
+    fn details_text(&self, text: DetailsText) -> &str {
+        self.details_draft(text)
+            .map_or("", |draft| draft.buffer.text())
     }
 
     /// Feeds `key` to the field's text buffer; recomputes dirtiness if it was used.
     fn type_into_details_text(&mut self, text: DetailsText, key: KeyEvent) -> bool {
-        let buffer = match text {
-            DetailsText::Note => self.category_manager_details_note_edit_mut(),
-            DetailsText::AlsoMatch => self.category_manager_details_also_match_edit_mut(),
-        };
-        let handled = buffer.is_some_and(|buffer| buffer.handle_key_event(key, true));
+        let handled = self
+            .category_manager
+            .as_mut()
+            .is_some_and(|state| state.draft_mut(text).buffer.handle_key_event(key, true));
         if handled {
             let saved = self.selected_category();
+            let draft = self.details_text(text);
             let dirty = match text {
                 DetailsText::Note => {
-                    self.category_manager_details_note_text()
-                        .unwrap_or_default()
-                        != saved.and_then(|c| c.note.as_deref()).unwrap_or_default()
+                    draft != saved.and_then(|c| c.note.as_deref()).unwrap_or_default()
                 }
                 DetailsText::AlsoMatch => {
-                    parse_also_match_entries(
-                        self.category_manager_details_also_match_text()
-                            .unwrap_or_default(),
-                    ) != saved.map_or(&[][..], |c| c.also_match.as_slice())
+                    parse_also_match_entries(draft)
+                        != saved.map_or(&[][..], |c| c.also_match.as_slice())
                 }
             };
             self.mark_details_text_dirty(text, dirty);
@@ -722,19 +683,14 @@ impl App {
     fn apply_details_text_draft(&self, text: DetailsText, category: &mut Category) -> bool {
         match text {
             DetailsText::Note => {
-                let draft = self
-                    .category_manager_details_note_text()
-                    .unwrap_or_default();
+                let draft = self.details_text(text);
                 let next = (!draft.trim().is_empty()).then(|| draft.to_string());
                 let changed = category.note != next;
                 category.note = next;
                 changed
             }
             DetailsText::AlsoMatch => {
-                let next = parse_also_match_entries(
-                    self.category_manager_details_also_match_text()
-                        .unwrap_or_default(),
-                );
+                let next = parse_also_match_entries(self.details_text(text));
                 let changed = category.also_match != next;
                 category.also_match = next;
                 changed
@@ -826,13 +782,16 @@ impl App {
             self.set_category_manager_details_focus(details_focus);
         }
 
-        if self.category_manager_details_inline_input().is_some() {
+        if self
+            .cm()
+            .is_some_and(|state| state.details_inline_input.is_some())
+        {
             if is_ctrl_s(key) || code == KeyCode::Enter {
                 self.save_category_manager_numeric_inline_edit(aglet)?;
                 return Ok(true);
             }
             if code == KeyCode::Esc {
-                self.set_category_manager_details_inline_input(None);
+                self.update_cm(|state| state.details_inline_input = None);
                 self.status = "Numeric format edit canceled".to_string();
                 return Ok(true);
             }
@@ -977,16 +936,20 @@ impl App {
         };
         self.set_category_manager_focus(CategoryManagerFocus::Details);
         self.set_category_manager_details_focus(field);
-        self.set_category_manager_details_inline_input(Some(CategoryManagerDetailsInlineInput {
+        let input = CategoryManagerDetailsInlineInput {
             field,
             buffer: text_buffer::TextBuffer::new(value),
-        }));
+        };
+        self.update_cm(|state| state.details_inline_input = Some(input));
         self.status = format!("Editing {label}: Enter save, Esc cancel");
         Ok(())
     }
 
     fn save_category_manager_numeric_inline_edit(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let Some(input) = self.category_manager_details_inline_input().cloned() else {
+        let Some(input) = self
+            .cm()
+            .and_then(|state| state.details_inline_input.clone())
+        else {
             return Ok(());
         };
         let mut next = self
@@ -1004,7 +967,7 @@ impl App {
             next.currency_symbol = (!raw.is_empty()).then(|| raw.to_string());
             "Updated currency symbol".to_string()
         };
-        self.set_category_manager_details_inline_input(None);
+        self.update_cm(|state| state.details_inline_input = None);
         self.persist_selected_category_numeric_format(aglet, next, status)
     }
 
@@ -1033,8 +996,8 @@ impl App {
         reserved_status: &str,
     ) -> Option<(CategoryId, String, Option<CategoryId>)> {
         let status = if self
-            .category_manager_filter_text()
-            .is_some_and(|text| !text.trim().is_empty())
+            .cm()
+            .is_some_and(|state| !state.filter.trimmed().is_empty())
         {
             "Clear category filter before direct H/L/J/K moves or << / >> shifts"
         } else if self.selected_category_is_reserved() {
@@ -1145,7 +1108,7 @@ impl App {
         key: KeyEvent,
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
-        let Some(action) = self.category_manager_inline_action().cloned() else {
+        let Some(action) = self.cm().and_then(|state| state.inline_action.clone()) else {
             return Ok(false);
         };
         match (action, key.code) {
@@ -1323,7 +1286,7 @@ impl App {
         if self.handle_category_manager_inline_action_key(key, aglet)? {
             return Ok(false);
         }
-        if self.category_manager_discard_confirm() {
+        if self.cm().is_some_and(|state| state.discard_confirm) {
             self.handle_category_manager_discard_confirm_key(key, aglet)?;
             return Ok(false);
         }
@@ -1342,7 +1305,7 @@ impl App {
         if self.handle_category_manager_details_key(key, aglet)? {
             return Ok(false);
         }
-        if self.category_manager_filter_editing() {
+        if self.cm().is_some_and(|state| state.filter_editing) {
             match code {
                 KeyCode::Char('/') => {
                     self.set_category_manager_focus(CategoryManagerFocus::Filter);
@@ -1375,9 +1338,11 @@ impl App {
                 }
             }
         }
-        if !matches!(code, KeyCode::Char('<') | KeyCode::Char('>')) {
-            self.set_category_manager_structure_move_prefix(None);
-        }
+        // Any key reaching the commands below disarms a pending `<` / `>`.
+        let armed_prefix = self
+            .category_manager
+            .as_mut()
+            .and_then(|state| state.structure_move_prefix.take());
         if self.category_manager_details_save_pending(key) {
             self.save_category_manager_dirty_details(aglet)?;
             return Ok(false);
@@ -1394,8 +1359,8 @@ impl App {
             KeyCode::Esc | KeyCode::F(9) => {
                 self.set_category_manager_filter_editing(false);
                 if self
-                    .category_manager_filter_text()
-                    .is_some_and(|t| !t.trim().is_empty())
+                    .cm()
+                    .is_some_and(|state| !state.filter.trimmed().is_empty())
                 {
                     if let Some(filter) = self.category_manager_filter_mut() {
                         filter.clear();
@@ -1406,7 +1371,7 @@ impl App {
                 } else if self.category_manager_details_note_dirty()
                     || self.category_manager_details_also_match_dirty()
                 {
-                    self.set_category_manager_discard_confirm(true);
+                    self.update_cm(|state| state.discard_confirm = true);
                     self.status =
                         "Save changes? y:save and close  n:discard  Esc:keep editing".to_string();
                 } else {
@@ -1424,7 +1389,6 @@ impl App {
             }
             // Structural moves are disabled while Details is focused.
             KeyCode::Char('H' | 'J' | 'K' | 'L' | '<' | '>') if details_focused => {
-                self.set_category_manager_structure_move_prefix(None);
                 return Ok(false);
             }
             KeyCode::Char('K') => self.reorder_selected_category_sibling(-1, aglet)?,
@@ -1433,15 +1397,14 @@ impl App {
             KeyCode::Char('L') => self.indent_selected_category_under_previous_sibling(aglet)?,
             // `<<` outdents and `>>` indents: the first key arms, the second applies.
             KeyCode::Char(c @ ('<' | '>')) => {
-                if self.category_manager_structure_move_prefix() == Some(c) {
-                    self.set_category_manager_structure_move_prefix(None);
+                if armed_prefix == Some(c) {
                     if c == '<' {
                         self.outdent_selected_category(aglet)?;
                     } else {
                         self.indent_selected_category_under_previous_sibling(aglet)?;
                     }
                 } else {
-                    self.set_category_manager_structure_move_prefix(Some(c));
+                    self.update_cm(|state| state.structure_move_prefix = Some(c));
                     let verb = if c == '<' { "outdent" } else { "indent" };
                     self.status = format!("Press {c} again to {verb} selected category ({c}{c})");
                 }

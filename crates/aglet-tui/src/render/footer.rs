@@ -177,7 +177,7 @@ impl App {
                 }
             }
             Mode::CategoryManager => {
-                if self.category_manager_discard_confirm() {
+                if self.cm().is_some_and(|state| state.discard_confirm) {
                     DISCARD_CONFIRM_HINTS
                 } else if self.settings.workflow_role_picker.is_some() {
                     WORKFLOW_ROLE_PICKER_HINTS
@@ -190,14 +190,14 @@ impl App {
                         ("Tab", "next section"),
                         ("Esc", "stop edit"),
                     ]
-                } else if let Some(action) = self.category_manager_inline_action() {
+                } else if let Some(action) = self.cm().and_then(|s| s.inline_action.as_ref()) {
                     match action {
                         CategoryInlineAction::Rename { .. } => {
                             &[("Enter", "apply"), ("Esc", "cancel")]
                         }
                         CategoryInlineAction::DeleteConfirm { .. } => CONFIRM_HINTS,
                     }
-                } else if self.category_manager_filter_editing()
+                } else if self.cm().is_some_and(|state| state.filter_editing)
                     || self.category_manager_focus() == Some(CategoryManagerFocus::Filter)
                 {
                     &[

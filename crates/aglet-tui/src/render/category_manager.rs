@@ -240,13 +240,13 @@ impl App {
         if self.mode != Mode::CategoryManager || area.width < 3 || area.height < 3 {
             return None;
         }
-        match self.category_manager_inline_action() {
+        match self.cm().and_then(|state| state.inline_action.as_ref()) {
             Some(CategoryInlineAction::Rename { buf, .. }) => {
                 Some(boxed_input_cursor(area, "Rename> ", buf.cursor()))
             }
             Some(CategoryInlineAction::DeleteConfirm { .. }) => None,
             None if self.category_manager_focus() == Some(CategoryManagerFocus::Filter)
-                && self.category_manager_filter_editing() =>
+                && self.cm().is_some_and(|state| state.filter_editing) =>
             {
                 let cursor = self
                     .category_manager
@@ -268,7 +268,7 @@ impl App {
         if self.category_manager_focus() != Some(CategoryManagerFocus::Details) {
             return None;
         }
-        let input = self.category_manager_details_inline_input()?;
+        let input = self.cm()?.details_inline_input.as_ref()?;
         if !self.selected_category_is_numeric() {
             return None;
         }
@@ -615,7 +615,7 @@ impl App {
             .as_ref()
             .map(|state| state.filter.text().to_string())
             .unwrap_or_default();
-        let filter_editing = self.category_manager_filter_editing();
+        let filter_editing = self.cm().is_some_and(|state| state.filter_editing);
 
         // Summary line: classification modes, then workflow roles once set.
         let config = &self.classification.ui.config;
@@ -667,7 +667,7 @@ impl App {
             Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(left_area);
 
         let filter_focused = manager_focus == CategoryManagerFocus::Filter;
-        let inline_action = self.category_manager_inline_action();
+        let inline_action = self.cm().and_then(|state| state.inline_action.as_ref());
         let filter_line = match inline_action {
             Some(CategoryInlineAction::Rename { buf, .. }) => format!("Rename> {}", buf.text()),
             Some(CategoryInlineAction::DeleteConfirm { category_name, .. }) => {
@@ -728,7 +728,7 @@ impl App {
             }
         }
 
-        if self.category_manager_discard_confirm() {
+        if self.cm().is_some_and(|state| state.discard_confirm) {
             let confirm_area = overlay(frame, area, area.width.min(48), 5);
             frame.render_widget(
                 Paragraph::new(vec![
@@ -819,8 +819,8 @@ impl App {
         };
         let row_count = rows.len();
         let selected = (!visible_row_indices.is_empty()).then(|| {
-            self.category_manager_visible_tree_index()
-                .unwrap_or(0)
+            self.cm()
+                .map_or(0, |state| state.tree_index)
                 .min(visible_row_indices.len() - 1)
         });
         let mut state = Self::table_state_for(table_area, selected);
@@ -933,7 +933,8 @@ impl App {
         let checkbox = |on: bool| if on { "[x]" } else { "[ ]" };
         let flag_lines = if is_numeric {
             let inline_value = |field| {
-                self.category_manager_details_inline_input()
+                self.cm()
+                    .and_then(|state| state.details_inline_input.as_ref())
                     .filter(|input| input.field == field)
                     .map(|input| input.buffer.text().to_string())
             };
@@ -1181,22 +1182,15 @@ impl App {
         focused: bool,
         reserved: bool,
     ) {
-        let state = self.category_manager.as_ref();
-        let (label, buffer, editing, dirty) = if is_note {
-            (
-                "Note",
-                state.map(|state| &state.details_note),
-                self.category_manager_details_note_editing(),
-                self.category_manager_details_note_dirty(),
-            )
+        let (label, text) = if is_note {
+            ("Note", DetailsText::Note)
         } else {
-            (
-                "Also Match",
-                state.map(|state| &state.details_also_match),
-                self.category_manager_details_also_match_editing(),
-                self.category_manager_details_also_match_dirty(),
-            )
+            ("Also Match", DetailsText::AlsoMatch)
         };
+        let draft = self.details_draft(text);
+        let editing = draft.is_some_and(|draft| draft.editing);
+        let dirty = draft.is_some_and(|draft| draft.dirty);
+        let buffer = draft.map(|draft| &draft.buffer);
         let title = if reserved {
             format!("{label} (read-only)")
         } else if editing {
