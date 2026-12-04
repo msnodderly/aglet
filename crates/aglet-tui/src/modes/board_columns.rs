@@ -126,9 +126,7 @@ impl App {
         &self,
         direction: AddColumnDirection,
     ) -> TuiResult<BoardAddColumnAnchor> {
-        let slot = self
-            .current_slot()
-            .ok_or("No active board slot".to_string())?;
+        let slot = self.current_slot().ok_or("No active board slot")?;
         let (section_index, is_generated_section) = match slot.context {
             SlotContext::Section { section_index } => (section_index, false),
             SlotContext::GeneratedSection { section_index, .. } => (section_index, true),
@@ -136,13 +134,11 @@ impl App {
                 return Err("Cannot add columns from unmatched lane".into());
             }
         };
-        let view = self
-            .current_view()
-            .ok_or("No active view available".to_string())?;
+        let view = self.current_view().ok_or("No active view available")?;
         let section = view
             .sections
             .get(section_index)
-            .ok_or("Current section not found".to_string())?;
+            .ok_or("Current section not found")?;
         if self.column_index > section.columns.len() {
             return Err("Current column is out of range".into());
         }
@@ -152,7 +148,7 @@ impl App {
             (item_column_index, item_column_index)
         } else {
             let index = Self::board_column_to_section_column_index(section, self.column_index)
-                .ok_or("Current column is out of range".to_string())?;
+                .ok_or("Current column is out of range")?;
             let right = usize::from(direction == AddColumnDirection::Right);
             (index, index + right)
         };
@@ -408,7 +404,7 @@ impl App {
             let heading = Self::board_column_to_section_column_index(section, current)
                 .and_then(|index| section.columns.get(index))
                 .map(|c| c.heading)
-                .ok_or("Current column is out of range".to_string())?;
+                .ok_or("Current column is out of range")?;
             category_name(&self.categories, heading)
                 .unwrap_or("(deleted)")
                 .to_string()

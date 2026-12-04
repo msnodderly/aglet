@@ -229,23 +229,17 @@ impl App {
             "Suggested Categories",
             focus == CategoryDirectEditFocus::Suggestions,
         );
-        if matches.is_empty() {
-            let empty_msg = if active_input.trim().is_empty() {
-                "(no suggestions yet)"
-            } else {
-                "(no matches)"
-            };
-            frame.render_widget(Paragraph::new(empty_msg).block(block), chunks[4]);
+        let empty = if active_input.trim().is_empty() {
+            "(no suggestions yet)"
         } else {
-            let (items, selected) = category_rows(&matches, "", state.suggest_index, |id| {
-                category_name(&self.categories, id, "?").to_string()
-            });
-            let mut list_state = Self::list_state_for(chunks[4], selected);
-            frame.render_stateful_widget(
-                select_list(items).block(block),
-                chunks[4],
-                &mut list_state,
-            );
+            "(no matches)"
+        };
+        let (items, selected) = category_rows(&matches, empty, state.suggest_index, |id| {
+            category_name(&self.categories, id, "?").to_string()
+        });
+        let mut list_state = Self::list_state_for(chunks[4], selected);
+        frame.render_stateful_widget(select_list(items).block(block), chunks[4], &mut list_state);
+        if !matches.is_empty() {
             Self::render_vertical_scrollbar(frame, chunks[4], matches.len(), list_state.offset());
         }
         frame.render_widget(muted_help(help_text), chunks[5]);
