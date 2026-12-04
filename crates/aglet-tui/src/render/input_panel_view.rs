@@ -524,11 +524,7 @@ impl App {
                 (true, false) => "[x] ",
                 _ => "[ ] ",
             };
-            let indent = if filtered_flat {
-                String::new()
-            } else {
-                "  ".repeat(row.depth)
-            };
+            let indent = "  ".repeat(if filtered_flat { 0 } else { row.depth });
             let base_style = if is_cursor {
                 Style::new().fg(Color::Black).bg(Color::Cyan)
             } else if row.is_reserved {
@@ -558,10 +554,9 @@ impl App {
             match panel.numeric_buffers.get(&row.id) {
                 // Assigned numeric rows end with a right-aligned value field.
                 Some(buf) if is_assigned && is_numeric => {
-                    let value_text = if buf.text().is_empty() {
-                        "________".to_string()
-                    } else {
-                        buf.text().to_string()
+                    let value_text = match buf.text() {
+                        "" => "________",
+                        text => text,
                     };
                     let total_needed = left_len + 1 + value_text.chars().count();
                     let padding = " ".repeat(

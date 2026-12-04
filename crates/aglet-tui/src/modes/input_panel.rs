@@ -470,10 +470,9 @@ impl App {
             }
             InputPanelAction::ToggleCategory => self.toggle_input_panel_category_at_cursor(),
             InputPanelAction::MoveCategoryCursor(delta) => {
-                let len = self.input_panel_category_total_len() as i64;
+                let len = self.input_panel_category_total_len();
                 if let Some(panel) = self.input_panel.as_mut().filter(|_| len > 0) {
-                    let next = (panel.category_cursor as i64 + delta as i64).rem_euclid(len);
-                    panel.category_cursor = next as usize;
+                    panel.category_cursor = next_index(panel.category_cursor, len, delta);
                 }
             }
             InputPanelAction::Handled => {

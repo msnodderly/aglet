@@ -74,8 +74,8 @@ impl App {
                 };
                 Line::from(vec![
                     Span::styled(row_marker(is_selected), prefix_style),
-                    Span::styled(&*item.item_text, text_style),
-                    Span::styled(format!("  ({})", item.suggestions.len()), count_style),
+                    Span::styled(&*item.review.item_text, text_style),
+                    Span::styled(format!("  ({})", item.accepted.len()), count_style),
                 ])
             })
             .collect();
@@ -87,7 +87,11 @@ impl App {
 
         // === Right pane: selected item detail + suggestions ===
         let sugg_focused = state.focus == SuggestionReviewFocus::Suggestions;
-        let Some(item) = state.items.get(state.item_index) else {
+        let Some(SuggestionReviewItem {
+            review: item,
+            accepted,
+        }) = state.items.get(state.item_index)
+        else {
             let detail_block = Block::bordered()
                 .title(" Suggestions ")
                 .border_style(pane_border_style(sugg_focused));
@@ -128,21 +132,16 @@ impl App {
         let reason_width = list_area.width.saturating_sub(10) as usize;
         let mut sugg_lines: Vec<Line<'_>> = Vec::new();
         let mut selected_suggestion_line = Some(0usize);
-        for (i, review) in item.suggestions.iter().enumerate() {
+        for (i, (suggestion, &accepted)) in item.suggestions.iter().zip(accepted).enumerate() {
             let is_selected_suggestion = i == state.suggestion_cursor;
             let is_cursor = sugg_focused && is_selected_suggestion;
-            let suggestion = &review.suggestion;
             let category_name = candidate_assignment_label(&suggestion.assignment, &cat_names);
             let rationale = suggestion.rationale.as_deref().unwrap_or("text match");
 
             // Cursor row: selected_row_style (Cyan bg + Black fg)
             let (row_style, marker_style, name_style, meta_style) = if is_cursor {
                 let sel = selected_row_style();
-                let marker_fg = if review.accepted {
-                    Color::Black
-                } else {
-                    Color::Red
-                };
+                let marker_fg = if accepted { Color::Black } else { Color::Red };
                 (
                     sel,
                     sel.fg(marker_fg).add_modifier(Modifier::BOLD),
@@ -150,7 +149,7 @@ impl App {
                     Style::default().fg(Color::DarkGray).bg(Color::Cyan),
                 )
             } else {
-                let marker_fg = if review.accepted {
+                let marker_fg = if accepted {
                     Color::LightGreen
                 } else {
                     Color::LightRed
@@ -167,7 +166,7 @@ impl App {
             }
             sugg_lines.push(Line::from(vec![
                 Span::styled(row_marker(is_cursor), row_style),
-                Span::styled(if review.accepted { "[x]" } else { "[ ]" }, marker_style),
+                Span::styled(if accepted { "[x]" } else { "[ ]" }, marker_style),
                 Span::styled(" ", row_style),
                 Span::styled(category_name, name_style),
                 Span::styled(

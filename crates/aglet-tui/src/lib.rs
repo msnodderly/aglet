@@ -85,8 +85,8 @@ use state::category::{
     OllamaModelPickerState, WorkflowRolePickerOrigin, WorkflowRolePickerState,
 };
 use state::classification::{
-    ClassificationReviewItem, ClassificationUiState, ReviewSuggestion, SuggestionDecision,
-    SuggestionReviewFocus, SuggestionReviewItem, SuggestionReviewState,
+    ClassificationReviewItem, ClassificationUiState, SuggestionDecision, SuggestionReviewFocus,
+    SuggestionReviewItem, SuggestionReviewState,
 };
 use ui_support::*;
 use undo::{UndoEntry, UndoState};

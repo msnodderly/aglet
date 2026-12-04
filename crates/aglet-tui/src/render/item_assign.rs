@@ -144,108 +144,7 @@ impl App {
                         .map(|row| (*row_index, row))
                 })
                 .map(|(row_index, row)| {
-                    let flags: Vec<&str> = [
-                        (row.value_kind == CategoryValueKind::Numeric, "numeric"),
-                        (row.is_exclusive, "exclusive"),
-                    ]
-                    .into_iter()
-                    .filter_map(|(on, flag)| on.then_some(flag))
-                    .collect();
-                    let suffix = if flags.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" [{}]", flags.join(","))
-                    };
-                    let (assigned_count, total_count) =
-                        self.effective_action_assignment_counts(row.id);
-                    let assigned_here = self.selected_item_has_assignment(row.id);
-                    let base_state = if total_count > 1 {
-                        if assigned_count == 0 {
-                            ' '
-                        } else if assigned_count == total_count {
-                            'x'
-                        } else {
-                            '~'
-                        }
-                    } else if assigned_here {
-                        'x'
-                    } else if self.item_assign_vetoes.contains(&row.id) {
-                        // Agenda's negative assignment: the user said no and
-                        // the engine will not re-assign; Space clears the veto
-                        // and assigns.
-                        '-'
-                    } else {
-                        ' '
-                    };
-                    let to_add = self.item_assign_preview.cat_to_add.contains(&row.id);
-                    let to_remove = self.item_assign_preview.cat_to_remove.contains(&row.id);
-                    // The box always holds one character: the state after
-                    // apply ([x], [ ], [-], [~] for mixed batch state). A
-                    // pending change is carried by the row color alone —
-                    // green = will add, red = will remove (legend line).
-                    let marker = if to_add {
-                        'x'
-                    } else if to_remove {
-                        ' '
-                    } else {
-                        base_state
-                    };
-                    let derived_via = if total_count <= 1 && assigned_here {
-                        self.selected_item_assignment_via(row.id)
-                    } else {
-                        None
-                    };
-                    let indent = if filtered_flat {
-                        String::new()
-                    } else {
-                        "  ".repeat(row.depth)
-                    };
-                    let style = if to_add {
-                        fg(Color::Green)
-                    } else if to_remove {
-                        fg(Color::Red)
-                    } else if derived_via.is_some() {
-                        // Derived assignments render dimmed.
-                        MUTED.add_modifier(Modifier::DIM)
-                    } else {
-                        Style::default()
-                    };
-                    let mut spans = vec![Span::styled(
-                        format!("[{marker}] {indent}{}{suffix}", row.name),
-                        style,
-                    )];
-                    // Pending add under an exclusive parent: name the sibling
-                    // it will displace before apply.
-                    let displaced: Vec<String> = if to_add {
-                        modes::board::exclusive_siblings_to_clear(&self.category_rows, row_index)
-                            .into_iter()
-                            .filter(|sibling| self.selected_item_has_assignment(*sibling))
-                            .filter_map(|sibling| {
-                                self.categories
-                                    .iter()
-                                    .find(|category| category.id == sibling)
-                                    .map(|category| category.name.clone())
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    if !displaced.is_empty() {
-                        spans.push(Span::styled(
-                            format!("  (replaces: {})", displaced.join(", ")),
-                            fg(Color::Yellow),
-                        ));
-                    }
-                    if let Some(via) = derived_via {
-                        spans.push(Span::styled(format!("  ({via})"), MUTED));
-                    }
-                    if let Some(crumb) = filtered_flat
-                        .then(|| category_breadcrumb(row.id, &self.categories))
-                        .flatten()
-                    {
-                        spans.push(Span::styled(format!("  \u{2014} {crumb}"), MUTED));
-                    }
-                    ListItem::new(Line::from(spans))
+                    self.item_assign_category_item(row_index, row, filtered_flat)
                 })
                 .collect()
         };
@@ -275,6 +174,99 @@ impl App {
         let count = list.len();
         frame.render_stateful_widget(list.block(focus_pane(title, active)), pane, &mut state);
         Self::render_vertical_scrollbar(frame, pane, count, state.offset());
+    }
+
+    /// One checklist row: state box, name, flags, and pending-change notes.
+    fn item_assign_category_item(
+        &self,
+        row_index: usize,
+        row: &CategoryListRow,
+        filtered_flat: bool,
+    ) -> ListItem<'static> {
+        let flags: Vec<&str> = [
+            (row.value_kind == CategoryValueKind::Numeric, "numeric"),
+            (row.is_exclusive, "exclusive"),
+        ]
+        .into_iter()
+        .filter_map(|(on, flag)| on.then_some(flag))
+        .collect();
+        let suffix = if flags.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", flags.join(","))
+        };
+        let (assigned_count, total_count) = self.effective_action_assignment_counts(row.id);
+        let assigned_here = self.selected_item_has_assignment(row.id);
+        let base_state = match assigned_count {
+            0 if total_count > 1 => ' ',
+            n if total_count > 1 && n == total_count => 'x',
+            _ if total_count > 1 => '~',
+            _ if assigned_here => 'x',
+            // Agenda's negative assignment: the user said no and the engine
+            // will not re-assign; Space clears the veto and assigns.
+            _ if self.item_assign_vetoes.contains(&row.id) => '-',
+            _ => ' ',
+        };
+        let to_add = self.item_assign_preview.cat_to_add.contains(&row.id);
+        let to_remove = self.item_assign_preview.cat_to_remove.contains(&row.id);
+        // The box always holds one character: the state after apply ([x],
+        // [ ], [-], [~] for mixed batch state). A pending change is carried by
+        // the row color alone — green = will add, red = will remove (legend
+        // line).
+        let marker = match (to_add, to_remove) {
+            (true, _) => 'x',
+            (_, true) => ' ',
+            _ => base_state,
+        };
+        let derived_via = (total_count <= 1 && assigned_here)
+            .then(|| self.selected_item_assignment_via(row.id))
+            .flatten();
+        let indent = "  ".repeat(if filtered_flat { 0 } else { row.depth });
+        let style = if to_add {
+            fg(Color::Green)
+        } else if to_remove {
+            fg(Color::Red)
+        } else if derived_via.is_some() {
+            // Derived assignments render dimmed.
+            MUTED.add_modifier(Modifier::DIM)
+        } else {
+            Style::default()
+        };
+        let mut spans = vec![Span::styled(
+            format!("[{marker}] {indent}{}{suffix}", row.name),
+            style,
+        )];
+        // Pending add under an exclusive parent: name the sibling it will
+        // displace before apply.
+        let siblings = if to_add {
+            modes::board::exclusive_siblings_to_clear(&self.category_rows, row_index)
+        } else {
+            Vec::new()
+        };
+        let displaced: Vec<String> = siblings
+            .into_iter()
+            .filter(|sibling| self.selected_item_has_assignment(*sibling))
+            .filter_map(|sibling| {
+                let category = self.categories.iter().find(|c| c.id == sibling)?;
+                Some(category.name.clone())
+            })
+            .collect();
+        if !displaced.is_empty() {
+            spans.push(Span::styled(
+                format!("  (replaces: {})", displaced.join(", ")),
+                fg(Color::Yellow),
+            ));
+        }
+        if let Some(via) = derived_via {
+            spans.push(Span::styled(format!("  ({via})"), MUTED));
+        }
+        if let Some(crumb) = filtered_flat
+            .then(|| category_breadcrumb(row.id, &self.categories))
+            .flatten()
+        {
+            spans.push(Span::styled(format!("  \u{2014} {crumb}"), MUTED));
+        }
+        ListItem::new(Line::from(spans))
     }
 
     /// Right pane: views and their sections, with pending gain/lose markers.

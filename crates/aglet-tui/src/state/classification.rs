@@ -24,10 +24,9 @@ pub(crate) enum SuggestionReviewFocus {
 
 #[derive(Clone, Debug)]
 pub(crate) struct SuggestionReviewItem {
-    pub(crate) item_text: String,
-    pub(crate) note_excerpt: Option<String>,
-    pub(crate) current_assignments: Vec<String>,
-    pub(crate) suggestions: Vec<ReviewSuggestion>,
+    pub(crate) review: ClassificationReviewItem,
+    /// Per-suggestion accept toggle, parallel to `review.suggestions`.
+    pub(crate) accepted: Vec<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,17 +54,14 @@ impl SuggestionReviewState {
             KeyCode::Up | KeyCode::Char('k') => self.move_cursor(-1),
             KeyCode::Char(' ') if self.focus == SuggestionReviewFocus::Suggestions => {
                 let item = self.items.get_mut(self.item_index);
-                if let Some(s) =
-                    item.and_then(|item| item.suggestions.get_mut(self.suggestion_cursor))
+                if let Some(accepted) =
+                    item.and_then(|item| item.accepted.get_mut(self.suggestion_cursor))
                 {
-                    s.accepted = !s.accepted;
+                    *accepted = !*accepted;
                 }
             }
             KeyCode::Char('A') => {
-                let item = self.items.get_mut(self.item_index)?;
-                for s in &mut item.suggestions {
-                    s.accepted = true;
-                }
+                self.items.get_mut(self.item_index)?.accepted.fill(true);
                 return Some("All suggestions marked as accepted");
             }
             // Skip: advance to next item without confirming
@@ -93,19 +89,13 @@ impl SuggestionReviewState {
             }
             SuggestionReviewFocus::Suggestions => {
                 let item = self.items.get(self.item_index);
-                let len = item.map_or(0, |item| item.suggestions.len());
+                let len = item.map_or(0, |item| item.accepted.len());
                 if len > 0 {
                     self.suggestion_cursor = next_index(self.suggestion_cursor, len, delta);
                 }
             }
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ReviewSuggestion {
-    pub(crate) suggestion: ClassificationSuggestion,
-    pub(crate) accepted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

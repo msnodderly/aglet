@@ -8350,9 +8350,9 @@ fn g_question_opens_suggestion_review_with_pending() {
     assert!(app.classification.suggestion_review.is_some());
     let state = app.classification.suggestion_review.as_ref().unwrap();
     assert!(!state.items.is_empty());
-    assert!(!state.items[0].suggestions.is_empty());
+    assert!(!state.items[0].review.suggestions.is_empty());
     // Default to accepted in bulk triage
-    assert!(state.items[0].suggestions.iter().all(|s| s.accepted));
+    assert!(state.items[0].accepted.iter().all(|&accepted| accepted));
 }
 
 #[test]
@@ -8448,9 +8448,7 @@ fn suggestion_review_space_toggles_and_esc_cancels() {
     // Toggle first suggestion off
     app.handle_key(KeyCode::Char(' ').into(), &aglet)
         .expect("toggle suggestion");
-    assert!(
-        !app.classification.suggestion_review.as_ref().unwrap().items[0].suggestions[0].accepted
-    );
+    assert!(!app.classification.suggestion_review.as_ref().unwrap().items[0].accepted[0]);
 
     // Esc cancels without applying
     app.handle_key(KeyCode::Esc.into(), &aglet).expect("cancel");
