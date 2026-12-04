@@ -65,10 +65,6 @@ impl App {
         self.input.clear();
     }
 
-    pub(crate) fn clamped_input_cursor(&self) -> usize {
-        self.input.cursor()
-    }
-
     pub(crate) fn handle_text_input_key(&mut self, key: KeyEvent) -> bool {
         self.input.handle_key_event(key, false)
     }

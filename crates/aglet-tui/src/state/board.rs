@@ -13,6 +13,18 @@ pub(crate) enum SlotContext {
     Unmatched,
 }
 
+impl SlotContext {
+    /// The view section backing this slot; `None` for the unmatched slot.
+    pub(crate) fn section_index(&self) -> Option<usize> {
+        match self {
+            Self::Section { section_index } | Self::GeneratedSection { section_index, .. } => {
+                Some(*section_index)
+            }
+            Self::Unmatched => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Slot {
     pub(crate) title: String,
@@ -91,14 +103,9 @@ impl LinkWizardAction {
         Self::ALL.get(index).copied().unwrap_or(Self::BlockedBy)
     }
 
+    /// Position in `ALL`, which lists the variants in declaration order.
     pub(crate) fn index(self) -> usize {
-        match self {
-            Self::BlockedBy => 0,
-            Self::DependsOn => 1,
-            Self::Blocks => 2,
-            Self::RelatedTo => 3,
-            Self::ClearDependencies => 4,
-        }
+        self as usize
     }
 }
 
