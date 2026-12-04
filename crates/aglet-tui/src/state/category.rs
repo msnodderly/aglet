@@ -109,11 +109,8 @@ impl CategoryManagerDetailsFocus {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CategoryManagerDetailsInlineField {
-    DecimalPlaces,
-    CurrencySymbol,
-}
+/// The details fields edited inline: Decimal places and Currency symbol.
+pub(crate) type CategoryManagerDetailsInlineField = CategoryManagerDetailsFocus;
 
 #[derive(Clone)]
 pub(crate) struct CategoryManagerDetailsInlineInput {
@@ -135,8 +132,9 @@ pub(crate) enum CategoryInlineAction {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) enum ConditionEditorKind {
+    #[default]
     ProfilePicker,
     DateEditor,
 }
@@ -182,7 +180,7 @@ impl Default for DateConditionDraft {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ConditionEditState {
     pub(crate) condition_index: Option<usize>,
     pub(crate) draft_query: Query,
@@ -193,8 +191,9 @@ pub(crate) struct ConditionEditState {
     pub(crate) draft_date: DateConditionDraft,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ActionEditKind {
+    #[default]
     Assign,
     Remove,
     MarkDone,
@@ -218,7 +217,7 @@ impl ActionEditKind {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ActionEditState {
     pub(crate) action_index: Option<usize>,
     pub(crate) draft_kind: ActionEditKind,
@@ -411,8 +410,6 @@ pub(crate) enum CategoryColumnPickerFocus {
 
 #[derive(Clone)]
 pub(crate) struct CategoryColumnPickerState {
-    #[allow(dead_code)]
-    pub(crate) anchor: CategoryDirectEditAnchor,
     pub(crate) parent_id: CategoryId,
     pub(crate) parent_name: String,
     pub(crate) item_id: ItemId,
@@ -423,7 +420,6 @@ pub(crate) struct CategoryColumnPickerState {
     pub(crate) focus: CategoryColumnPickerFocus,
     pub(crate) list_index: usize,
     pub(crate) selected_ids: HashSet<CategoryId>,
-    pub(crate) create_confirm_name: Option<String>,
 }
 
 impl CategoryDirectEditRow {
@@ -434,7 +430,6 @@ impl CategoryDirectEditRow {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn resolved(category_id: CategoryId, name: String) -> Self {
         Self {
             input: text_buffer::TextBuffer::new(name),
@@ -493,9 +488,10 @@ impl CategoryDirectEditState {
         row_index: usize,
         category_id: CategoryId,
     ) -> bool {
-        self.rows.iter().enumerate().any(|(idx, row)| {
-            idx != row_index && row.category_id.map(|id| id == category_id).unwrap_or(false)
-        })
+        self.rows
+            .iter()
+            .enumerate()
+            .any(|(idx, row)| idx != row_index && row.category_id == Some(category_id))
     }
 
     pub(crate) fn has_duplicate_resolved_category_ids(&self) -> bool {

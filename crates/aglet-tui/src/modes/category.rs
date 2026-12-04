@@ -1,17 +1,12 @@
 use crate::*;
 use aglet_core::date_rules::{
     parse_date_value_expr, render_compare_op, render_date_source, render_date_value_expr,
-    EvaluationContext,
+    resolve_date_value_expr, EvaluationContext,
 };
 use aglet_core::model::{AssignmentSource, ConditionMatchMode, DateMatcher, DateValueExpr};
 use jiff::civil::{DateTime, Time};
 use jiff::Span;
 use CategoryManagerDetailsFocus as Field;
-
-struct WorkflowRolePrepResult {
-    auto_match_disabled: bool,
-    warn_other_derived_sources: bool,
-}
 
 /// Workflow roles by index: 0 is the Ready Queue, anything else the Claim Result.
 const WORKFLOW_ROLE_LABELS: [&str; 2] = ["Ready Queue", "Claim Result"];
@@ -199,34 +194,24 @@ pub(crate) fn draft_value_label(kind: DateConditionDraftKind) -> &'static str {
     }
 }
 
-fn parse_time_today_value_expr(input: &str) -> Result<DateValueExpr, String> {
-    let trimmed = input.trim();
+fn parse_draft_value(time: bool, text: &str) -> Result<DateValueExpr, String> {
+    let trimmed = text.trim();
+    if !time {
+        return parse_date_value_expr(trimmed);
+    }
     if trimmed.is_empty() {
         return Err("time value cannot be empty".to_string());
     }
-    if let Ok(expr) = parse_date_value_expr(trimmed) {
-        return match expr {
-            DateValueExpr::TimeToday(_) => Ok(expr),
-            _ => Err(format!(
-                "expected a time like '1:00pm' or '1:00pm today', got '{trimmed}'"
-            )),
-        };
-    }
-    parse_date_value_expr(&format!("{trimmed} today")).and_then(|expr| match expr {
-        DateValueExpr::TimeToday(_) => Ok(expr),
-        _ => Err(format!("expected a time like '1:00pm', got '{trimmed}'")),
-    })
-}
-
-/// Parses one date-editor input: a time of day when `time` is set, else a date.
-fn parse_draft_value(time: bool, text: &str) -> Result<DateValueExpr, String> {
-    let trimmed = text.trim();
-    if time {
-        parse_time_today_value_expr(trimmed)
-    } else if trimmed.is_empty() {
-        Err("date value cannot be empty".to_string())
-    } else {
-        parse_date_value_expr(trimmed)
+    // A bare time like "1pm" parses once " today" is appended.
+    match parse_date_value_expr(trimmed) {
+        Ok(expr @ DateValueExpr::TimeToday(_)) => Ok(expr),
+        Ok(_) => Err(format!(
+            "expected a time like '1:00pm' or '1:00pm today', got '{trimmed}'"
+        )),
+        Err(_) => match parse_date_value_expr(&format!("{trimmed} today"))? {
+            expr @ DateValueExpr::TimeToday(_) => Ok(expr),
+            _ => Err(format!("expected a time like '1:00pm', got '{trimmed}'")),
+        },
     }
 }
 
@@ -282,32 +267,25 @@ pub(crate) struct DateDraftMessage {
 pub(crate) struct DateConditionDraftFeedback {
     pub(crate) preview: String,
     pub(crate) messages: Vec<DateDraftMessage>,
+    /// The condition's matcher, once every shown input parses.
+    pub(crate) matcher: Option<DateMatcher>,
 }
 
 /// Resolves a range bound to the instant it starts (`end == false`) or ends.
 /// Date-only values cover the whole day.
 fn resolve_range_bound(expr: &DateValueExpr, ctx: &EvaluationContext, end: bool) -> DateTime {
-    let days_from_today = |days: i64| {
-        ctx.today()
-            .checked_add(Span::new().days(days))
-            .expect("relative date should be representable")
-    };
-    let date = match expr {
-        DateValueExpr::Today => ctx.today(),
-        DateValueExpr::Tomorrow => days_from_today(1),
-        DateValueExpr::DaysFromToday(days) => days_from_today(i64::from(*days)),
-        DateValueExpr::DaysAgo(days) => days_from_today(-i64::from(*days)),
-        DateValueExpr::AbsoluteDate(date) => *date,
-        DateValueExpr::AbsoluteDateTime(datetime) => return *datetime,
-        DateValueExpr::TimeToday(time) => return ctx.today().to_datetime(*time),
-    };
-    let date = if end {
-        date.checked_add(Span::new().days(1))
+    let start = resolve_date_value_expr(expr, ctx);
+    let instant = matches!(
+        expr,
+        DateValueExpr::AbsoluteDateTime(_) | DateValueExpr::TimeToday(_)
+    );
+    if end && !instant {
+        start
+            .checked_add(Span::new().days(1))
             .expect("next day should be representable")
     } else {
-        date
-    };
-    date.to_datetime(Time::midnight())
+        start
+    }
 }
 
 pub(crate) fn date_condition_draft_feedback(
@@ -327,6 +305,7 @@ pub(crate) fn date_condition_draft_feedback(
     };
     let mut messages = Vec::new();
     let mut push = |severity, text: String| messages.push(DateDraftMessage { severity, text });
+    let mut matcher = None;
 
     let preview = if draft_uses_range_fields(draft.kind) {
         let (from, from_preview) = parse(&draft.from_input);
@@ -350,6 +329,7 @@ pub(crate) fn date_condition_draft_feedback(
                         format!("Parsed: {from_preview} through {through_preview}"),
                     ),
                 }
+                matcher = Some(DateMatcher::Range { from, through });
             }
             (from, through) => {
                 if let Err(error) = from {
@@ -388,19 +368,44 @@ pub(crate) fn date_condition_draft_feedback(
         };
         match value {
             Err(error) => push(Error, format!("{}: {error}", draft_value_label(draft.kind))),
-            Ok(_) if date_only_cutoff => push(
-                Warning,
-                "Date-only cutoff spans a whole day. Add a time if you meant a clock boundary."
-                    .to_string(),
-            ),
-            Ok(_) => push(Info, parsed),
+            Ok(value) => {
+                if date_only_cutoff {
+                    push(
+                        Warning,
+                        "Date-only cutoff spans a whole day. Add a time if you meant a clock boundary."
+                            .to_string(),
+                    );
+                } else {
+                    push(Info, parsed);
+                }
+                // Today After/Before match the rest or the start of today.
+                matcher = Some(match draft.kind {
+                    DateConditionDraftKind::Compare(op) => DateMatcher::Compare { op, value },
+                    DateConditionDraftKind::TodayAfter => DateMatcher::Range {
+                        from: value,
+                        through: DateValueExpr::Today,
+                    },
+                    _ => DateMatcher::Range {
+                        from: DateValueExpr::Today,
+                        through: value,
+                    },
+                });
+            }
         }
         format!("{preview} -> {category_name}")
     } else {
         push(Info, "Parsed: from 1:00pm today through today".to_string());
+        matcher = Some(DateMatcher::Range {
+            from: DateValueExpr::TimeToday(default_afternoon_start()),
+            through: DateValueExpr::Today,
+        });
         format!("{source} this afternoon -> {category_name}")
     };
-    DateConditionDraftFeedback { preview, messages }
+    DateConditionDraftFeedback {
+        preview,
+        messages,
+        matcher,
+    }
 }
 
 impl App {
@@ -430,72 +435,6 @@ impl App {
         if let Ok(expr) = parse_draft_value(time, input.text()) {
             input.set(render_date_value_expr(&expr));
         }
-    }
-
-    fn prepare_category_for_workflow_role(
-        &mut self,
-        category_id: CategoryId,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<WorkflowRolePrepResult> {
-        let mut category = aglet.store().get_category(category_id)?;
-        let warn_other_derived_sources =
-            !category.conditions.is_empty() || !category.actions.is_empty();
-        let auto_match_disabled = category.enable_implicit_string;
-        if auto_match_disabled {
-            category.enable_implicit_string = false;
-            aglet.update_category(&category)?;
-            let implicit_origin = format!("cat:{}", category.name);
-            let implicit_assigned_item_ids: Vec<_> = aglet
-                .store()
-                .list_items()?
-                .into_iter()
-                .filter_map(|item| {
-                    item.assignments.get(&category_id).and_then(|assignment| {
-                        ((assignment.source() == AssignmentSource::AutoMatch
-                            || assignment.source() == AssignmentSource::AutoClassified)
-                            && assignment.origin.as_deref() == Some(implicit_origin.as_str()))
-                        .then_some(item.id)
-                    })
-                })
-                .collect();
-            if !implicit_assigned_item_ids.is_empty() {
-                for item_id in implicit_assigned_item_ids {
-                    aglet.store().unassign_item(item_id, category_id)?;
-                }
-                let refreshed_category = aglet.store().get_category(category_id)?;
-                aglet.update_category(&refreshed_category)?;
-            }
-        }
-        Ok(WorkflowRolePrepResult {
-            auto_match_disabled,
-            warn_other_derived_sources,
-        })
-    }
-
-    fn workflow_setup_cross_role_conflict_status(
-        &self,
-        aglet: &Aglet<'_>,
-        role_index: usize,
-        selected_category_id: CategoryId,
-    ) -> TuiResult<Option<String>> {
-        let role = usize::from(role_index != 0);
-        let current_role_id = workflow_role_id(&self.workflow_config, role);
-        if workflow_role_id(&self.workflow_config, 1 - role) != Some(selected_category_id)
-            || current_role_id == Some(selected_category_id)
-        {
-            return Ok(None);
-        }
-
-        let selected_name = aglet.store().get_category(selected_category_id)?.name;
-        let current_name = current_role_id
-            .and_then(|category_id| aglet.store().get_category(category_id).ok())
-            .map(|category| category.name)
-            .unwrap_or_else(|| "(unset)".to_string());
-        let (role_label, other_role_label) =
-            (WORKFLOW_ROLE_LABELS[role], WORKFLOW_ROLE_LABELS[1 - role]);
-        Ok(Some(format!(
-            "{selected_name} is already the {other_role_label} category. Select {current_name} to unset {role_label}, or another category to replace it"
-        )))
     }
 
     fn category_manager_save_key_pressed(key: KeyEvent) -> bool {
@@ -618,15 +557,8 @@ impl App {
             self.status = "Category rename canceled (unchanged)".to_string();
             return Ok(());
         }
+        // Reserved categories never get here: `r` refuses them.
         let mut category = aglet.store().get_category(category_id)?;
-        if is_reserved_category_name(&category.name) {
-            self.set_category_manager_inline_action(None);
-            self.status = format!(
-                "Category {} is reserved and cannot be renamed",
-                category.name
-            );
-            return Ok(());
-        }
         category.name = name.clone();
         match aglet.update_category(&category) {
             Ok(result) => {
@@ -960,20 +892,14 @@ impl App {
                     Field::Note => self.start_details_text_edit(DetailsText::Note),
                     Field::Conditions => self.open_condition_edit_list(),
                     Field::Actions => self.open_action_edit_list(),
-                    Field::DecimalPlaces if enter => self
-                        .start_category_manager_numeric_inline_edit(
-                            CategoryManagerDetailsInlineField::DecimalPlaces,
-                        )?,
-                    Field::CurrencySymbol if enter => self
-                        .start_category_manager_numeric_inline_edit(
-                            CategoryManagerDetailsInlineField::CurrencySymbol,
-                        )?,
+                    Field::DecimalPlaces | Field::CurrencySymbol if enter => {
+                        self.start_category_manager_numeric_inline_edit(details_focus)?
+                    }
                     Field::DecimalPlaces | Field::CurrencySymbol => {}
                     toggle => {
                         match toggle {
-                            Field::Integer => self.toggle_selected_category_integer_mode(aglet)?,
-                            Field::ThousandsSeparator => {
-                                self.toggle_selected_category_thousands_separator(aglet)?
+                            Field::Integer | Field::ThousandsSeparator => {
+                                self.toggle_selected_category_numeric_flag(aglet, toggle)?
                             }
                             flag => self.toggle_selected_category_flag(aglet, flag)?,
                         }
@@ -1005,61 +931,52 @@ impl App {
         Ok(())
     }
 
-    fn toggle_selected_category_integer_mode(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let mut next = self
-            .selected_category_numeric_format()
-            .ok_or("No category")?;
-        let was_integer = next.decimal_places == 0;
-        next.decimal_places = if was_integer { 2 } else { 0 };
-        let mode = if was_integer { "decimal" } else { "integer" };
-        self.persist_selected_category_numeric_format(aglet, next, format!("Format: {mode} mode"))
-    }
-
-    fn toggle_selected_category_thousands_separator(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let mut next = self
-            .selected_category_numeric_format()
-            .ok_or("No category")?;
-        next.use_thousands_separator = !next.use_thousands_separator;
-        let state = if next.use_thousands_separator {
-            "enabled"
-        } else {
-            "disabled"
-        };
-        self.persist_selected_category_numeric_format(
-            aglet,
-            next,
-            format!("Thousands separator {state}"),
-        )
-    }
-
-    fn start_category_manager_numeric_inline_edit(
+    /// Integer (on sets 0dp, off restores 2dp) or Thousands separator.
+    fn toggle_selected_category_numeric_flag(
         &mut self,
-        field: CategoryManagerDetailsInlineField,
+        aglet: &Aglet<'_>,
+        field: Field,
     ) -> TuiResult<()> {
+        let mut next = self
+            .selected_category_numeric_format()
+            .ok_or("No category")?;
+        let status = if field == Field::Integer {
+            let was_integer = next.decimal_places == 0;
+            next.decimal_places = if was_integer { 2 } else { 0 };
+            let mode = if was_integer { "decimal" } else { "integer" };
+            format!("Format: {mode} mode")
+        } else {
+            next.use_thousands_separator = !next.use_thousands_separator;
+            let state = if next.use_thousands_separator {
+                "enabled"
+            } else {
+                "disabled"
+            };
+            format!("Thousands separator {state}")
+        };
+        self.persist_selected_category_numeric_format(aglet, next, status)
+    }
+
+    /// Opens the inline editor on Decimal places or Currency symbol.
+    fn start_category_manager_numeric_inline_edit(&mut self, field: Field) -> TuiResult<()> {
         let current = self
             .selected_category_numeric_format()
             .ok_or("No category")?;
-        let (focus, value, label) = match field {
-            CategoryManagerDetailsInlineField::DecimalPlaces => {
-                if current.decimal_places == 0 {
-                    self.status = "Decimal places is disabled while Integer is enabled".to_string();
-                    self.set_category_manager_details_focus(Field::Integer);
-                    return Ok(());
-                }
-                (
-                    Field::DecimalPlaces,
-                    current.decimal_places.to_string(),
-                    "decimal places",
-                )
+        let (value, label) = if field == Field::DecimalPlaces {
+            if current.decimal_places == 0 {
+                self.status = "Decimal places is disabled while Integer is enabled".to_string();
+                self.set_category_manager_details_focus(Field::Integer);
+                return Ok(());
             }
-            CategoryManagerDetailsInlineField::CurrencySymbol => (
-                Field::CurrencySymbol,
+            (current.decimal_places.to_string(), "decimal places")
+        } else {
+            (
                 current.currency_symbol.unwrap_or_default(),
                 "currency symbol",
-            ),
+            )
         };
         self.set_category_manager_focus(CategoryManagerFocus::Details);
-        self.set_category_manager_details_focus(focus);
+        self.set_category_manager_details_focus(field);
         self.set_category_manager_details_inline_input(Some(CategoryManagerDetailsInlineInput {
             field,
             buffer: text_buffer::TextBuffer::new(value),
@@ -1076,19 +993,16 @@ impl App {
             .selected_category_numeric_format()
             .ok_or("No category")?;
         let raw = input.buffer.trimmed();
-        let status = match input.field {
-            CategoryManagerDetailsInlineField::DecimalPlaces => {
-                let Ok(parsed) = raw.parse::<u8>() else {
-                    self.status = "Decimal places must be a non-negative integer".to_string();
-                    return Ok(());
-                };
-                next.decimal_places = parsed;
-                format!("Decimal places set to {parsed}")
-            }
-            CategoryManagerDetailsInlineField::CurrencySymbol => {
-                next.currency_symbol = (!raw.is_empty()).then(|| raw.to_string());
-                "Updated currency symbol".to_string()
-            }
+        let status = if input.field == Field::DecimalPlaces {
+            let Ok(parsed) = raw.parse::<u8>() else {
+                self.status = "Decimal places must be a non-negative integer".to_string();
+                return Ok(());
+            };
+            next.decimal_places = parsed;
+            format!("Decimal places set to {parsed}")
+        } else {
+            next.currency_symbol = (!raw.is_empty()).then(|| raw.to_string());
+            "Updated currency symbol".to_string()
         };
         self.set_category_manager_details_inline_input(None);
         self.persist_selected_category_numeric_format(aglet, next, status)
@@ -1328,7 +1242,7 @@ impl App {
             })
             .unwrap_or(0);
         self.settings.workflow_role_picker = Some(WorkflowRolePickerState {
-            role_index,
+            role_index: role,
             row_index,
             origin,
             scroll_offset: ScrollCell::new(0),
@@ -1372,31 +1286,21 @@ impl App {
                 let Some(row) = visible_row_indices
                     .get(picker.row_index)
                     .and_then(|idx| self.category_rows.get(*idx))
-                    .cloned()
                 else {
                     self.status = "No category selected".to_string();
                     return Ok(true);
                 };
-                let preserved_selection = self.selected_category_id();
-                if let Some(status) = self.workflow_setup_cross_role_conflict_status(
-                    aglet,
-                    picker.role_index,
-                    row.id,
-                )? {
-                    self.status = status;
-                    return Ok(true);
+                if self.assign_workflow_role(aglet, picker.role_index, row.id)? {
+                    self.settings.workflow_role_picker = None;
                 }
-                self.assign_workflow_role(aglet, picker.role_index, row.id, preserved_selection)?;
-                self.settings.workflow_role_picker = None;
             }
             _ => {}
         }
         Ok(true)
     }
 
-    fn clear_workflow_role(&mut self, aglet: &Aglet<'_>, role_index: usize) -> TuiResult<()> {
+    fn clear_workflow_role(&mut self, aglet: &Aglet<'_>, role: usize) -> TuiResult<()> {
         let selected_category_id = self.selected_category_id();
-        let role = usize::from(role_index != 0);
         let role_label = WORKFLOW_ROLE_LABELS[role];
         let mut workflow = self.workflow_config.clone();
         let Some(cleared_id) = workflow_role_slot(&mut workflow, role).take() else {
@@ -1546,40 +1450,33 @@ impl App {
                     self.status = format!("Press {c} again to {verb} selected category ({c}{c})");
                 }
             }
-            KeyCode::Char('n') => {
-                let selected_name = self.selected_category_row().map(|row| row.name.clone());
-                let parent_id = self
-                    .selected_category()
-                    .and_then(|category| category.parent);
-                let status = match selected_name {
-                    Some(name) if parent_id.is_some() => {
-                        let parent_label = self.category_manager_parent_label(parent_id);
-                        format!("Create category at same level as {name} under {parent_label}")
-                    }
-                    Some(name) => format!("Create top-level category at same level as {name}"),
-                    None => "Create top-level category".to_string(),
-                };
-                self.open_category_create_panel(parent_id, status);
-            }
-            KeyCode::Char('N') => {
-                let selected_name = self.selected_category_row().map(|row| row.name.clone());
-                let parent_id = if self.selected_category_is_numeric()
+            // `n` creates a sibling of the selection, `N` a child when it can have one.
+            KeyCode::Char(c @ ('n' | 'N')) => {
+                let child = c == 'N';
+                let parent_id = if !child {
+                    self.selected_category()
+                        .and_then(|category| category.parent)
+                } else if self.selected_category_is_numeric()
                     || self.selected_category_is_reserved()
                 {
                     None
                 } else {
                     self.selected_category_id()
                 };
-                let status = match selected_name {
-                    Some(name) if parent_id.is_some() => {
-                        format!("Create child category under {name}")
+                let name = self.selected_category_row().map(|row| row.name.clone());
+                let status = match (name, parent_id.is_some()) {
+                    (None, _) => "Create top-level category".to_string(),
+                    (Some(name), true) if child => format!("Create child category under {name}"),
+                    (Some(name), false) if child => format!(
+                        "{name} cannot have child categories here; creating top-level category"
+                    ),
+                    (Some(name), true) => format!(
+                        "Create category at same level as {name} under {}",
+                        self.category_manager_parent_label(parent_id)
+                    ),
+                    (Some(name), false) => {
+                        format!("Create top-level category at same level as {name}")
                     }
-                    Some(name) => {
-                        format!(
-                            "{name} cannot have child categories here; creating top-level category"
-                        )
-                    }
-                    None => "Create top-level category".to_string(),
                 };
                 self.open_category_create_panel(parent_id, status);
             }
@@ -1644,64 +1541,85 @@ impl App {
         Ok(())
     }
 
+    /// Makes the picked category the `role` category, first turning off its
+    /// auto-match and dropping the assignments auto-match made. Returns
+    /// false, keeping the picker open, when it already holds the other role.
     fn assign_workflow_role(
         &mut self,
         aglet: &Aglet<'_>,
-        role_index: usize,
+        role: usize,
         category_id: CategoryId,
-        selection_after: Option<CategoryId>,
-    ) -> TuiResult<()> {
-        let Some(row) = self.category_rows.iter().find(|row| row.id == category_id) else {
-            self.status = "No selected category".to_string();
-            return Ok(());
-        };
-        if row.is_reserved {
-            self.status = "Reserved categories cannot be workflow roles".to_string();
-            return Ok(());
-        }
-        if row.value_kind == CategoryValueKind::Numeric {
-            self.status = "Workflow roles are not applicable to numeric categories".to_string();
-            return Ok(());
-        }
-
-        let role = usize::from(role_index != 0);
+    ) -> TuiResult<bool> {
         let (role_label, other_label) =
             (WORKFLOW_ROLE_LABELS[role], WORKFLOW_ROLE_LABELS[1 - role]);
-        let name = aglet.store().get_category(category_id)?.name;
+        let mut category = aglet.store().get_category(category_id)?;
+        let name = category.name.clone();
         let previous_id = workflow_role_id(&self.workflow_config, role);
-        if previous_id == Some(category_id) {
-            self.status = format!("{name} is already the {role_label} category");
-            return Ok(());
-        }
-        if workflow_role_id(&self.workflow_config, 1 - role) == Some(category_id) {
-            self.status = format!(
-                "{name} is already the {other_label} category and cannot also be {role_label}"
-            );
-            return Ok(());
-        }
         let previous_name = previous_id
             .and_then(|existing_id| aglet.store().get_category(existing_id).ok())
             .map(|existing| existing.name);
+        if previous_id == Some(category_id) {
+            self.status = format!("{name} is already the {role_label} category");
+            return Ok(true);
+        }
+        if workflow_role_id(&self.workflow_config, 1 - role) == Some(category_id) {
+            let current = previous_name.as_deref().unwrap_or("(unset)");
+            self.status = format!(
+                "{name} is already the {other_label} category. Select {current} to unset {role_label}, or another category to replace it"
+            );
+            return Ok(false);
+        }
 
-        let prep = self.prepare_category_for_workflow_role(category_id, aglet)?;
+        let warn_other_derived_sources =
+            !category.conditions.is_empty() || !category.actions.is_empty();
+        let auto_match_disabled = category.enable_implicit_string;
+        if auto_match_disabled {
+            category.enable_implicit_string = false;
+            aglet.update_category(&category)?;
+            let implicit_origin = format!("cat:{name}");
+            let implicit_assigned_item_ids: Vec<_> = aglet
+                .store()
+                .list_items()?
+                .into_iter()
+                .filter(|item| {
+                    item.assignments
+                        .get(&category_id)
+                        .is_some_and(|assignment| {
+                            matches!(
+                                assignment.source(),
+                                AssignmentSource::AutoMatch | AssignmentSource::AutoClassified
+                            ) && assignment.origin.as_deref() == Some(implicit_origin.as_str())
+                        })
+                })
+                .map(|item| item.id)
+                .collect();
+            if !implicit_assigned_item_ids.is_empty() {
+                for item_id in implicit_assigned_item_ids {
+                    aglet.store().unassign_item(item_id, category_id)?;
+                }
+                let refreshed_category = aglet.store().get_category(category_id)?;
+                aglet.update_category(&refreshed_category)?;
+            }
+        }
+        let selection = self.selected_category_id().unwrap_or(category_id);
         let mut workflow = self.workflow_config.clone();
         *workflow_role_slot(&mut workflow, role) = Some(category_id);
         aglet.store().set_workflow_config(&workflow)?;
-        self.refresh_and_select(aglet, selection_after.unwrap_or(category_id))?;
+        self.refresh_and_select(aglet, selection)?;
         let mut message = match previous_name {
             Some(previous) => {
                 format!("{name} is now the {role_label} category (replaced {previous})")
             }
             None => format!("{name} is now the {role_label} category"),
         };
-        if prep.auto_match_disabled {
+        if auto_match_disabled {
             message.push_str("; Auto-match disabled for workflow role");
         }
-        if prep.warn_other_derived_sources {
+        if warn_other_derived_sources {
             message.push_str("; warning: profile rules/actions can still assign it");
         }
         self.status = message;
-        Ok(())
+        Ok(true)
     }
 
     // -------------------------------------------------------------------------
@@ -1709,40 +1627,72 @@ impl App {
     // a picker (or the date editor) on one entry.
     // -------------------------------------------------------------------------
 
-    /// Rows offered by the condition and action pickers: every non-reserved
-    /// category, as indices into `category_rows`.
-    pub(crate) fn editor_picker_row_indices(&self) -> Vec<usize> {
-        self.category_rows
+    /// Rows offered by the condition and action pickers (every non-reserved
+    /// category, as indices into `category_rows`) and the position of
+    /// `picker_index` among them, 0 when it is off-list.
+    pub(crate) fn editor_picker_rows(&self, picker_index: usize) -> (Vec<usize>, usize) {
+        let indices: Vec<usize> = self
+            .category_rows
             .iter()
             .enumerate()
             .filter(|(_, row)| !row.is_reserved)
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        let pos = indices.iter().position(|&i| i == picker_index).unwrap_or(0);
+        (indices, pos)
     }
 
-    /// Picker cursor movement: returns the new `category_rows` index, if any.
-    fn editor_picker_step(&self, picker_index: usize, code: KeyCode) -> Option<usize> {
-        let indices = self.editor_picker_row_indices();
-        let pos = indices
-            .iter()
-            .position(|&idx| idx == picker_index)
-            .unwrap_or(0);
-        match code {
-            KeyCode::Char('j') | KeyCode::Down => indices
-                .get((pos + 1).min(indices.len().saturating_sub(1)))
-                .copied(),
-            KeyCode::Char('k') | KeyCode::Up => indices.get(pos.saturating_sub(1)).copied(),
-            _ => None,
+    /// The open condition or action editor's list and picker cursors.
+    fn editor_cursors(&mut self) -> Option<(&mut usize, &mut usize)> {
+        let state = self.category_manager.as_mut()?;
+        match (&mut state.condition_edit, &mut state.action_edit) {
+            (Some(edit), _) => Some((&mut edit.list_index, &mut edit.picker_index)),
+            (None, Some(edit)) => Some((&mut edit.list_index, &mut edit.picker_index)),
+            (None, None) => None,
         }
+    }
+
+    /// j/k in a condition or action picker: moves among the eligible rows.
+    fn move_editor_picker(&mut self, picker_index: usize, code: KeyCode) {
+        let (indices, pos) = self.editor_picker_rows(picker_index);
+        let next = match code {
+            KeyCode::Char('j') | KeyCode::Down => (pos + 1).min(indices.len().saturating_sub(1)),
+            _ => pos.saturating_sub(1),
+        };
+        if let (Some(&next), Some((_, cursor))) = (indices.get(next), self.editor_cursors()) {
+            *cursor = next;
+        }
+    }
+
+    /// Esc and j/k in the condition or action list; returns whether `code`
+    /// was one of them.
+    fn handle_editor_list_nav(&mut self, code: KeyCode, count: usize) -> bool {
+        match code {
+            KeyCode::Esc => {
+                if let Some(state) = &mut self.category_manager {
+                    state.condition_edit = None;
+                    state.action_edit = None;
+                }
+                self.status = DETAILS_FIELD_HINT.to_string();
+            }
+            KeyCode::Char('j') | KeyCode::Down if count > 0 => {
+                if let Some((list_index, _)) = self.editor_cursors() {
+                    *list_index = (*list_index + 1).min(count - 1);
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                if let Some((list_index, _)) = self.editor_cursors() {
+                    *list_index = list_index.saturating_sub(1);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The row under the picker cursor (first eligible row if the cursor is off-list).
     fn editor_picker_row(&self, picker_index: usize) -> Option<CategoryListRow> {
-        let indices = self.editor_picker_row_indices();
-        let pos = indices
-            .iter()
-            .position(|&idx| idx == picker_index)
-            .unwrap_or(0);
+        let (indices, pos) = self.editor_picker_rows(picker_index);
         indices
             .get(pos)
             .and_then(|idx| self.category_rows.get(*idx))
@@ -1762,15 +1712,7 @@ impl App {
 
     fn open_condition_edit_list(&mut self) {
         if let Some(state) = &mut self.category_manager {
-            state.condition_edit = Some(ConditionEditState {
-                condition_index: None,
-                draft_query: Query::default(),
-                list_index: 0,
-                picker_open: false,
-                picker_index: 0,
-                editor_kind: ConditionEditorKind::ProfilePicker,
-                draft_date: DateConditionDraft::default(),
-            });
+            state.condition_edit = Some(ConditionEditState::default());
         }
         self.condition_list_status();
     }
@@ -1901,31 +1843,9 @@ impl App {
             self.status = error.text.clone();
             return Ok(());
         }
-
-        let parse = |input: &text_buffer::TextBuffer, time: bool| {
-            parse_draft_value(time, input.text()).map_err(TuiError::App)
-        };
-        let matcher = match draft.kind {
-            DateConditionDraftKind::Range => DateMatcher::Range {
-                from: parse(&draft.from_input, false)?,
-                through: parse(&draft.through_input, false)?,
-            },
-            DateConditionDraftKind::Compare(op) => DateMatcher::Compare {
-                op,
-                value: parse(&draft.value_input, false)?,
-            },
-            DateConditionDraftKind::TodayAfter => DateMatcher::Range {
-                from: parse(&draft.value_input, true)?,
-                through: DateValueExpr::Today,
-            },
-            DateConditionDraftKind::TodayBefore => DateMatcher::Range {
-                from: DateValueExpr::Today,
-                through: parse(&draft.value_input, true)?,
-            },
-            DateConditionDraftKind::ThisAfternoon => DateMatcher::Range {
-                from: DateValueExpr::TimeToday(default_afternoon_start()),
-                through: DateValueExpr::Today,
-            },
+        // Without an error message every input parsed.
+        let Some(matcher) = feedback.matcher else {
+            return Ok(());
         };
         let condition = Condition::Date {
             source: draft.source,
@@ -2053,23 +1973,10 @@ impl App {
             })
             .unwrap_or_default();
         let count = conditions.len();
+        if self.handle_editor_list_nav(key.code, count) {
+            return Ok(());
+        }
         match key.code {
-            KeyCode::Esc => {
-                if let Some(state) = &mut self.category_manager {
-                    state.condition_edit = None;
-                }
-                self.status = DETAILS_FIELD_HINT.to_string();
-            }
-            KeyCode::Char('j') | KeyCode::Down if count > 0 => {
-                if let Some(e) = self.category_manager_condition_edit_mut() {
-                    e.list_index = (e.list_index + 1).min(count - 1);
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if let Some(e) = self.category_manager_condition_edit_mut() {
-                    e.list_index = e.list_index.saturating_sub(1);
-                }
-            }
             KeyCode::Char('a' | 'A') => self.open_condition_edit_picker(None),
             KeyCode::Char('d' | 'D') => self.open_condition_date_editor(None),
             KeyCode::Char('m' | 'M') => self.toggle_condition_match_mode(aglet)?,
@@ -2148,11 +2055,7 @@ impl App {
         let row = self.editor_picker_row(edit.picker_index);
         match key.code {
             code @ (KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up) => {
-                if let Some(index) = self.editor_picker_step(edit.picker_index, code) {
-                    if let Some(e) = self.category_manager_condition_edit_mut() {
-                        e.picker_index = index;
-                    }
-                }
+                self.move_editor_picker(edit.picker_index, code);
             }
             KeyCode::Enter => self.save_condition_from_picker(aglet, edit)?,
             KeyCode::Esc => self.cancel_condition_picker(),
@@ -2182,14 +2085,7 @@ impl App {
 
     fn open_action_edit_list(&mut self) {
         if let Some(state) = &mut self.category_manager {
-            state.action_edit = Some(ActionEditState {
-                action_index: None,
-                draft_kind: ActionEditKind::Assign,
-                draft_targets: HashSet::new(),
-                list_index: 0,
-                picker_open: false,
-                picker_index: 0,
-            });
+            state.action_edit = Some(ActionEditState::default());
         }
         self.action_list_status();
     }
@@ -2359,23 +2255,10 @@ impl App {
         let count = self
             .selected_category()
             .map_or(0, |category| category.actions.len());
+        if self.handle_editor_list_nav(key.code, count) {
+            return Ok(());
+        }
         match key.code {
-            KeyCode::Esc => {
-                if let Some(state) = &mut self.category_manager {
-                    state.action_edit = None;
-                }
-                self.status = DETAILS_FIELD_HINT.to_string();
-            }
-            KeyCode::Char('j') | KeyCode::Down if count > 0 => {
-                if let Some(e) = self.category_manager_action_edit_mut() {
-                    e.list_index = (e.list_index + 1).min(count - 1);
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                if let Some(e) = self.category_manager_action_edit_mut() {
-                    e.list_index = e.list_index.saturating_sub(1);
-                }
-            }
             KeyCode::Char('a' | 'A') => self.open_action_edit_picker(None),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 self.open_action_edit_picker((edit.list_index < count).then_some(edit.list_index));
@@ -2396,11 +2279,7 @@ impl App {
     ) -> TuiResult<()> {
         let kind = match key.code {
             code @ (KeyCode::Char('j' | 'k') | KeyCode::Down | KeyCode::Up) => {
-                if let Some(index) = self.editor_picker_step(edit.picker_index, code) {
-                    if let Some(e) = self.category_manager_action_edit_mut() {
-                        e.picker_index = index;
-                    }
-                }
+                self.move_editor_picker(edit.picker_index, code);
                 return Ok(());
             }
             KeyCode::Char(' ') => {

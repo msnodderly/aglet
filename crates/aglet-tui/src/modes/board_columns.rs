@@ -592,7 +592,6 @@ impl App {
             meta.parent_name
         );
         self.category_column_picker = Some(CategoryColumnPickerState {
-            anchor: meta.anchor,
             parent_id: meta.parent_id,
             parent_name: meta.parent_name,
             item_id: meta.item_id,
@@ -603,7 +602,6 @@ impl App {
             focus: CategoryColumnPickerFocus::FilterInput,
             list_index: 0,
             selected_ids,
-            create_confirm_name: None,
         });
         self.category_suggest = None;
         self.clear_input();
@@ -816,7 +814,6 @@ impl App {
             state.selected_ids.insert(category_id);
             state.focus = CategoryColumnPickerFocus::FilterInput;
             state.filter.clear();
-            state.create_confirm_name = None; // never set; kept until the field is removed
         }
         self.clamp_category_column_picker_list_index();
         self.apply_category_column_picker_selection(aglet)
