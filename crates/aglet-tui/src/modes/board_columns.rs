@@ -66,20 +66,38 @@ impl App {
         }
     }
 
-    /// Refreshes from the store, then reselects `view_name` and `item_id`.
-    pub(super) fn refresh_and_reselect(
+    /// Saves `view` (an edited copy of the current view) when given, then
+    /// refreshes and reselects the current view and `item_id`.
+    pub(super) fn save_and_reselect(
         &mut self,
-        store: &Store,
-        view_name: Option<&str>,
+        aglet: &Aglet<'_>,
+        view: Option<&View>,
         item_id: Option<ItemId>,
     ) -> TuiResult<()> {
-        self.refresh(store)?;
+        let view_name = self.current_view().map(|v| v.name.clone());
+        if let Some(view) = view {
+            aglet.store().update_view(view)?;
+        }
+        self.refresh(aglet.store())?;
         if let Some(name) = view_name {
-            self.set_view_selection_by_name(name);
+            self.set_view_selection_by_name(&name);
         }
         if let Some(item_id) = item_id {
             self.set_item_selection_by_id(item_id);
         }
+        Ok(())
+    }
+
+    /// `save_and_reselect`, then restores the column cursor.
+    fn save_keeping_column(
+        &mut self,
+        aglet: &Aglet<'_>,
+        view: Option<&View>,
+        item_id: Option<ItemId>,
+    ) -> TuiResult<()> {
+        let column_index = self.column_index;
+        self.save_and_reselect(aglet, view, item_id)?;
+        self.column_index = column_index.min(self.current_slot_column_count());
         Ok(())
     }
 
@@ -91,10 +109,7 @@ impl App {
         item_id: ItemId,
         item_label: &str,
     ) -> TuiResult<()> {
-        let view_name = self.current_view().map(|v| v.name.clone());
-        let column_index = self.column_index;
-        self.refresh_and_reselect(aglet.store(), view_name.as_deref(), Some(item_id))?;
-        self.column_index = column_index.min(self.current_slot_column_count());
+        self.save_keeping_column(aglet, None, Some(item_id))?;
         self.status = format!(
             "Saved column edits for '{}'",
             truncate_board_cell(item_label, 40)
@@ -102,19 +117,36 @@ impl App {
         Ok(())
     }
 
-    /// Section index of the current slot. Without a slot, or in the unmatched
-    /// lane, sets the matching status and returns `None`.
-    fn current_board_section_index(&mut self, unmatched_status: &str) -> Option<usize> {
-        let found = match self.current_slot().map(|slot| &slot.context) {
-            None => Err("No active board slot"),
-            Some(
-                SlotContext::Section { section_index }
-                | SlotContext::GeneratedSection { section_index, .. },
-            ) => Ok(*section_index),
-            Some(SlotContext::Unmatched) => Err(unmatched_status),
+    /// Restores the slot cursor to `slot_index`, clamped to the slots.
+    pub(super) fn restore_slot_index(&mut self, slot_index: usize) {
+        self.slot_index = slot_index.min(self.slots.len().saturating_sub(1));
+    }
+
+    /// The current view (cloned) and the current slot's section index, or
+    /// the status explaining why there is none.
+    fn current_section_target(
+        &self,
+        unmatched_status: &'static str,
+    ) -> Result<(View, usize), &'static str> {
+        let section_index = match self.current_slot().ok_or("No active board slot")?.context {
+            SlotContext::Section { section_index }
+            | SlotContext::GeneratedSection { section_index, .. } => section_index,
+            SlotContext::Unmatched => return Err(unmatched_status),
         };
-        match found {
-            Ok(section_index) => Some(section_index),
+        let view = self.current_view().ok_or("No active view")?;
+        view.sections
+            .get(section_index)
+            .ok_or("Current section not found")?;
+        Ok((view.clone(), section_index))
+    }
+
+    /// `current_section_target`, setting the status when there is none.
+    fn section_target_or_status(
+        &mut self,
+        unmatched_status: &'static str,
+    ) -> Option<(View, usize)> {
+        match self.current_section_target(unmatched_status) {
+            Ok(target) => Some(target),
             Err(status) => {
                 self.status = status.to_string();
                 None
@@ -122,23 +154,24 @@ impl App {
         }
     }
 
+    /// Name of a column heading category, or `(deleted)`.
+    fn column_heading_name(&self, heading: CategoryId) -> String {
+        category_name(&self.categories, heading)
+            .unwrap_or("(deleted)")
+            .to_string()
+    }
+
     fn current_board_add_column_anchor(
         &self,
         direction: AddColumnDirection,
     ) -> TuiResult<BoardAddColumnAnchor> {
-        let slot = self.current_slot().ok_or("No active board slot")?;
-        let (section_index, is_generated_section) = match slot.context {
-            SlotContext::Section { section_index } => (section_index, false),
-            SlotContext::GeneratedSection { section_index, .. } => (section_index, true),
-            SlotContext::Unmatched => {
-                return Err("Cannot add columns from unmatched lane".into());
-            }
-        };
-        let view = self.current_view().ok_or("No active view available")?;
-        let section = view
-            .sections
-            .get(section_index)
-            .ok_or("Current section not found")?;
+        let (view, section_index) =
+            self.current_section_target("Cannot add columns from unmatched lane")?;
+        let is_generated_section = matches!(
+            self.current_slot().map(|slot| &slot.context),
+            Some(SlotContext::GeneratedSection { .. })
+        );
+        let section = &view.sections[section_index];
         if self.column_index > section.columns.len() {
             return Err("Current column is out of range".into());
         }
@@ -351,12 +384,11 @@ impl App {
             Self::section_column_to_board_column_index(section, insert_index);
 
         let selected_item_id = self.selected_item_id();
-        aglet.store().update_view(&view)?;
         self.board_add_column = None;
         self.category_suggest = None;
         self.mode = Mode::Normal;
-        self.refresh_and_reselect(aglet.store(), Some(&view.name), selected_item_id)?;
-        self.slot_index = anchor.slot_index.min(self.slots.len().saturating_sub(1));
+        self.save_and_reselect(aglet, Some(&view), selected_item_id)?;
+        self.restore_slot_index(anchor.slot_index);
         self.column_index = inserted_board_column_index.min(self.current_slot_column_count());
         let name = category_name(&self.categories, category_id).unwrap_or("(unknown)");
         let side = match anchor.direction {
@@ -367,50 +399,39 @@ impl App {
         Ok(())
     }
 
-    fn move_current_board_column_to_index(
+    pub(crate) fn move_current_board_column_relative(
         &mut self,
-        target_board_index: usize,
+        delta: i32,
         aglet: &Aglet<'_>,
     ) -> TuiResult<()> {
-        let Some(section_index) =
-            self.current_board_section_index("Cannot reorder columns in unmatched lane")
+        let Some((mut view, section_index)) =
+            self.section_target_or_status("Cannot reorder columns in unmatched lane")
         else {
             return Ok(());
         };
-        let Some(mut view) = self.current_view().cloned() else {
-            return Err("No active view".into());
-        };
-        let Some(section) = view.sections.get_mut(section_index) else {
-            return Err("Current section not found".into());
-        };
+        let section = &mut view.sections[section_index];
         let current = self.column_index;
         if current > section.columns.len() {
             self.status = "Current column is out of range".to_string();
             return Ok(());
         }
-        let target = target_board_index.min(section.columns.len());
+        let target = next_index_clamped(current, section.columns.len() + 1, delta);
         if current == target {
             self.status = "Column is already in that position".to_string();
             return Ok(());
         }
 
-        let item_board_index = Self::section_item_column_index(section);
-        let moved_label = if current == item_board_index {
-            view.item_column_label
+        let moved_label = match Self::board_column_to_section_column_index(section, current) {
+            Some(index) => self.column_heading_name(section.columns[index].heading),
+            None => view
+                .item_column_label
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "Item".to_string())
-        } else {
-            let heading = Self::board_column_to_section_column_index(section, current)
-                .and_then(|index| section.columns.get(index))
-                .map(|c| c.heading)
-                .ok_or("Current column is out of range")?;
-            category_name(&self.categories, heading)
-                .unwrap_or("(deleted)")
-                .to_string()
+                .unwrap_or_else(|| "Item".to_string()),
         };
 
         // Board order is the section columns with the item column (None) spliced in.
+        let item_board_index = Self::section_item_column_index(section);
         let mut board_tokens: Vec<Option<Column>> = section.columns.drain(..).map(Some).collect();
         board_tokens.insert(item_board_index, None);
         let moved = board_tokens.remove(current);
@@ -420,9 +441,8 @@ impl App {
 
         let selected_slot_index = self.slot_index;
         let selected_item_id = self.selected_item_id();
-        aglet.store().update_view(&view)?;
-        self.refresh_and_reselect(aglet.store(), Some(&view.name), None)?;
-        self.slot_index = selected_slot_index.min(self.slots.len().saturating_sub(1));
+        self.save_and_reselect(aglet, Some(&view), None)?;
+        self.restore_slot_index(selected_slot_index);
         if let Some(item_id) = selected_item_id {
             let restored_in_slot = self
                 .slots
@@ -439,104 +459,51 @@ impl App {
         Ok(())
     }
 
-    pub(crate) fn move_current_board_column_relative(
-        &mut self,
-        delta: i32,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<()> {
-        let Some(section_index) =
-            self.current_board_section_index("Cannot reorder columns in unmatched lane")
-        else {
-            return Ok(());
-        };
-        let max_board_index = self
-            .current_view()
-            .and_then(|v| v.sections.get(section_index))
-            .map_or(0, |s| s.columns.len());
-        let target =
-            next_index_clamped(self.column_index, max_board_index.saturating_add(1), delta);
-        self.move_current_board_column_to_index(target, aglet)
-    }
-
-    /// Section column index of the current board column, or the status that
-    /// explains why it cannot be deleted.
-    fn deletable_section_column(&self, section: &Section) -> Result<usize, &'static str> {
+    /// The current view, its section index, and the section column under
+    /// the board cursor, or the status explaining why it cannot be removed.
+    fn removable_column_target(&self) -> Result<(View, usize, usize), &'static str> {
+        let (view, section_index) =
+            self.current_section_target("Cannot remove columns from unmatched lane")?;
+        let section = &view.sections[section_index];
         if self.column_index == Self::section_item_column_index(section) {
             return Err("Cannot delete Item column (move it with H/L)");
         }
-        Self::board_column_to_section_column_index(section, self.column_index)
-            .ok_or("Current column is out of range")
+        let column = Self::board_column_to_section_column_index(section, self.column_index)
+            .ok_or("Current column is out of range")?;
+        Ok((view, section_index, column))
     }
 
     pub(crate) fn open_remove_current_board_column_confirm(&mut self) {
-        let Some(section_index) =
-            self.current_board_section_index("Cannot remove columns from unmatched lane")
-        else {
-            return;
-        };
-        let Some(view) = self.current_view() else {
-            self.status = "No active view".to_string();
-            return;
-        };
-        let Some(section) = view.sections.get(section_index) else {
-            self.status = "Current section not found".to_string();
-            return;
-        };
-        let heading = self.deletable_section_column(section).and_then(|index| {
-            let column = section.columns.get(index);
-            column
-                .map(|c| c.heading)
-                .ok_or("Current column is out of range")
-        });
-        let label = match heading {
-            Ok(heading) => category_name(&self.categories, heading)
-                .unwrap_or("(deleted)")
-                .to_string(),
-            Err(status) => {
-                self.status = status.to_string();
-                return;
+        match self.removable_column_target() {
+            Ok((view, section_index, column)) => {
+                let label =
+                    self.column_heading_name(view.sections[section_index].columns[column].heading);
+                self.status = format!("WARNING: Delete column '{label}' from this section? [Y/n]");
+                self.mode = Mode::BoardColumnDeleteConfirm { label };
             }
-        };
-        self.status = format!("WARNING: Delete column '{label}' from this section? [Y/n]");
-        self.mode = Mode::BoardColumnDeleteConfirm { label };
+            Err(status) => self.status = status.to_string(),
+        }
     }
 
     fn remove_current_board_column(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let Some(section_index) =
-            self.current_board_section_index("Cannot remove columns from unmatched lane")
-        else {
-            return Ok(());
-        };
-        let Some(mut view) = self.current_view().cloned() else {
-            return Err("No active view".into());
-        };
-        let Some(section) = view.sections.get_mut(section_index) else {
-            return Err("Current section not found".into());
-        };
-        let section_column_index = match self.deletable_section_column(section) {
-            Ok(index) => index,
+        let (mut view, section_index, column) = match self.removable_column_target() {
+            Ok(target) => target,
             Err(status) => {
                 self.status = status.to_string();
                 return Ok(());
             }
         };
-
+        let section = &mut view.sections[section_index];
         let item_board_index = Self::section_item_column_index(section);
-        let removed_column = section.columns.remove(section_column_index);
-        section.item_column_index = if section_column_index < item_board_index {
+        let removed_column = section.columns.remove(column);
+        section.item_column_index = if column < item_board_index {
             item_board_index.saturating_sub(1)
         } else {
             item_board_index.min(section.columns.len())
         };
-        let removed_label = category_name(&self.categories, removed_column.heading)
-            .unwrap_or("(deleted)")
-            .to_string();
-
+        let removed_label = self.column_heading_name(removed_column.heading);
         let selected_item_id = self.selected_item_id();
-        let old_column_index = self.column_index;
-        aglet.store().update_view(&view)?;
-        self.refresh_and_reselect(aglet.store(), Some(&view.name), selected_item_id)?;
-        self.column_index = old_column_index.min(self.current_slot_column_count());
+        self.save_keeping_column(aglet, Some(&view), selected_item_id)?;
         self.status = format!("Removed column '{removed_label}'");
         Ok(())
     }
@@ -592,7 +559,6 @@ impl App {
             meta.parent_name
         );
         self.category_column_picker = Some(CategoryColumnPickerState {
-            anchor: meta.anchor,
             parent_id: meta.parent_id,
             parent_name: meta.parent_name,
             item_id: meta.item_id,
@@ -603,7 +569,6 @@ impl App {
             focus: CategoryColumnPickerFocus::FilterInput,
             list_index: 0,
             selected_ids,
-            create_confirm_name: None,
         });
         self.category_suggest = None;
         self.clear_input();
@@ -816,7 +781,6 @@ impl App {
             state.selected_ids.insert(category_id);
             state.focus = CategoryColumnPickerFocus::FilterInput;
             state.filter.clear();
-            state.create_confirm_name = None; // never set; kept until the field is removed
         }
         self.clamp_category_column_picker_list_index();
         self.apply_category_column_picker_selection(aglet)
@@ -889,7 +853,8 @@ impl App {
             _ => {
                 if let Some(state) = self.board_add_column.as_mut() {
                     if state.input.handle_key_event(key, false) {
-                        state.create_confirm_name = None; // never set; kept until the field is removed
+                        // Never set; tests read the field, and this write keeps it live.
+                        state.create_confirm_name = None;
                         self.update_board_add_column_suggestions();
                     }
                 }

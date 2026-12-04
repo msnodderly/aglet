@@ -786,10 +786,8 @@ impl App {
     fn save_view_keeping_selection(&mut self, aglet: &Aglet<'_>, view: &View) -> TuiResult<()> {
         let selected_slot_index = self.slot_index;
         let selected_item_id = self.selected_item_id();
-        aglet.store().update_view(view)?;
-        self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view.name);
-        self.slot_index = selected_slot_index.min(self.slots.len().saturating_sub(1));
+        self.save_and_reselect(aglet, Some(view), None)?;
+        self.restore_slot_index(selected_slot_index);
         if let Some(item_id) = selected_item_id {
             self.set_item_selection_by_id(item_id);
         }
@@ -875,10 +873,7 @@ impl App {
         let (window_start, window_end) =
             aglet_core::query::compute_datebook_window(config, jiff::Zoned::now().date());
 
-        aglet.store().update_view(&view)?;
-        self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view.name);
-
+        self.save_and_reselect(aglet, Some(&view), None)?;
         self.status = match offset {
             // Bucket offsets have no simple relative phrase; report the
             // visible range instead.

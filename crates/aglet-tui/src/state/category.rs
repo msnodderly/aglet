@@ -411,8 +411,6 @@ pub(crate) enum CategoryColumnPickerFocus {
 
 #[derive(Clone)]
 pub(crate) struct CategoryColumnPickerState {
-    #[allow(dead_code)]
-    pub(crate) anchor: CategoryDirectEditAnchor,
     pub(crate) parent_id: CategoryId,
     pub(crate) parent_name: String,
     pub(crate) item_id: ItemId,
@@ -423,7 +421,6 @@ pub(crate) struct CategoryColumnPickerState {
     pub(crate) focus: CategoryColumnPickerFocus,
     pub(crate) list_index: usize,
     pub(crate) selected_ids: HashSet<CategoryId>,
-    pub(crate) create_confirm_name: Option<String>,
 }
 
 impl CategoryDirectEditRow {
