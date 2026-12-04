@@ -3,38 +3,22 @@ use crate::*;
 
 /// Cycle: integer → 1dp → 2dp → 2dp+thousands → currency (2dp+thousands+$) → integer
 pub(super) fn cycle_numeric_format_preset(current: &NumericFormat) -> NumericFormat {
-    let has_currency = current.currency_symbol.is_some();
-    match (
+    let (decimal_places, use_thousands_separator, currency) = match (
         current.decimal_places,
         current.use_thousands_separator,
-        has_currency,
+        current.currency_symbol.is_some(),
     ) {
-        (0, false, false) => NumericFormat {
-            decimal_places: 1,
-            currency_symbol: None,
-            use_thousands_separator: false,
-        },
-        (1, false, false) => NumericFormat {
-            decimal_places: 2,
-            currency_symbol: None,
-            use_thousands_separator: false,
-        },
-        (2, false, false) => NumericFormat {
-            decimal_places: 2,
-            currency_symbol: None,
-            use_thousands_separator: true,
-        },
-        (2, true, false) => NumericFormat {
-            decimal_places: 2,
-            currency_symbol: Some("$".to_string()),
-            use_thousands_separator: true,
-        },
+        (0, false, false) => (1, false, false),
+        (1, false, false) => (2, false, false),
+        (2, false, false) => (2, true, false),
+        (2, true, false) => (2, true, true),
         // Currency or any custom state → back to integer
-        _ => NumericFormat {
-            decimal_places: 0,
-            currency_symbol: None,
-            use_thousands_separator: false,
-        },
+        _ => (0, false, false),
+    };
+    NumericFormat {
+        decimal_places,
+        currency_symbol: currency.then(|| "$".to_string()),
+        use_thousands_separator,
     }
 }
 
@@ -82,16 +66,24 @@ pub(super) fn inline_create_confirm_key_action(code: KeyCode) -> InlineCreateCon
     }
 }
 
+/// `""` for one, `"s"` otherwise.
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
 impl App {
     pub(crate) fn toggle_preview(&mut self) {
         self.show_preview = !self.show_preview;
+        self.normal_focus = NormalFocus::Board;
         if self.show_preview {
             self.preview_mode = PreviewMode::Summary;
-            self.normal_focus = NormalFocus::Board;
             self.preview_summary_scroll = 0;
             self.status = "Preview opened (Summary). f to focus pane, i for info".to_string();
         } else {
-            self.normal_focus = NormalFocus::Board;
             self.status = "Preview closed".to_string();
         }
     }
@@ -101,38 +93,27 @@ impl App {
             self.status = "Preview is closed (press p to open)".to_string();
             return;
         }
-        self.preview_mode = match self.preview_mode {
-            PreviewMode::Summary => PreviewMode::Provenance,
-            PreviewMode::Provenance => PreviewMode::Summary,
+        let (mode, status) = match self.preview_mode {
+            PreviewMode::Summary => (PreviewMode::Provenance, "Preview mode: Info"),
+            PreviewMode::Provenance => (PreviewMode::Summary, "Preview mode: Summary"),
         };
-        self.status = match self.preview_mode {
-            PreviewMode::Summary => "Preview mode: Summary".to_string(),
-            PreviewMode::Provenance => "Preview mode: Info".to_string(),
-        };
+        self.preview_mode = mode;
+        self.status = status.to_string();
     }
 
     pub(crate) fn scroll_preview(&mut self, delta: i32) {
         if !self.show_preview {
             return;
         }
-        match self.preview_mode {
-            PreviewMode::Summary => {
-                if delta > 0 {
-                    self.preview_summary_scroll = self.preview_summary_scroll.saturating_add(1);
-                } else {
-                    self.preview_summary_scroll = self.preview_summary_scroll.saturating_sub(1);
-                }
-            }
-            PreviewMode::Provenance => {
-                if delta > 0 {
-                    self.preview_provenance_scroll =
-                        self.preview_provenance_scroll.saturating_add(1);
-                } else {
-                    self.preview_provenance_scroll =
-                        self.preview_provenance_scroll.saturating_sub(1);
-                }
-            }
-        }
+        let scroll = match self.preview_mode {
+            PreviewMode::Summary => &mut self.preview_summary_scroll,
+            PreviewMode::Provenance => &mut self.preview_provenance_scroll,
+        };
+        *scroll = if delta > 0 {
+            scroll.saturating_add(1)
+        } else {
+            scroll.saturating_sub(1)
+        };
     }
 
     pub(crate) fn handle_normal_key(
@@ -141,47 +122,32 @@ impl App {
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
         let code = key.code;
-        if let Some(prefix) = self.normal_mode_prefix.take() {
-            match (prefix, code) {
-                (NormalModePrefix::G, KeyCode::Char('a')) => {
+        if let Some(NormalModePrefix::G) = self.normal_mode_prefix.take() {
+            match code {
+                KeyCode::Char('a') => {
                     self.jump_to_all_items_view(aglet)?;
                     self.status = "Jumped to All Items view".to_string();
-                    return Ok(false);
                 }
-                (NormalModePrefix::G, KeyCode::Char('/')) => {
-                    self.begin_global_search_session(aglet)?;
-                    return Ok(false);
-                }
-                (NormalModePrefix::G, KeyCode::Char('s')) => {
-                    self.open_global_settings(aglet.store())?;
-                    return Ok(false);
-                }
-                (NormalModePrefix::G, KeyCode::Esc) => {
-                    self.status = "Cancelled g-prefix command".to_string();
-                    return Ok(false);
-                }
-                (NormalModePrefix::G, _) => {
-                    self.status = "Unknown g command (use ga, g/, or gs)".to_string();
-                    return Ok(false);
-                }
+                KeyCode::Char('/') => self.begin_global_search_session(aglet)?,
+                KeyCode::Char('s') => self.open_global_settings(aglet.store())?,
+                KeyCode::Esc => self.status = "Cancelled g-prefix command".to_string(),
+                _ => self.status = "Unknown g command (use ga, g/, or gs)".to_string(),
             }
+            return Ok(false);
         }
+        let preview_focused = self.show_preview && self.normal_focus == NormalFocus::Preview;
         match code {
             KeyCode::Char('q') => return Ok(true),
             KeyCode::Char(' ') => {
                 if let Some(item_id) = self.selected_item_id() {
                     let is_selected = self.toggle_selected_item(item_id);
                     let selected_count = self.selected_count();
-                    let item_suffix = if selected_count == 1 { "" } else { "s" };
-                    self.status = if is_selected {
-                        format!(
-                            "Selected {selected_count} item{item_suffix} (Space toggles, Esc clears selection)"
-                        )
-                    } else if selected_count == 0 {
+                    self.status = if !is_selected && selected_count == 0 {
                         "Selection cleared".to_string()
                     } else {
                         format!(
-                            "Selected {selected_count} item{item_suffix} (Space toggles, Esc clears selection)"
+                            "Selected {selected_count} item{} (Space toggles, Esc clears selection)",
+                            plural(selected_count)
                         )
                     };
                 } else {
@@ -194,88 +160,49 @@ impl App {
             KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.move_selected_item_between_slots(-1, aglet)?;
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                if self.show_preview && self.normal_focus == NormalFocus::Preview {
-                    self.scroll_preview(1);
-                } else {
-                    self.move_item_cursor(1);
-                }
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                if self.show_preview && self.normal_focus == NormalFocus::Preview {
-                    self.scroll_preview(-1);
-                } else {
-                    self.move_item_cursor(-1);
-                }
-            }
+            KeyCode::Down | KeyCode::Char('j') if preview_focused => self.scroll_preview(1),
+            KeyCode::Up | KeyCode::Char('k') if preview_focused => self.scroll_preview(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.move_item_cursor(1),
+            KeyCode::Up | KeyCode::Char('k') => self.move_item_cursor(-1),
             KeyCode::Right | KeyCode::Char('l') => {
-                if self.is_horizontal_section_flow() {
-                    self.move_slot_cursor(1);
+                if !self.is_horizontal_section_flow()
+                    && self.column_index < self.current_slot_column_count()
+                {
+                    self.column_index += 1;
                 } else {
-                    let max_cols = self.current_slot_column_count();
-                    if self.column_index < max_cols {
-                        self.column_index += 1;
-                    } else {
-                        self.move_slot_cursor(1);
-                    }
+                    self.move_slot_cursor(1);
                 }
             }
             KeyCode::Left | KeyCode::Char('h') => {
-                if self.is_horizontal_section_flow() {
-                    self.move_slot_cursor(-1);
-                } else if self.column_index > 0 {
+                if !self.is_horizontal_section_flow() && self.column_index > 0 {
                     self.column_index -= 1;
                 } else {
                     self.move_slot_cursor(-1);
                 }
             }
-            KeyCode::Char('H') => {
-                self.move_current_board_column_relative(-1, aglet)?;
-            }
-            KeyCode::Char('L') => {
-                self.move_current_board_column_relative(1, aglet)?;
-            }
+            KeyCode::Char('H') => self.move_current_board_column_relative(-1, aglet)?,
+            KeyCode::Char('L') => self.move_current_board_column_relative(1, aglet)?,
             KeyCode::Char('+') => {
                 if let Err(err) = self.open_board_add_column_picker(AddColumnDirection::Right) {
                     self.status = err.to_string();
                 }
             }
-            KeyCode::Char('-') => {
-                self.open_remove_current_board_column_confirm();
-            }
-            KeyCode::Char('n') => {
-                self.open_input_panel_add_item();
-            }
-            KeyCode::Char('?') => {
-                self.mode = Mode::HelpPanel { scroll: 0 };
-            }
-            KeyCode::Char('m') => {
-                self.toggle_current_view_section_flow(aglet)?;
-            }
-            KeyCode::Char('z') => {
-                self.cycle_current_board_display_mode(aglet)?;
-            }
+            KeyCode::Char('-') => self.open_remove_current_board_column_confirm(),
+            KeyCode::Char('n') => self.open_input_panel_add_item(),
+            KeyCode::Char('?') => self.mode = Mode::HelpPanel { scroll: 0 },
+            KeyCode::Char('m') => self.toggle_current_view_section_flow(aglet)?,
+            KeyCode::Char('z') => self.cycle_current_board_display_mode(aglet)?,
             KeyCode::Char('s') | KeyCode::Char('<') => {
                 self.sort_current_slot_by_active_column(None, aglet)?;
             }
             KeyCode::Char('S') | KeyCode::Char('>') => {
                 self.sort_current_slot_by_active_column(Some(SortDirection::Desc), aglet)?;
             }
-            KeyCode::Char('F') => {
-                self.cycle_column_summary_fn(aglet)?;
-            }
-            KeyCode::Char('b') => {
-                self.open_link_wizard(LinkWizardAction::BlockedBy);
-            }
-            KeyCode::Char('B') => {
-                self.open_link_wizard(LinkWizardAction::Blocks);
-            }
-            KeyCode::Char('e') => {
-                self.open_input_panel_edit_item();
-            }
-            KeyCode::Char('C') => {
-                self.open_suggestion_review(aglet)?;
-            }
+            KeyCode::Char('F') => self.cycle_column_summary_fn(aglet)?,
+            KeyCode::Char('b') => self.open_link_wizard(LinkWizardAction::BlockedBy),
+            KeyCode::Char('B') => self.open_link_wizard(LinkWizardAction::Blocks),
+            KeyCode::Char('e') => self.open_input_panel_edit_item(),
+            KeyCode::Char('C') => self.open_suggestion_review(aglet)?,
             KeyCode::Enter => {
                 if self.column_index != self.current_slot_item_column_index() {
                     self.open_category_column_editor();
@@ -301,15 +228,18 @@ impl App {
             KeyCode::Esc => {
                 if self.has_selected_items() {
                     let cleared_count = self.clear_selected_items();
-                    let item_suffix = if cleared_count == 1 { "" } else { "s" };
-                    self.status = format!("Cleared selection ({cleared_count} item{item_suffix})");
+                    self.status = format!(
+                        "Cleared selection ({cleared_count} item{})",
+                        plural(cleared_count)
+                    );
                 } else if self.global_search_active() {
                     self.restore_global_search_session(aglet)?;
                 } else {
                     self.search_buffer.clear();
-                    let target = self.slot_index;
-                    if target < self.section_filters.len()
-                        && self.section_filters[target].take().is_some()
+                    if self
+                        .section_filters
+                        .get_mut(self.slot_index)
+                        .is_some_and(|filter| filter.take().is_some())
                     {
                         self.refresh(aglet.store())?;
                         self.status = "Filter cleared".to_string();
@@ -327,70 +257,31 @@ impl App {
                     keymap::hint_summary(keymap::VIEW_PICKER_HINTS)
                 );
             }
-            KeyCode::F(10) => {
-                self.open_global_settings(aglet.store())?;
-            }
+            KeyCode::F(10) => self.open_global_settings(aglet.store())?,
             KeyCode::F(9) | KeyCode::Char('c') => {
                 self.mode = Mode::CategoryManager;
                 self.open_category_manager_session();
                 self.status =
                     "Category manager: Enter focuses details pane, e/i/a quick toggles, n/N create, r rename, x delete, J/K move, H/L or <</>> level".to_string();
             }
-            KeyCode::Char(',') => {
-                self.cycle_view(-1, aglet)?;
-            }
-            KeyCode::Char('.') => {
-                self.cycle_view(1, aglet)?;
-            }
-            KeyCode::Tab => self.move_slot_cursor(1),
-            KeyCode::BackTab => self.move_slot_cursor(-1),
-            KeyCode::Char('f') => {
-                self.cycle_column_numeric_format(aglet)?;
-            }
+            KeyCode::Char(',') => self.cycle_view(-1, aglet)?,
+            KeyCode::Char('.') => self.cycle_view(1, aglet)?,
+            KeyCode::Tab | KeyCode::Char('J') => self.move_slot_cursor(1),
+            KeyCode::BackTab | KeyCode::Char('K') => self.move_slot_cursor(-1),
+            KeyCode::Char('f') => self.cycle_column_numeric_format(aglet)?,
             KeyCode::Char('g') => {
                 self.normal_mode_prefix = Some(NormalModePrefix::G);
                 self.status =
                     "g-prefix: ga=All Items, g/=Global search, gs=Global Settings".to_string();
             }
-            KeyCode::Char('a') => {
-                if self.selected_item_id().is_none() {
-                    self.status = "No selected item to edit categories".to_string();
-                } else if self.item_assign_visible_category_row_indices().is_empty() {
-                    self.status = "No categories available".to_string();
-                } else {
-                    self.mode = Mode::ItemAssignPicker;
-                    self.start_item_assign_session();
-                    self.clamp_item_assign_category_index();
-                    self.item_assign_pane = ItemAssignPane::Categories;
-                    self.view_assign_rows = build_view_assign_rows(&self.views);
-                    self.item_assign_view_row_index = 0;
-                    self.item_assign_preview = AssignmentPreview::default();
-                    self.reload_item_assign_vetoes();
-                    self.compute_assignment_preview(aglet);
-                    self.clear_input();
-                    self.status = if self.has_selected_items() {
-                        let selected_count = self.selected_count();
-                        let item_suffix = if selected_count == 1 { "" } else { "s" };
-                        format!(
-                            "Batch categories for {selected_count} selected item{item_suffix}: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel"
-                        )
-                    } else {
-                        "Item categories: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel"
-                            .to_string()
-                    };
-                }
-            }
+            KeyCode::Char('a') => self.open_item_assign_picker(aglet),
             KeyCode::Char('u') => {
                 let persisted = self
                     .current_view()
-                    .map(|view| view.hide_dependent_items)
-                    .unwrap_or(false);
+                    .is_some_and(|view| view.hide_dependent_items);
                 let next_hide_dependent = !self.effective_hide_dependent_items();
-                self.session_hide_dependent_items_override = if next_hide_dependent == persisted {
-                    None
-                } else {
-                    Some(next_hide_dependent)
-                };
+                self.session_hide_dependent_items_override =
+                    (next_hide_dependent != persisted).then_some(next_hide_dependent);
                 self.refresh(aglet.store())?;
                 self.status = format!(
                     "Hide dependent items: {} (session-only)",
@@ -398,21 +289,14 @@ impl App {
                 );
             }
             KeyCode::Char('p') => self.toggle_preview(),
-            KeyCode::Char('i') => self.toggle_preview_mode(),
-            KeyCode::Char('o') => self.toggle_preview_mode(),
-            KeyCode::Char('J') => {
-                self.move_slot_cursor(1);
-            }
-            KeyCode::Char('K') => {
-                self.move_slot_cursor(-1);
-            }
+            KeyCode::Char('i') | KeyCode::Char('o') => self.toggle_preview_mode(),
             KeyCode::Char('r') => {
-                if let Some(item_id) = self.selected_item_id() {
-                    if let Some(view) = self.current_view().cloned() {
-                        aglet.remove_item_from_view(item_id, &view)?;
-                        self.refresh(aglet.store())?;
-                        self.status = "Removed item from current view".to_string();
-                    }
+                if let (Some(item_id), Some(view)) =
+                    (self.selected_item_id(), self.current_view().cloned())
+                {
+                    aglet.remove_item_from_view(item_id, &view)?;
+                    self.refresh(aglet.store())?;
+                    self.status = "Removed item from current view".to_string();
                 }
             }
             KeyCode::Char('d') | KeyCode::Char('D') => {
@@ -429,82 +313,95 @@ impl App {
             KeyCode::Char('x') => {
                 if self.has_selected_items() {
                     let selected_count = self.selected_count();
-                    let item_suffix = if selected_count == 1 { "" } else { "s" };
                     self.mode = Mode::ConfirmDelete(DeleteTarget::Items(
                         self.selected_item_ids_in_view_order(),
                     ));
-                    self.status =
-                        format!("Delete {selected_count} selected item{item_suffix}? y/n");
+                    self.status = format!(
+                        "Delete {selected_count} selected item{}? y/n",
+                        plural(selected_count)
+                    );
                 } else if let Some(item_id) = self.selected_item_id() {
                     self.mode = Mode::ConfirmDelete(DeleteTarget::Item(item_id));
                     self.status = "Delete item? y/n".to_string();
                 }
             }
-            KeyCode::Char(']') => {
-                self.move_selected_item_between_slots(1, aglet)?;
-            }
-            KeyCode::Char('[') => {
-                self.move_selected_item_between_slots(-1, aglet)?;
-            }
-            KeyCode::Char('}') => {
-                self.datebook_browse(1, DatebookBrowseStep::Bucket, aglet)?;
-            }
-            KeyCode::Char('{') => {
-                self.datebook_browse(-1, DatebookBrowseStep::Bucket, aglet)?;
-            }
-            KeyCode::Char(')') => {
-                self.datebook_browse(1, DatebookBrowseStep::Window, aglet)?;
-            }
-            KeyCode::Char('(') => {
-                self.datebook_browse(-1, DatebookBrowseStep::Window, aglet)?;
-            }
-            KeyCode::Char('0') => {
-                self.datebook_browse(0, DatebookBrowseStep::Bucket, aglet)?;
-            }
-            KeyCode::Char('=') => {
-                let item_ids: Vec<ItemId> = if self.has_selected_items() {
-                    self.selected_item_ids_in_view_order()
-                } else {
-                    self.selected_item_id().into_iter().collect()
-                };
-                if item_ids.is_empty() {
-                    self.status = "No item selected to classify".to_string();
-                } else {
-                    let mut submitted = 0usize;
-                    let mut already_in_flight = 0usize;
-                    let mut no_providers = 0usize;
-                    for &item_id in &item_ids {
-                        match self.submit_background_classification(aglet, item_id)? {
-                            BackgroundClassificationSubmitResult::Submitted => {
-                                submitted += 1;
-                            }
-                            BackgroundClassificationSubmitResult::AlreadyInFlight => {
-                                already_in_flight += 1;
-                            }
-                            BackgroundClassificationSubmitResult::NoProvidersEnabled => {
-                                no_providers += 1;
-                            }
-                        }
-                    }
-                    if submitted > 0 {
-                        // No status message needed — footer shows [classifying N…]
-                    } else if already_in_flight > 0 && no_providers == 0 {
-                        self.status = "Already classifying selected items".to_string();
-                    } else if no_providers > 0 && already_in_flight == 0 {
-                        self.status = "Background semantic classification is off".to_string();
-                    } else if already_in_flight > 0 && no_providers > 0 {
-                        self.status = format!(
-                            "{already_in_flight} already classifying, {no_providers} skipped because background semantic classification is off"
-                        );
-                    } else {
-                        self.status = "No classification jobs submitted".to_string();
-                    }
-                }
-            }
+            KeyCode::Char(']') => self.move_selected_item_between_slots(1, aglet)?,
+            KeyCode::Char('[') => self.move_selected_item_between_slots(-1, aglet)?,
+            KeyCode::Char('}') => self.datebook_browse(1, DatebookBrowseStep::Bucket, aglet)?,
+            KeyCode::Char('{') => self.datebook_browse(-1, DatebookBrowseStep::Bucket, aglet)?,
+            KeyCode::Char(')') => self.datebook_browse(1, DatebookBrowseStep::Window, aglet)?,
+            KeyCode::Char('(') => self.datebook_browse(-1, DatebookBrowseStep::Window, aglet)?,
+            KeyCode::Char('0') => self.datebook_browse(0, DatebookBrowseStep::Bucket, aglet)?,
+            KeyCode::Char('=') => self.classify_selected_items(aglet)?,
             _ => {}
         }
 
         Ok(false)
+    }
+
+    /// `a`: opens the category assign picker for the selected item(s).
+    fn open_item_assign_picker(&mut self, aglet: &Aglet<'_>) {
+        if self.selected_item_id().is_none() {
+            self.status = "No selected item to edit categories".to_string();
+            return;
+        }
+        if self.item_assign_visible_category_row_indices().is_empty() {
+            self.status = "No categories available".to_string();
+            return;
+        }
+        self.mode = Mode::ItemAssignPicker;
+        self.start_item_assign_session();
+        self.clamp_item_assign_category_index();
+        self.item_assign_pane = ItemAssignPane::Categories;
+        self.view_assign_rows = build_view_assign_rows(&self.views);
+        self.item_assign_view_row_index = 0;
+        self.item_assign_preview = AssignmentPreview::default();
+        self.reload_item_assign_vetoes();
+        self.compute_assignment_preview(aglet);
+        self.clear_input();
+        let selected_count = self.selected_count();
+        self.status = if self.has_selected_items() {
+            format!(
+                "Batch categories for {selected_count} selected item{}: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel",
+                plural(selected_count)
+            )
+        } else {
+            "Item categories: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel"
+                .to_string()
+        };
+    }
+
+    /// `=`: queues background classification for the selected item(s).
+    fn classify_selected_items(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
+        let item_ids: Vec<ItemId> = if self.has_selected_items() {
+            self.selected_item_ids_in_view_order()
+        } else {
+            self.selected_item_id().into_iter().collect()
+        };
+        if item_ids.is_empty() {
+            self.status = "No item selected to classify".to_string();
+            return Ok(());
+        }
+        let (mut submitted, mut already_in_flight, mut no_providers) = (0usize, 0usize, 0usize);
+        for item_id in item_ids {
+            match self.submit_background_classification(aglet, item_id)? {
+                BackgroundClassificationSubmitResult::Submitted => submitted += 1,
+                BackgroundClassificationSubmitResult::AlreadyInFlight => already_in_flight += 1,
+                BackgroundClassificationSubmitResult::NoProvidersEnabled => no_providers += 1,
+            }
+        }
+        // When anything was submitted the footer shows [classifying N…].
+        if submitted == 0 {
+            self.status = match (already_in_flight > 0, no_providers > 0) {
+                (true, false) => "Already classifying selected items".to_string(),
+                (false, true) => "Background semantic classification is off".to_string(),
+                (true, true) => format!(
+                    "{already_in_flight} already classifying, {no_providers} skipped because background semantic classification is off"
+                ),
+                (false, false) => "No classification jobs submitted".to_string(),
+            };
+        }
+        Ok(())
     }
 
     pub(crate) fn done_toggle_return_mode(origin: DoneToggleOrigin) -> Mode {
@@ -519,32 +416,20 @@ impl App {
         was_done: bool,
         removed_blocker_links: usize,
     ) -> String {
-        if was_done {
-            return match origin {
-                DoneToggleOrigin::NormalMode => "Marked item not-done".to_string(),
-                DoneToggleOrigin::ItemAssignPicker => {
-                    "Removed category Done (marked not-done)".to_string()
-                }
-            };
-        }
-
-        if removed_blocker_links > 0 {
-            let suffix = if removed_blocker_links == 1 { "" } else { "s" };
-            return match origin {
-                DoneToggleOrigin::NormalMode => format!(
-                    "Marked item done and removed {removed_blocker_links} blocking link{suffix}"
-                ),
-                DoneToggleOrigin::ItemAssignPicker => format!(
-                    "Assigned item to category Done (marked done; removed {removed_blocker_links} blocking link{suffix})"
-                ),
-            };
-        }
-
-        match origin {
-            DoneToggleOrigin::NormalMode => "Marked item done".to_string(),
-            DoneToggleOrigin::ItemAssignPicker => {
-                "Assigned item to category Done (marked done)".to_string()
+        let from_picker = origin == DoneToggleOrigin::ItemAssignPicker;
+        let links = format!(
+            "{removed_blocker_links} blocking link{}",
+            plural(removed_blocker_links)
+        );
+        match (was_done, removed_blocker_links > 0, from_picker) {
+            (true, _, false) => "Marked item not-done".to_string(),
+            (true, _, true) => "Removed category Done (marked not-done)".to_string(),
+            (false, true, false) => format!("Marked item done and removed {links}"),
+            (false, true, true) => {
+                format!("Assigned item to category Done (marked done; removed {links})")
             }
+            (false, false, false) => "Marked item done".to_string(),
+            (false, false, true) => "Assigned item to category Done (marked done)".to_string(),
         }
     }
 
@@ -586,46 +471,65 @@ impl App {
         Ok(())
     }
 
+    /// Items the selected item blocks, from the loaded link map.
+    fn blocked_item_ids(&self, item_id: ItemId) -> Vec<ItemId> {
+        self.item_links_by_item_id
+            .get(&item_id)
+            .map(|links| links.blocks.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn begin_done_toggle_or_confirm(
         &mut self,
         aglet: &Aglet<'_>,
         item_id: ItemId,
         origin: DoneToggleOrigin,
     ) -> TuiResult<()> {
-        let was_done = self
-            .selected_item()
-            .map(|item| item.is_done)
-            .unwrap_or(false);
+        let was_done = self.selected_item().is_some_and(|item| item.is_done);
         if !was_done && !self.selected_item_has_actionable_assignment() {
             self.status =
                 "Done unavailable: item has no actionable category assignments".to_string();
             return Ok(());
         }
 
-        if !was_done {
-            let blocked_item_ids = self
-                .item_links_by_item_id
-                .get(&item_id)
-                .map(|links| links.blocks.clone())
-                .unwrap_or_default();
-            if !blocked_item_ids.is_empty() {
-                let blocked_count = blocked_item_ids.len();
-                let suffix = if blocked_count == 1 { "" } else { "s" };
-                self.mode = Mode::DoneBlocksConfirm(DoneBlocksConfirmState {
-                    scope: DoneBlocksConfirmScope::Single {
-                        item_id,
-                        blocked_item_ids,
-                    },
-                    origin,
-                });
-                self.status = format!(
-                    "This item blocks {blocked_count} other item{suffix}. Remove that link and mark done?"
-                );
-                return Ok(());
-            }
+        let blocked_item_ids = self.blocked_item_ids(item_id);
+        if !was_done && !blocked_item_ids.is_empty() {
+            let blocked_count = blocked_item_ids.len();
+            self.mode = Mode::DoneBlocksConfirm(DoneBlocksConfirmState {
+                scope: DoneBlocksConfirmScope::Single {
+                    item_id,
+                    blocked_item_ids,
+                },
+                origin,
+            });
+            self.status = format!(
+                "This item blocks {blocked_count} other item{}. Remove that link and mark done?",
+                plural(blocked_count)
+            );
+            return Ok(());
         }
 
         self.apply_done_toggle_action(aglet, item_id, was_done, origin, &[])
+    }
+
+    fn loaded_item(&self, item_id: ItemId) -> Option<&Item> {
+        self.all_items.iter().find(|item| item.id == item_id)
+    }
+
+    fn item_has_actionable_assignment(&self, item: &Item) -> bool {
+        item.assignments.keys().any(|category_id| {
+            self.categories
+                .iter()
+                .find(|category| category.id == *category_id)
+                .is_some_and(|category| category.is_actionable)
+        })
+    }
+
+    /// A batch marks done unless every item is already done.
+    fn batch_marks_done(&self, item_ids: &[ItemId]) -> bool {
+        !item_ids
+            .iter()
+            .all(|item_id| self.loaded_item(*item_id).is_some_and(|item| item.is_done))
     }
 
     pub(crate) fn batch_toggle_selected_items_done(
@@ -639,49 +543,18 @@ impl App {
             return Ok(());
         }
 
-        let mark_done = !action_item_ids.iter().all(|item_id| {
-            self.all_items
+        if self.batch_marks_done(&action_item_ids) {
+            // Count blockers among the items that would actually be marked done.
+            let blocked_counts: Vec<usize> = action_item_ids
                 .iter()
-                .find(|item| item.id == *item_id)
-                .is_some_and(|item| item.is_done)
-        });
-        if mark_done {
-            let mut blocking_item_count = 0usize;
-            let mut blocked_link_count = 0usize;
-            for item_id in &action_item_ids {
-                let Some(item) = self
-                    .all_items
-                    .iter()
-                    .find(|candidate| candidate.id == *item_id)
-                else {
-                    continue;
-                };
-                if item.is_done {
-                    continue;
-                }
-                let has_actionable_assignment = item.assignments.keys().any(|category_id| {
-                    self.categories
-                        .iter()
-                        .find(|category| category.id == *category_id)
-                        .is_some_and(|category| category.is_actionable)
-                });
-                if !has_actionable_assignment {
-                    continue;
-                }
-                let blocked_count = self
-                    .item_links_by_item_id
-                    .get(item_id)
-                    .map(|links| links.blocks.len())
-                    .unwrap_or(0);
-                if blocked_count > 0 {
-                    blocking_item_count += 1;
-                    blocked_link_count += blocked_count;
-                }
-            }
-
+                .filter_map(|item_id| self.loaded_item(*item_id))
+                .filter(|item| !item.is_done && self.item_has_actionable_assignment(item))
+                .map(|item| self.blocked_item_ids(item.id).len())
+                .filter(|count| *count > 0)
+                .collect();
+            let blocking_item_count = blocked_counts.len();
+            let blocked_link_count: usize = blocked_counts.iter().sum();
             if blocked_link_count > 0 {
-                let item_suffix = if blocking_item_count == 1 { "" } else { "s" };
-                let blocked_suffix = if blocked_link_count == 1 { "" } else { "s" };
                 self.mode = Mode::DoneBlocksConfirm(DoneBlocksConfirmState {
                     scope: DoneBlocksConfirmScope::Batch {
                         item_ids: action_item_ids,
@@ -691,7 +564,9 @@ impl App {
                     origin,
                 });
                 self.status = format!(
-                    "{blocking_item_count} selected item{item_suffix} blocks {blocked_link_count} other item{blocked_suffix}. Remove those links and mark done?"
+                    "{blocking_item_count} selected item{} blocks {blocked_link_count} other item{}. Remove those links and mark done?",
+                    plural(blocking_item_count),
+                    plural(blocked_link_count)
                 );
                 return Ok(());
             }
@@ -713,81 +588,43 @@ impl App {
             return Ok(());
         }
 
-        let mark_done = !item_ids.iter().all(|item_id| {
-            self.all_items
-                .iter()
-                .find(|item| item.id == *item_id)
-                .is_some_and(|item| item.is_done)
-        });
+        let mark_done = self.batch_marks_done(item_ids);
         let anchor_id = self.selected_item_id().unwrap_or(item_ids[0]);
-        let mut changed = 0usize;
-        let mut skipped = 0usize;
-        let mut failed = 0usize;
-        let mut removed_links = 0usize;
+        let (mut changed, mut skipped, mut failed, mut removed_links) = (0usize, 0, 0, 0);
         let mut first_error = None;
         let mut toggled_ids: Vec<ItemId> = Vec::new();
 
         for item_id in item_ids {
-            let Some(item) = self
-                .all_items
-                .iter()
-                .find(|candidate| candidate.id == *item_id)
-            else {
-                failed += 1;
-                if first_error.is_none() {
-                    first_error = Some(format!("item {} is no longer available", item_id));
-                }
-                continue;
-            };
-
-            if mark_done {
-                if item.is_done {
+            let error = match self.loaded_item(*item_id) {
+                None => Some(format!("item {} is no longer available", item_id)),
+                Some(item) if item.is_done == mark_done => {
                     skipped += 1;
                     continue;
                 }
-                let has_actionable_assignment = item.assignments.keys().any(|category_id| {
-                    self.categories
-                        .iter()
-                        .find(|category| category.id == *category_id)
-                        .is_some_and(|category| category.is_actionable)
-                });
-                if !has_actionable_assignment {
-                    failed += 1;
-                    if first_error.is_none() {
-                        first_error = Some(format!(
-                            "item '{}' has no actionable category assignments",
-                            truncate_board_cell(&item.text, 24)
-                        ));
-                    }
-                    continue;
+                Some(item) if mark_done && !self.item_has_actionable_assignment(item) => {
+                    Some(format!(
+                        "item '{}' has no actionable category assignments",
+                        truncate_board_cell(&item.text, 24)
+                    ))
                 }
-            } else if !item.is_done {
-                skipped += 1;
-                continue;
-            }
-
-            match aglet.toggle_item_done(*item_id) {
-                Ok(_) => {
-                    changed += 1;
-                    toggled_ids.push(*item_id);
-                    if mark_done && remove_blocking_links {
-                        let blocked_ids = self
-                            .item_links_by_item_id
-                            .get(item_id)
-                            .map(|links| links.blocks.clone())
-                            .unwrap_or_default();
-                        for blocked_id in &blocked_ids {
-                            aglet.unlink_items_blocks(*item_id, *blocked_id)?;
-                            removed_links += 1;
+                Some(_) => match aglet.toggle_item_done(*item_id) {
+                    Ok(_) => {
+                        changed += 1;
+                        toggled_ids.push(*item_id);
+                        if mark_done && remove_blocking_links {
+                            for blocked_id in self.blocked_item_ids(*item_id) {
+                                aglet.unlink_items_blocks(*item_id, blocked_id)?;
+                                removed_links += 1;
+                            }
                         }
+                        None
                     }
-                }
-                Err(err) => {
-                    failed += 1;
-                    if first_error.is_none() {
-                        first_error = Some(err.to_string());
-                    }
-                }
+                    Err(err) => Some(err.to_string()),
+                },
+            };
+            if let Some(error) = error {
+                failed += 1;
+                first_error.get_or_insert(error);
             }
         }
 
@@ -842,48 +679,33 @@ impl App {
         let slot_index = self
             .slot_index
             .min(self.slot_sort_keys.len().saturating_sub(1));
-        {
-            let sort_keys = self
-                .slot_sort_keys
-                .get_mut(slot_index)
-                .ok_or("Sort state unavailable".to_string())?;
-
-            if sort_keys.is_empty() {
-                sort_keys.push(SlotSortKey {
-                    column,
-                    direction: preferred_direction.unwrap_or(SortDirection::Asc),
-                });
-            } else if sort_keys[0].column == column {
-                let current_direction = sort_keys[0].direction;
-                if let Some(direction) = preferred_direction {
-                    if current_direction == direction {
+        let sort_keys = self
+            .slot_sort_keys
+            .get_mut(slot_index)
+            .ok_or("Sort state unavailable".to_string())?;
+        let direction = preferred_direction.unwrap_or(SortDirection::Asc);
+        match sort_keys.iter().position(|key| key.column == column) {
+            // Re-sorting the primary column: no direction flips asc to desc
+            // and drops desc; an explicit direction drops when repeated.
+            Some(0) => {
+                let current = sort_keys[0].direction;
+                let next = match preferred_direction {
+                    Some(direction) => (direction != current).then_some(direction),
+                    None => (current == SortDirection::Asc).then_some(SortDirection::Desc),
+                };
+                match next {
+                    Some(direction) => sort_keys[0].direction = direction,
+                    None => {
                         sort_keys.remove(0);
-                    } else {
-                        sort_keys[0].direction = direction;
-                    }
-                } else {
-                    match current_direction {
-                        SortDirection::Asc => sort_keys[0].direction = SortDirection::Desc,
-                        SortDirection::Desc => {
-                            sort_keys.remove(0);
-                        }
                     }
                 }
-            } else if let Some(existing_index) =
-                sort_keys.iter().position(|key| key.column == column)
-            {
-                let mut key = sort_keys.remove(existing_index);
-                key.direction = preferred_direction.unwrap_or(SortDirection::Asc);
-                sort_keys.insert(0, key);
-            } else {
-                sort_keys.insert(
-                    0,
-                    SlotSortKey {
-                        column,
-                        direction: preferred_direction.unwrap_or(SortDirection::Asc),
-                    },
-                );
             }
+            Some(existing_index) => {
+                let mut key = sort_keys.remove(existing_index);
+                key.direction = direction;
+                sort_keys.insert(0, key);
+            }
+            None => sort_keys.insert(0, SlotSortKey { column, direction }),
         }
 
         self.refresh(aglet.store())?;
@@ -894,53 +716,42 @@ impl App {
         Ok(())
     }
 
+    /// The current view (cloned) with the section and section-column indices
+    /// under the board cursor. Sets a status when the lane has no columns or
+    /// no column is selected.
+    fn current_section_column(&mut self) -> Option<(View, usize, usize)> {
+        let Some(section_index) = self.current_slot()?.context.section_index() else {
+            self.status = "No columns on unmatched lane".to_string();
+            return None;
+        };
+        let view = self.current_view()?.clone();
+        let section = view.sections.get(section_index)?;
+        let Some(column_index) =
+            Self::board_column_to_section_column_index(section, self.column_index)
+        else {
+            self.status = "No column selected".to_string();
+            return None;
+        };
+        section.columns.get(column_index)?;
+        Some((view, section_index, column_index))
+    }
+
     fn cycle_column_summary_fn(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let slot = match self.current_slot() {
-            Some(s) => s,
-            None => return Ok(()),
+        let Some((mut view, section_index, column_index)) = self.current_section_column() else {
+            return Ok(());
         };
-        let section_index = match slot.context {
-            SlotContext::Section { section_index }
-            | SlotContext::GeneratedSection { section_index, .. } => section_index,
-            SlotContext::Unmatched => {
-                self.status = "No columns on unmatched lane".to_string();
-                return Ok(());
-            }
-        };
-        let mut view = match self.current_view().cloned() {
-            Some(v) => v,
-            None => return Ok(()),
-        };
-        let section = match view.sections.get(section_index) {
-            Some(s) => s,
-            None => return Ok(()),
-        };
-        let section_column_index =
-            match Self::board_column_to_section_column_index(section, self.column_index) {
-                Some(i) => i,
-                None => {
-                    self.status = "No column selected".to_string();
-                    return Ok(());
-                }
-            };
-        let column = match section.columns.get(section_column_index) {
-            Some(c) => c,
-            None => return Ok(()),
-        };
+        let column = &mut view.sections[section_index].columns[column_index];
         let is_numeric = self
             .categories
             .iter()
             .find(|c| c.id == column.heading)
-            .map(|c| c.value_kind == CategoryValueKind::Numeric)
-            .unwrap_or(false);
+            .is_some_and(|c| c.value_kind == CategoryValueKind::Numeric);
         if !is_numeric {
             self.status = "Summary functions only apply to numeric columns".to_string();
             return Ok(());
         }
-        let current = column.summary_fn.unwrap_or(SummaryFn::None);
-        let next = current.next();
-        let section_mut = &mut view.sections[section_index];
-        section_mut.columns[section_column_index].summary_fn = Some(next);
+        let next = column.summary_fn.unwrap_or(SummaryFn::None).next();
+        column.summary_fn = Some(next);
         aglet.store().update_view(&view)?;
         self.refresh(aglet.store())?;
         self.status = format!("Column summary: {}", next.label());
@@ -948,49 +759,20 @@ impl App {
     }
 
     fn cycle_column_numeric_format(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let slot = match self.current_slot() {
-            Some(s) => s,
-            None => return Ok(()),
+        let Some((view, section_index, column_index)) = self.current_section_column() else {
+            return Ok(());
         };
-        let section_index = match slot.context {
-            SlotContext::Section { section_index }
-            | SlotContext::GeneratedSection { section_index, .. } => section_index,
-            SlotContext::Unmatched => {
-                self.status = "No columns on unmatched lane".to_string();
-                return Ok(());
-            }
-        };
-        let view = match self.current_view() {
-            Some(v) => v,
-            None => return Ok(()),
-        };
-        let section = match view.sections.get(section_index) {
-            Some(s) => s,
-            None => return Ok(()),
-        };
-        let section_column_index =
-            match Self::board_column_to_section_column_index(section, self.column_index) {
-                Some(i) => i,
-                None => {
-                    self.status = "No column selected".to_string();
-                    return Ok(());
-                }
-            };
-        let column = match section.columns.get(section_column_index) {
-            Some(c) => c,
-            None => return Ok(()),
-        };
-        let category = match self.categories.iter().find(|c| c.id == column.heading) {
-            Some(c) => c,
-            None => return Ok(()),
+        let heading = view.sections[section_index].columns[column_index].heading;
+        let Some(category) = self.categories.iter().find(|c| c.id == heading) else {
+            return Ok(());
         };
         if category.value_kind != CategoryValueKind::Numeric {
             self.status = "Format cycling only applies to numeric columns".to_string();
             return Ok(());
         }
         let mut updated_cat = category.clone();
-        let current = updated_cat.numeric_format.clone().unwrap_or_default();
-        let next = cycle_numeric_format_preset(&current);
+        let next =
+            cycle_numeric_format_preset(&updated_cat.numeric_format.take().unwrap_or_default());
         updated_cat.numeric_format = Some(next.clone());
         // Use store directly — format-only change needs no reclassification.
         aglet.store().update_category(&updated_cat)?;
@@ -999,49 +781,43 @@ impl App {
         Ok(())
     }
 
-    fn cycle_current_board_display_mode(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let Some(mut view) = self.current_view().cloned() else {
-            return Ok(());
-        };
-
+    /// Saves an edited copy of the current view, then restores the view,
+    /// slot, and item selection.
+    fn save_view_keeping_selection(&mut self, aglet: &Aglet<'_>, view: &View) -> TuiResult<()> {
         let selected_slot_index = self.slot_index;
         let selected_item_id = self.selected_item_id();
-        let mut status_prefix = "View card display";
-        let next_mode = match self.current_slot().map(|slot| slot.context.clone()) {
-            Some(SlotContext::Section { section_index })
-            | Some(SlotContext::GeneratedSection { section_index, .. }) => {
-                if let Some(section) = view.sections.get_mut(section_index) {
-                    if let Some(current) = section.board_display_mode_override {
-                        let next = toggle_board_display_mode(current);
-                        section.board_display_mode_override = Some(next);
-                        status_prefix = "Lane card display";
-                        next
-                    } else {
-                        let next = toggle_board_display_mode(view.board_display_mode);
-                        view.board_display_mode = next;
-                        next
-                    }
-                } else {
-                    let next = toggle_board_display_mode(view.board_display_mode);
-                    view.board_display_mode = next;
-                    next
-                }
-            }
-            None | Some(SlotContext::Unmatched) => {
-                let next = toggle_board_display_mode(view.board_display_mode);
-                view.board_display_mode = next;
-                next
-            }
-        };
-
-        let view_name = view.name.clone();
-        aglet.store().update_view(&view)?;
+        aglet.store().update_view(view)?;
         self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view_name);
+        self.set_view_selection_by_name(&view.name);
         self.slot_index = selected_slot_index.min(self.slots.len().saturating_sub(1));
         if let Some(item_id) = selected_item_id {
             self.set_item_selection_by_id(item_id);
         }
+        Ok(())
+    }
+
+    /// Toggles the current lane's display-mode override when it has one,
+    /// else the view's display mode.
+    fn cycle_current_board_display_mode(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
+        let Some(mut view) = self.current_view().cloned() else {
+            return Ok(());
+        };
+        let lane_override = self
+            .current_slot()
+            .and_then(|slot| slot.context.section_index())
+            .and_then(|index| view.sections.get_mut(index))
+            .and_then(|section| section.board_display_mode_override.as_mut());
+        let (status_prefix, next_mode) = match lane_override {
+            Some(mode) => {
+                *mode = toggle_board_display_mode(*mode);
+                ("Lane card display", *mode)
+            }
+            None => {
+                view.board_display_mode = toggle_board_display_mode(view.board_display_mode);
+                ("View card display", view.board_display_mode)
+            }
+        };
+        self.save_view_keeping_selection(aglet, &view)?;
         self.status = format!(
             "{status_prefix}: {}",
             match next_mode {
@@ -1056,38 +832,21 @@ impl App {
         let Some(mut view) = self.current_view().cloned() else {
             return Ok(());
         };
-
-        let selected_slot_index = self.slot_index;
-        let selected_item_id = self.selected_item_id();
-        view.section_flow = match view.section_flow {
-            SectionFlow::Vertical => SectionFlow::Horizontal,
-            SectionFlow::Horizontal => SectionFlow::Vertical,
+        let (flow, label) = match view.section_flow {
+            SectionFlow::Vertical => (SectionFlow::Horizontal, "horizontal"),
+            SectionFlow::Horizontal => (SectionFlow::Vertical, "vertical"),
         };
-        let next_flow = view.section_flow;
-        let view_name = view.name.clone();
-
-        aglet.store().update_view(&view)?;
-        self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view_name);
-        self.slot_index = selected_slot_index.min(self.slots.len().saturating_sub(1));
-        if let Some(item_id) = selected_item_id {
-            self.set_item_selection_by_id(item_id);
-        }
-        self.status = format!(
-            "Board layout: {}",
-            match next_flow {
-                SectionFlow::Vertical => "vertical",
-                SectionFlow::Horizontal => "horizontal",
-            }
-        );
+        view.section_flow = flow;
+        self.save_view_keeping_selection(aglet, &view)?;
+        self.status = format!("Board layout: {label}");
         Ok(())
     }
 
-    /// Browse a datebook view forward/backward by one period, or reset to today.
+    /// Browse a datebook view forward/backward, or reset to today.
     /// `delta`: +1 = forward, -1 = backward, 0 = reset to today.
-    /// Step the datebook window. `DatebookBrowseStep::Bucket` ({/}) moves by
-    /// one bucket interval; `DatebookBrowseStep::Window` ((/)) moves by the
-    /// full window; delta 0 resets both offsets (UX audit P2-9).
+    /// `DatebookBrowseStep::Bucket` ({/}) moves by one bucket interval;
+    /// `DatebookBrowseStep::Window` ((/)) moves by the full window; delta 0
+    /// resets both offsets (UX audit P2-9).
     fn datebook_browse(
         &mut self,
         delta: i32,
@@ -1115,33 +874,29 @@ impl App {
         let period_label = config.period.label().to_lowercase();
         let (window_start, window_end) =
             aglet_core::query::compute_datebook_window(config, jiff::Zoned::now().date());
-        let view_name = view.name.clone();
 
         aglet.store().update_view(&view)?;
         self.refresh(aglet.store())?;
-        self.set_view_selection_by_name(&view_name);
+        self.set_view_selection_by_name(&view.name);
 
-        self.status = if interval_offset != 0 {
+        self.status = match offset {
             // Bucket offsets have no simple relative phrase; report the
             // visible range instead.
-            let range_end = window_end
-                .checked_sub(jiff::Span::new().days(1))
-                .unwrap_or(window_end);
-            format!(
-                "Datebook: {} \u{2013} {}",
-                window_start.date(),
-                range_end.date()
-            )
-        } else if offset == 0 {
-            format!("Datebook: this {period_label}")
-        } else if offset == 1 {
-            format!("Datebook: next {period_label}")
-        } else if offset == -1 {
-            format!("Datebook: last {period_label}")
-        } else if offset > 0 {
-            format!("Datebook: {offset} {period_label}s ahead")
-        } else {
-            format!("Datebook: {} {period_label}s ago", offset.abs())
+            _ if interval_offset != 0 => {
+                let range_end = window_end
+                    .checked_sub(jiff::Span::new().days(1))
+                    .unwrap_or(window_end);
+                format!(
+                    "Datebook: {} \u{2013} {}",
+                    window_start.date(),
+                    range_end.date()
+                )
+            }
+            0 => format!("Datebook: this {period_label}"),
+            1 => format!("Datebook: next {period_label}"),
+            -1 => format!("Datebook: last {period_label}"),
+            offset if offset > 0 => format!("Datebook: {offset} {period_label}s ahead"),
+            offset => format!("Datebook: {} {period_label}s ago", offset.abs()),
         };
         Ok(())
     }
@@ -1153,10 +908,10 @@ impl App {
         if sort_keys.is_empty() {
             return format!("{prefix}: none");
         }
-        let mut labels = Vec::with_capacity(sort_keys.len());
-        for key in sort_keys {
-            labels.push(self.sort_key_label(key));
-        }
+        let labels: Vec<String> = sort_keys
+            .iter()
+            .map(|key| self.sort_key_label(key))
+            .collect();
         format!("{prefix}: {}", labels.join(" then "))
     }
 
@@ -1186,25 +941,16 @@ impl App {
             && !key
                 .modifiers
                 .intersects(KeyModifiers::ALT | KeyModifiers::SUPER);
-        if ctrl_only {
-            match key.code {
-                KeyCode::Char('l') | KeyCode::Char('L') => {
-                    self.refresh(aglet.store())?;
-                    self.status = "Reloaded view from store".to_string();
-                    return Ok(false);
-                }
-                KeyCode::Char('z') => {
-                    self.apply_undo(aglet)?;
-                    return Ok(false);
-                }
-                KeyCode::Char('Z') => {
-                    self.apply_redo(aglet)?;
-                    return Ok(false);
-                }
-                _ => {}
+        match key.code {
+            KeyCode::Char('l') | KeyCode::Char('L') if ctrl_only => {
+                self.refresh(aglet.store())?;
+                self.status = "Reloaded view from store".to_string();
             }
+            KeyCode::Char('z') if ctrl_only => self.apply_undo(aglet)?,
+            KeyCode::Char('Z') if ctrl_only => self.apply_redo(aglet)?,
+            _ => return self.handle_normal_key(key, aglet),
         }
-        self.handle_normal_key(key, aglet)
+        Ok(false)
     }
 
     pub(crate) fn handle_inspect_unassign_key(
@@ -1232,22 +978,19 @@ impl App {
                     next_index(self.inspect_assignment_index, rows.len(), -1);
             }
             KeyCode::Enter => {
-                let Some(item_id) = self.selected_item_id() else {
-                    self.mode = Mode::Normal;
-                    self.status = "Unassign failed: no selected item".to_string();
-                    return Ok(false);
+                let row = rows.get(self.inspect_assignment_index);
+                let status = match (self.selected_item_id(), row) {
+                    (None, _) => "Unassign failed: no selected item".to_string(),
+                    (Some(_), None) => "Unassign failed: no assignment selected".to_string(),
+                    (Some(item_id), Some(row)) => {
+                        aglet.unassign_item_manual(item_id, row.category_id)?;
+                        self.refresh(aglet.store())?;
+                        self.set_item_selection_by_id(item_id);
+                        format!("Unassigned {}", row.category_name)
+                    }
                 };
-                let Some(row) = rows.get(self.inspect_assignment_index).cloned() else {
-                    self.mode = Mode::Normal;
-                    self.status = "Unassign failed: no assignment selected".to_string();
-                    return Ok(false);
-                };
-
-                aglet.unassign_item_manual(item_id, row.category_id)?;
-                self.refresh(aglet.store())?;
-                self.set_item_selection_by_id(item_id);
                 self.mode = Mode::Normal;
-                self.status = format!("Unassigned {}", row.category_name);
+                self.status = status;
             }
             _ => {}
         }
@@ -1267,8 +1010,8 @@ impl App {
                     self.restore_global_search_session(aglet)?;
                 } else {
                     self.search_buffer.clear();
-                    if self.slot_index < self.section_filters.len() {
-                        self.section_filters[self.slot_index] = None;
+                    if let Some(filter) = self.section_filters.get_mut(self.slot_index) {
+                        *filter = None;
                     }
                     self.mode = Mode::Normal;
                     self.refresh(aglet.store())?;
@@ -1305,18 +1048,15 @@ impl App {
         Ok(false)
     }
 
+    /// Sets the typed query as the current slot's filter, or every slot's
+    /// during a global search.
     fn apply_search_filter(&mut self) {
         let text = self.search_buffer.trimmed().to_string();
-        let filter = if text.is_empty() { None } else { Some(text) };
+        let filter = (!text.is_empty()).then_some(text);
         if self.global_search_active() {
-            for slot_filter in &mut self.section_filters {
-                *slot_filter = filter.clone();
-            }
-        } else {
-            let slot = self.slot_index;
-            if slot < self.section_filters.len() {
-                self.section_filters[slot] = filter;
-            }
+            self.section_filters.fill(filter);
+        } else if let Some(slot_filter) = self.section_filters.get_mut(self.slot_index) {
+            *slot_filter = filter;
         }
     }
 
@@ -1324,8 +1064,8 @@ impl App {
         if self.global_search_active() {
             self.slots
                 .iter()
-                .enumerate()
-                .find_map(|(slot_index, slot)| (!slot.items.is_empty()).then_some((slot_index, 0)))
+                .position(|slot| !slot.items.is_empty())
+                .map(|slot_index| (slot_index, 0))
         } else {
             self.current_slot()
                 .and_then(|slot| (!slot.items.is_empty()).then_some((self.slot_index, 0)))
@@ -1350,36 +1090,28 @@ pub(crate) fn exclusive_siblings_to_clear(
     rows: &[CategoryListRow],
     row_idx: usize,
 ) -> Vec<CategoryId> {
-    let Some(row) = rows.get(row_idx) else {
+    let Some(row) = rows.get(row_idx).filter(|row| row.depth > 0) else {
         return vec![];
     };
-    if row.depth == 0 {
-        return vec![];
-    }
     let target_depth = row.depth;
     let parent_depth = target_depth - 1;
 
     // Find the nearest ancestor at parent_depth (depth-first layout, so walk backward).
-    let parent_idx = match (0..row_idx).rev().find(|&i| rows[i].depth == parent_depth) {
-        Some(i) => i,
-        None => return vec![],
+    let Some(parent_idx) = (0..row_idx).rev().find(|&i| rows[i].depth == parent_depth) else {
+        return vec![];
     };
-
     if !rows[parent_idx].is_exclusive {
         return vec![];
     }
 
     // Collect all direct children of the parent (depth == target_depth) within its subtree.
-    let mut siblings = vec![];
-    for (i, row) in rows.iter().enumerate().skip(parent_idx + 1) {
-        if row.depth <= parent_depth {
-            break; // Exited the parent's subtree
-        }
-        if row.depth == target_depth && i != row_idx {
-            siblings.push(row.id);
-        }
-    }
-    siblings
+    rows.iter()
+        .enumerate()
+        .skip(parent_idx + 1)
+        .take_while(|(_, row)| row.depth > parent_depth)
+        .filter(|&(i, row)| row.depth == target_depth && i != row_idx)
+        .map(|(_, row)| row.id)
+        .collect()
 }
 
 #[cfg(test)]
