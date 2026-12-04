@@ -16,12 +16,10 @@ pub(super) fn next_index_clamped(current: usize, len: usize, delta: i32) -> usiz
     if len == 0 {
         return 0;
     }
-    match delta.cmp(&0) {
-        std::cmp::Ordering::Greater => current
-            .saturating_add(delta as usize)
-            .min(len.saturating_sub(1)),
-        std::cmp::Ordering::Less => current.saturating_sub((-delta) as usize),
-        std::cmp::Ordering::Equal => current.min(len.saturating_sub(1)),
+    if delta < 0 {
+        current.saturating_sub(delta.unsigned_abs() as usize)
+    } else {
+        current.saturating_add(delta as usize).min(len - 1)
     }
 }
 
@@ -388,18 +386,14 @@ pub(super) fn compute_board_layout(
     if item_width < BOARD_DYNAMIC_ITEM_MIN_WIDTH && !configured_widths.is_empty() {
         let deficit = BOARD_DYNAMIC_ITEM_MIN_WIDTH.saturating_sub(item_width);
         let shrinkable: usize = configured_widths.iter().map(|w| w.saturating_sub(8)).sum();
-        let actual_shrink = deficit.min(shrinkable);
-        if actual_shrink > 0 {
-            let mut remaining = actual_shrink;
-            for w in configured_widths.iter_mut().rev() {
-                let can_take = w.saturating_sub(8);
-                let take = can_take.min(remaining);
-                *w -= take;
-                remaining -= take;
-                if remaining == 0 {
-                    break;
-                }
+        let mut remaining = deficit.min(shrinkable);
+        for w in configured_widths.iter_mut().rev() {
+            if remaining == 0 {
+                break;
             }
+            let take = w.saturating_sub(8).min(remaining);
+            *w -= take;
+            remaining -= take;
         }
         let new_total: usize = configured_widths.iter().sum();
         item_width = available.saturating_sub(new_total);
@@ -430,33 +424,22 @@ pub(super) fn compute_board_layout(
         .iter()
         .zip(configured_widths.iter())
         .map(|(col, &width)| {
-            let label = category_names
-                .get(&col.heading)
-                .cloned()
-                .unwrap_or_else(|| "(deleted)".to_string());
-            let child_ids = match col.kind {
-                ColumnKind::Standard => cat_by_id
-                    .get(&col.heading)
-                    .map(|c| c.children.clone())
-                    .unwrap_or_default(),
-                ColumnKind::When => Vec::new(),
-            };
-            let heading_value_kind = cat_by_id
-                .get(&col.heading)
-                .map(|c| c.value_kind)
-                .unwrap_or_default();
-            let numeric_format = cat_by_id
-                .get(&col.heading)
-                .and_then(|c| c.numeric_format.clone());
+            let heading = cat_by_id.get(&col.heading);
             BoardColumnSpec {
-                label,
+                label: category_names
+                    .get(&col.heading)
+                    .cloned()
+                    .unwrap_or_else(|| "(deleted)".to_string()),
                 width,
                 kind: col.kind,
-                child_ids,
+                child_ids: match (col.kind, heading) {
+                    (ColumnKind::Standard, Some(c)) => c.children.clone(),
+                    _ => Vec::new(),
+                },
                 heading_id: col.heading,
-                heading_value_kind,
+                heading_value_kind: heading.map(|c| c.value_kind).unwrap_or_default(),
                 summary_fn: col.summary_fn.unwrap_or(SummaryFn::None),
-                numeric_format,
+                numeric_format: heading.and_then(|c| c.numeric_format.clone()),
             }
         })
         .collect();
@@ -502,16 +485,12 @@ impl NumericAggregate {
     pub(super) fn push(&mut self, v: rust_decimal::Decimal) {
         self.count += 1;
         self.sum += v;
-        self.min = Some(self.min.map(|current| current.min(v)).unwrap_or(v));
-        self.max = Some(self.max.map(|current| current.max(v)).unwrap_or(v));
+        self.min = Some(self.min.map_or(v, |current| current.min(v)));
+        self.max = Some(self.max.map_or(v, |current| current.max(v)));
     }
 
     pub(super) fn avg(&self) -> Option<rust_decimal::Decimal> {
-        if self.count > 0 {
-            Some(self.sum / rust_decimal::Decimal::from(self.count as u32))
-        } else {
-            None
-        }
+        (self.count > 0).then(|| self.sum / rust_decimal::Decimal::from(self.count as u32))
     }
 
     pub(super) fn value_for(&self, summary_fn: SummaryFn) -> Option<rust_decimal::Decimal> {
@@ -580,7 +559,7 @@ pub(super) fn format_board_header_cell(
 }
 
 pub(super) fn has_note_text(note: Option<&str>) -> bool {
-    note.map(|text| !text.trim().is_empty()).unwrap_or(false)
+    note.is_some_and(|text| !text.trim().is_empty())
 }
 
 pub(super) fn with_note_marker(label: String, has_note: bool) -> String {
@@ -601,20 +580,15 @@ pub(super) fn item_indicator_glyphs(
     has_pending: bool,
     has_note: bool,
 ) -> String {
-    let mut glyphs = String::new();
-    if is_done {
-        glyphs.push_str(DONE_MARKER_SYMBOL);
-    }
-    if is_blocked {
-        glyphs.push_str(BLOCKED_MARKER_SYMBOL);
-    }
-    if has_pending {
-        glyphs.push_str(SUGGESTION_MARKER_SYMBOL);
-    }
-    if has_note {
-        glyphs.push_str(NOTE_MARKER_SYMBOL);
-    }
-    glyphs
+    [
+        (is_done, DONE_MARKER_SYMBOL),
+        (is_blocked, BLOCKED_MARKER_SYMBOL),
+        (has_pending, SUGGESTION_MARKER_SYMBOL),
+        (has_note, NOTE_MARKER_SYMBOL),
+    ]
+    .into_iter()
+    .filter_map(|(on, glyph)| on.then_some(glyph))
+    .collect()
 }
 
 pub(super) fn board_item_label(item: &Item) -> String {
@@ -626,16 +600,6 @@ pub(super) fn board_column_widths(slot_width: u16) -> BoardColumnWidths {
     let marker = BOARD_ROW_MARKER_WIDTH.min(total);
     let note = BOARD_NOTE_MARKER_WIDTH.min(total.saturating_sub(marker));
     let available = total.saturating_sub(marker + note);
-
-    if available == 0 {
-        return BoardColumnWidths {
-            marker,
-            note,
-            when: 0,
-            item: 0,
-            categories: 0,
-        };
-    }
 
     let mut when = BOARD_WHEN_TARGET_WIDTH.min(available);
     let mut categories = BOARD_CATEGORY_TARGET_WIDTH.min(available.saturating_sub(when));
@@ -758,7 +722,6 @@ pub(super) fn build_view_assign_rows(views: &[View]) -> Vec<ViewAssignRow> {
             continue;
         }
         rows.push(ViewAssignRow::ViewHeader {
-            view_idx,
             name: view.name.clone(),
         });
         for (section_idx, section) in view.sections.iter().enumerate() {
@@ -857,9 +820,7 @@ pub(super) fn exact_category_name_match_in_scope(
     scope_ids.iter().copied().find(|id| {
         categories
             .iter()
-            .find(|c| c.id == *id)
-            .map(|c| c.name.eq_ignore_ascii_case(target_name))
-            .unwrap_or(false)
+            .any(|c| c.id == *id && c.name.eq_ignore_ascii_case(target_name))
     })
 }
 
@@ -908,15 +869,9 @@ pub(super) fn centered_fixed_rect(area: Rect, width: u16, height: u16) -> Rect {
     }
     let popup_width = width.min(area.width).max(1);
     let popup_height = height.min(area.height).max(1);
-    let x = area
-        .x
-        .saturating_add((area.width.saturating_sub(popup_width)) / 2);
-    let y = area
-        .y
-        .saturating_add((area.height.saturating_sub(popup_height)) / 2);
     Rect {
-        x,
-        y,
+        x: area.x.saturating_add((area.width - popup_width) / 2),
+        y: area.y.saturating_add((area.height - popup_height) / 2),
         width: popup_width,
         height: popup_height,
     }

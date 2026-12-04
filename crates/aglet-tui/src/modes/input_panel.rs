@@ -921,6 +921,22 @@ impl App {
         self.status = status.into();
     }
 
+    /// After a view clone/rename: reload, select view `name`, and show it in the picker.
+    fn reopen_view_picker_at(
+        &mut self,
+        aglet: &Aglet<'_>,
+        name: &str,
+        status: String,
+    ) -> TuiResult<()> {
+        self.refresh(aglet.store())?;
+        self.set_view_selection_by_name(name);
+        self.mode = Mode::ViewPicker {
+            index: self.view_index,
+        };
+        self.status = status;
+        Ok(())
+    }
+
     /// Save an InputPanel(NameInput) — dispatches on name_input_context.
     fn save_input_panel_name(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
         use NameInputContext::*;
@@ -929,16 +945,20 @@ impl App {
             .as_ref()
             .map(|p| p.text.trimmed().to_string())
             .unwrap_or_default();
+        let view_context = matches!(
+            self.name_input_context,
+            Some(ViewClone { .. } | ViewRename { .. })
+        );
+        if view_context && input_text.is_empty() {
+            self.cancel_input_panel_with_status(InputPanelKind::NameInput);
+            return Ok(());
+        }
 
         match self.name_input_context {
             Some(ViewClone {
                 view_id,
                 picker_index,
             }) => {
-                if input_text.is_empty() {
-                    self.cancel_input_panel_with_status(InputPanelKind::NameInput);
-                    return Ok(());
-                }
                 let name = input_text;
                 if self
                     .views
@@ -952,12 +972,8 @@ impl App {
                 self.name_input_context = None;
                 match aglet.store().clone_view(view_id, name.clone()) {
                     Ok(_cloned) => {
-                        self.refresh(aglet.store())?;
-                        self.set_view_selection_by_name(&name);
-                        self.mode = Mode::ViewPicker {
-                            index: self.view_index,
-                        };
-                        self.status = format!("Cloned view as '{name}'");
+                        let status = format!("Cloned view as '{name}'");
+                        self.reopen_view_picker_at(aglet, &name, status)?;
                     }
                     Err(err) => {
                         self.mode = Mode::ViewPicker {
@@ -971,10 +987,6 @@ impl App {
                 view_id,
                 picker_index,
             }) => {
-                if input_text.is_empty() {
-                    self.cancel_input_panel_with_status(InputPanelKind::NameInput);
-                    return Ok(());
-                }
                 let name = input_text;
                 self.input_panel = None;
                 self.name_input_context = None;
@@ -996,12 +1008,8 @@ impl App {
                 view.name = name.clone();
                 match aglet.store().update_view(&view) {
                     Ok(()) => {
-                        self.refresh(aglet.store())?;
-                        self.set_view_selection_by_name(&name);
-                        self.mode = Mode::ViewPicker {
-                            index: self.view_index,
-                        };
-                        self.status = format!("Renamed view to {name}");
+                        let status = format!("Renamed view to {name}");
+                        self.reopen_view_picker_at(aglet, &name, status)?;
                     }
                     Err(err) => self.status = format!("View rename failed: {err}"),
                 }
