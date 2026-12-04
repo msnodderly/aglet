@@ -516,7 +516,7 @@ impl App {
 
     fn close_category_manager_with_status(&mut self, status: &str) {
         self.mode = Mode::Normal;
-        self.close_category_manager_session();
+        self.category_manager = None;
         self.settings.workflow_role_picker = None;
         self.clear_input();
         self.status = status.to_string();

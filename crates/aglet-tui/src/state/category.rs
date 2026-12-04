@@ -17,15 +17,17 @@ pub(crate) struct CategoryListRow {
     pub(crate) action_count: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CategoryManagerFocus {
+    #[default]
     Tree,
     Filter,
     Details,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CategoryManagerDetailsFocus {
+    #[default]
     Exclusive,
     AutoMatch,
     SemanticMatch,
@@ -226,7 +228,7 @@ pub(crate) struct ActionEditState {
     pub(crate) picker_index: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct CategoryManagerState {
     pub(crate) focus: CategoryManagerFocus,
     pub(crate) filter: text_buffer::TextBuffer,
