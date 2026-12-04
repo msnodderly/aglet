@@ -523,7 +523,7 @@ fn add_days(date: Date, days: i64) -> Option<Date> {
 }
 
 /// Advances `date` by `n` units of `frequency`.
-fn advance(date: Date, frequency: RecurrenceFrequency, n: u16) -> Option<Date> {
+pub(crate) fn advance(date: Date, frequency: RecurrenceFrequency, n: u16) -> Option<Date> {
     let span = match frequency {
         RecurrenceFrequency::Daily => Span::new().days(i64::from(n)),
         RecurrenceFrequency::Weekly => Span::new().weeks(i64::from(n)),

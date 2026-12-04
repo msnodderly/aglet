@@ -164,14 +164,7 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn reevaluate_temporal_conditions(&self) -> Result<EvaluateAllItemsResult> {
-        self.reevaluate_temporal_conditions_with_context(EvaluationContext::now())
-    }
-
-    pub fn reevaluate_temporal_conditions_with_context(
-        &self,
-        evaluation_context: EvaluationContext,
-    ) -> Result<EvaluateAllItemsResult> {
-        self.bulk_evaluate(None, false, evaluation_context)
+        self.bulk_evaluate(None, false, EvaluationContext::now())
     }
 
     /// Run `f` as one atomic unit: all of its writes commit together, or none
@@ -847,11 +840,7 @@ impl<'a> Aglet<'a> {
     /// (`a` depends on `b`) and must not close a cycle; related links are
     /// symmetric and stored once, in normalized order.
     fn link_items(&self, a: ItemId, b: ItemId, kind: ItemLinkKind) -> Result<LinkItemsResult> {
-        let relation = match kind {
-            ItemLinkKind::DependsOn => "depends-on",
-            ItemLinkKind::Related => "related",
-        };
-        self.ensure_not_self_link(a, b, relation)?;
+        self.ensure_not_self_link(a, b, kind.as_str())?;
         self.store.get_item(a)?;
         self.store.get_item(b)?;
 
@@ -905,10 +894,6 @@ impl<'a> Aglet<'a> {
             blocks: self.immediate_dependent_ids(item_id)?,
             related: self.immediate_related_ids(item_id)?,
         })
-    }
-
-    pub fn list_pending_classification_suggestions(&self) -> Result<Vec<ClassificationSuggestion>> {
-        self.store.list_pending_suggestions()
     }
 
     pub fn list_pending_classification_suggestions_for_item(
@@ -970,22 +955,6 @@ impl<'a> Aglet<'a> {
         }
         self.store
             .set_suggestion_status(suggestion_id, SuggestionStatus::Rejected)
-    }
-
-    /// Run classification on demand for a single item, regardless of
-    /// `run_on_item_save` / `should_run_continuously` config flags.
-    /// Returns the number of new pending suggestions created.
-    pub fn classify_item_on_demand(
-        &self,
-        item_id: ItemId,
-        reference_date: jiff::civil::Date,
-    ) -> Result<usize> {
-        let cfg = self.store.get_classification_config()?;
-        let service = self.classification_service(reference_date, &cfg, true, true);
-        if !service.has_providers() {
-            return Ok(0);
-        }
-        self.classify_with(&service, item_id)
     }
 
     /// The LLM half of an item save, for callers that saved with

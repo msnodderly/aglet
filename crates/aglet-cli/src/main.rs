@@ -15,6 +15,7 @@ use aglet_core::model::{
     DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query, Section,
     SummaryFn, View,
 };
+use aglet_core::numeric_format::NumericAggregate;
 use aglet_core::query::{
     category_name_map, compare_items_by_sort_keys, display_category_ids, evaluate_query,
     resolve_view, section_column_cell, section_column_header, SortDirection, SortField, SortKey,

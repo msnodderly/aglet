@@ -174,12 +174,8 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                         &or_include,
                         &exclude,
                     )?,
-                    columns: Vec::new(),
-                    item_column_index: 0,
-                    on_insert_assign: HashSet::new(),
-                    on_remove_unassign: HashSet::new(),
                     show_children,
-                    board_display_mode_override: None,
+                    ..Section::default()
                 });
                 store.update_view(&view)?;
                 println!("added section {title} to view {}", view.name);

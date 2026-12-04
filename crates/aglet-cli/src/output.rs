@@ -472,20 +472,11 @@ pub(crate) fn column_summary_value(
         .iter()
         .find(|category| category.id == heading_id)
         .filter(|category| category.value_kind == CategoryValueKind::Numeric)?;
-    let values: Vec<Decimal> = items
+    items
         .iter()
         .filter_map(|item| item.assignments.get(&heading_id)?.numeric_value)
-        .collect();
-    let count = Decimal::from(values.len() as u32);
-    let sum = (!values.is_empty()).then(|| values.iter().sum::<Decimal>());
-    match summary_fn {
-        SummaryFn::None => None,
-        SummaryFn::Sum => sum,
-        SummaryFn::Avg => sum.map(|sum| sum / count),
-        SummaryFn::Min => values.iter().min().copied(),
-        SummaryFn::Max => values.iter().max().copied(),
-        SummaryFn::Count => Some(count),
-    }
+        .collect::<NumericAggregate>()
+        .value_for(summary_fn)
 }
 
 /// Compact one-line rows (UX audit P2-CLI-2): 8-char id, honest DONE?

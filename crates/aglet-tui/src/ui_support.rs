@@ -470,40 +470,7 @@ pub(super) fn standard_column_value(
     matches.join(", ")
 }
 
-pub(super) use aglet_core::numeric_format::format_numeric_cell;
-
-/// Aggregate numeric values across items for a given column.
-#[derive(Default, Clone, Debug)]
-pub(super) struct NumericAggregate {
-    pub(super) count: usize,
-    pub(super) sum: rust_decimal::Decimal,
-    pub(super) min: Option<rust_decimal::Decimal>,
-    pub(super) max: Option<rust_decimal::Decimal>,
-}
-
-impl NumericAggregate {
-    pub(super) fn push(&mut self, v: rust_decimal::Decimal) {
-        self.count += 1;
-        self.sum += v;
-        self.min = Some(self.min.map_or(v, |current| current.min(v)));
-        self.max = Some(self.max.map_or(v, |current| current.max(v)));
-    }
-
-    pub(super) fn avg(&self) -> Option<rust_decimal::Decimal> {
-        (self.count > 0).then(|| self.sum / rust_decimal::Decimal::from(self.count as u32))
-    }
-
-    pub(super) fn value_for(&self, summary_fn: SummaryFn) -> Option<rust_decimal::Decimal> {
-        match summary_fn {
-            SummaryFn::None => None,
-            SummaryFn::Sum => (self.count > 0).then_some(self.sum),
-            SummaryFn::Avg => self.avg(),
-            SummaryFn::Min => self.min,
-            SummaryFn::Max => self.max,
-            SummaryFn::Count => Some(rust_decimal::Decimal::from(self.count as u32)),
-        }
-    }
-}
+pub(super) use aglet_core::numeric_format::{format_numeric_cell, NumericAggregate};
 
 /// Compute per-column aggregates for numeric columns from a list of items.
 pub(super) fn compute_column_aggregates(

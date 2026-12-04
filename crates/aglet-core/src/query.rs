@@ -4,9 +4,9 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    AssignmentSource, Category, CategoryId, CategoryValueKind, DateSource, DatebookAnchor,
-    DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query, Section, View,
-    WhenBucket, RESERVED_CATEGORY_NAMES,
+    is_reserved_category_name, AssignmentSource, Category, CategoryId, CategoryValueKind,
+    DateSource, DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId,
+    Query, Section, View, WhenBucket,
 };
 
 /// Category id to name, for rendering assignments.
@@ -146,12 +146,7 @@ fn compare_present<T: Ord>(left: T, right: T, direction: SortDirection) -> Order
 pub fn display_category_ids(item: &Item, categories: &[Category]) -> Vec<CategoryId> {
     let mut reserved: HashSet<CategoryId> = categories
         .iter()
-        .filter(|category| {
-            category.parent.is_none()
-                && RESERVED_CATEGORY_NAMES
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&category.name))
-        })
+        .filter(|category| category.parent.is_none() && is_reserved_category_name(&category.name))
         .map(|category| category.id)
         .collect();
     // Expand to descendants of reserved roots (e.g. When date buckets).

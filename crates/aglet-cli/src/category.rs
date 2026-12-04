@@ -37,7 +37,7 @@ pub(crate) fn cmd_category(
                 "parent:          {}",
                 parent.map_or("(root)", String::as_str)
             );
-            println!("type:            {:?}", category.value_kind);
+            println!("type:            {}", category.value_kind.label());
             println!("exclusive:       {}", category.is_exclusive);
             println!("actionable:      {}", category.is_actionable);
             println!("implicit_string: {}", category.enable_implicit_string);
@@ -82,7 +82,7 @@ pub(crate) fn cmd_category(
             }
             println!("created_at:      {}", category.created_at);
             println!("modified_at:     {}", category.modified_at);
-            let mode = condition_mode_label(category.condition_match_mode);
+            let mode = category.condition_match_mode.label().to_ascii_lowercase();
             println!("condition_mode:  {mode}");
         }
         CategoryCommand::Create {
@@ -110,9 +110,9 @@ pub(crate) fn cmd_category(
                 other => CliError::from(other),
             })?;
             println!(
-                "created category {} (type={:?}, {})",
+                "created category {} (type={}, {})",
                 category.name,
-                category.value_kind,
+                category.value_kind.label(),
                 bulk_counts(&result)
             );
             print_warnings(&result.warnings);
@@ -172,9 +172,9 @@ pub(crate) fn cmd_category(
             }
             let result = aglet.update_category(&category)?;
             println!(
-                "updated {} (type={:?}, exclusive={}, actionable={}, implicit_string={}, {})",
+                "updated {} (type={}, exclusive={}, actionable={}, implicit_string={}, {})",
                 category.name,
-                category.value_kind,
+                category.value_kind.label(),
                 category.is_exclusive,
                 category.is_actionable,
                 category.enable_implicit_string,
@@ -424,7 +424,7 @@ pub(crate) fn cmd_category(
         CategoryCommand::SetConditionMode { name, mode } => {
             let mut category = load(&name)?;
             category.condition_match_mode = mode.into_model();
-            let mode = condition_mode_label(category.condition_match_mode);
+            let mode = category.condition_match_mode.label().to_ascii_lowercase();
             save(&category, format!("set condition mode on {name} to {mode}"))?;
         }
         CategoryCommand::RemoveCondition { name, index } => {
@@ -523,13 +523,6 @@ pub(crate) fn cmd_category(
         }
     }
     Ok(())
-}
-
-fn condition_mode_label(mode: ConditionMatchMode) -> &'static str {
-    match mode {
-        ConditionMatchMode::Any => "any",
-        ConditionMatchMode::All => "all",
-    }
 }
 
 /// Rejects a 1-based `index` outside `1..=len` for `category show` rows.

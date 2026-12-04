@@ -708,13 +708,10 @@ impl Store {
             ("also_match_json", json(&c.also_match)?),
             ("note", c.note.clone().into()),
             ("modified_at", text(modified_at)),
-            (
-                "condition_match_mode",
-                text(condition_match_mode_to_db(c.condition_match_mode)),
-            ),
+            ("condition_match_mode", text(c.condition_match_mode.label())),
             ("conditions_json", json(&c.conditions)?),
             ("actions_json", json(&c.actions)?),
-            ("value_kind", text(category_value_kind_to_db(c.value_kind))),
+            ("value_kind", text(c.value_kind.label())),
             ("numeric_format_json", json(&c.numeric_format)?),
             ("allow_delete_action", c.allow_delete_action.into()),
         ])
@@ -1186,12 +1183,15 @@ impl Store {
             note: row.get("note")?,
             created_at: text_or_default(row, "created_at")?,
             modified_at: text_or_default(row, "modified_at")?,
-            condition_match_mode: condition_match_mode_from_db(
+            // Unknown stored text reads as the default (`Any`, `Tag`).
+            condition_match_mode: ConditionMatchMode::from_label(
                 &row.get::<_, String>("condition_match_mode")?,
-            ),
+            )
+            .unwrap_or_default(),
             conditions,
             actions: json_or_default(row, "actions_json")?,
-            value_kind: category_value_kind_from_db(&row.get::<_, String>("value_kind")?),
+            value_kind: CategoryValueKind::from_label(&row.get::<_, String>("value_kind")?)
+                .unwrap_or_default(),
             numeric_format: json_or_default(row, "numeric_format_json")?,
             allow_delete_action: row.get("allow_delete_action")?,
         };
@@ -1207,7 +1207,7 @@ impl Store {
             params![
                 link.item_id.to_string(),
                 link.other_item_id.to_string(),
-                item_link_kind_to_db(link.kind),
+                link.kind.as_str(),
                 link.created_at.to_string(),
                 link.origin,
             ],
@@ -1227,7 +1227,7 @@ impl Store {
             params![
                 item_id.to_string(),
                 other_item_id.to_string(),
-                item_link_kind_to_db(kind),
+                kind.as_str(),
             ],
         )?;
         Ok(())
@@ -1248,7 +1248,7 @@ impl Store {
                 params![
                     item_id.to_string(),
                     other_item_id.to_string(),
-                    item_link_kind_to_db(kind),
+                    kind.as_str(),
                 ],
                 |row| row.get(0),
             )
@@ -2015,51 +2015,11 @@ fn parse_db_uuid(raw: &str, field: &'static str) -> Result<Uuid> {
         .map_err(|e| storage_data_error(format!("invalid UUID in {field}: {raw} ({e})")))
 }
 
-fn item_link_kind_to_db(kind: ItemLinkKind) -> &'static str {
-    match kind {
-        ItemLinkKind::DependsOn => "depends-on",
-        ItemLinkKind::Related => "related",
-    }
-}
-
 fn item_link_kind_from_db(kind: &str) -> Result<ItemLinkKind> {
-    match kind {
-        "depends-on" => Ok(ItemLinkKind::DependsOn),
-        "related" => Ok(ItemLinkKind::Related),
-        other => Err(storage_data_error(format!(
-            "invalid item link kind in database: {other}"
-        ))),
-    }
-}
-
-fn category_value_kind_to_db(kind: CategoryValueKind) -> &'static str {
-    match kind {
-        CategoryValueKind::Tag => "Tag",
-        CategoryValueKind::Numeric => "Numeric",
-    }
-}
-
-fn category_value_kind_from_db(raw: &str) -> CategoryValueKind {
-    if raw.eq_ignore_ascii_case("numeric") {
-        CategoryValueKind::Numeric
-    } else {
-        CategoryValueKind::Tag
-    }
-}
-
-fn condition_match_mode_to_db(mode: ConditionMatchMode) -> &'static str {
-    match mode {
-        ConditionMatchMode::Any => "Any",
-        ConditionMatchMode::All => "All",
-    }
-}
-
-fn condition_match_mode_from_db(raw: &str) -> ConditionMatchMode {
-    if raw.eq_ignore_ascii_case("all") {
-        ConditionMatchMode::All
-    } else {
-        ConditionMatchMode::Any
-    }
+    [ItemLinkKind::DependsOn, ItemLinkKind::Related]
+        .into_iter()
+        .find(|known| known.as_str() == kind)
+        .ok_or_else(|| storage_data_error(format!("invalid item link kind in database: {kind}")))
 }
 
 /// Unknown status text reads as `Pending`.

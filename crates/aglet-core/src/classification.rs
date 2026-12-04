@@ -15,7 +15,7 @@ use crate::dates::{BasicDateParser, DateParser};
 use crate::error::{AgletError, Result};
 use crate::matcher::{Classifier, ImplicitMatchSource};
 use crate::model::{
-    AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId, RESERVED_CATEGORY_NAMES,
+    is_reserved_category_name, AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId,
 };
 use crate::store::Store;
 
@@ -53,8 +53,8 @@ pub struct ClassificationConfig {
     pub run_on_category_change: bool,
     pub enabled_providers: Vec<ProviderConfig>,
     pub ollama: OllamaProviderSettings,
-    pub openrouter: OpenRouterProviderSettings,
-    pub openai: OpenAiProviderSettings,
+    pub openrouter: HostedProviderSettings,
+    pub openai: HostedProviderSettings,
 }
 
 impl Default for ClassificationConfig {
@@ -68,8 +68,8 @@ impl Default for ClassificationConfig {
             run_on_category_change: true,
             enabled_providers: Vec::new(),
             ollama: OllamaProviderSettings::default(),
-            openrouter: OpenRouterProviderSettings::default(),
-            openai: OpenAiProviderSettings::default(),
+            openrouter: HostedProviderSettings::new("nvidia/llama-3.3-nemotron-super-49b-v1:free"),
+            openai: HostedProviderSettings::new("gpt-5.4-nano"),
         };
         config.ensure_provider_defaults();
         config
@@ -87,8 +87,8 @@ struct ClassificationConfigWire {
     run_on_category_change: Option<bool>,
     enabled_providers: Option<Vec<ProviderConfig>>,
     ollama: Option<OllamaProviderSettings>,
-    openrouter: Option<OpenRouterProviderSettings>,
-    openai: Option<OpenAiProviderSettings>,
+    openrouter: Option<HostedProviderSettings>,
+    openai: Option<HostedProviderSettings>,
 }
 
 impl<'de> Deserialize<'de> for ClassificationConfig {
@@ -254,31 +254,18 @@ impl Default for OllamaProviderSettings {
     }
 }
 
+/// Model and timeout for a hosted API (OpenRouter, OpenAI).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OpenRouterProviderSettings {
+pub struct HostedProviderSettings {
     pub model: String,
     pub timeout_secs: u64,
 }
 
-impl Default for OpenRouterProviderSettings {
-    fn default() -> Self {
+impl HostedProviderSettings {
+    /// `model` with the default 60 s timeout.
+    fn new(model: &str) -> Self {
         Self {
-            model: "nvidia/llama-3.3-nemotron-super-49b-v1:free".to_string(),
-            timeout_secs: 60,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct OpenAiProviderSettings {
-    pub model: String,
-    pub timeout_secs: u64,
-}
-
-impl Default for OpenAiProviderSettings {
-    fn default() -> Self {
-        Self {
-            model: "gpt-5.4-nano".to_string(),
+            model: model.to_string(),
             timeout_secs: 60,
         }
     }
@@ -664,14 +651,11 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
             ) else {
                 continue;
             };
-            let rationale = match matched.source {
-                ImplicitMatchSource::CategoryName => {
-                    format!("matched category name '{}'", matched.matched_term)
-                }
-                ImplicitMatchSource::AlsoMatch => {
-                    format!("matched also-match term '{}'", matched.matched_term)
-                }
+            let term_kind = match matched.source {
+                ImplicitMatchSource::CategoryName => "category name",
+                ImplicitMatchSource::AlsoMatch => "also-match term",
             };
+            let rationale = format!("matched {term_kind} '{}'", matched.matched_term);
             out.push(literal_candidate(
                 request,
                 self.id(),
@@ -1172,10 +1156,7 @@ impl<'a> ClassificationService<'a> {
         let mut literal_candidate_categories = Vec::new();
         let mut semantic_candidate_categories = Vec::new();
         for category in categories {
-            if RESERVED_CATEGORY_NAMES
-                .iter()
-                .any(|reserved| reserved.eq_ignore_ascii_case(&category.name))
-            {
+            if is_reserved_category_name(&category.name) {
                 continue;
             }
             let descriptor = CategoryDescriptor {
@@ -1477,7 +1458,7 @@ mod tests {
 
     #[test]
     fn openai_provider_defaults_to_gpt_5_4_nano() {
-        let settings = OpenAiProviderSettings::default();
+        let settings = ClassificationConfig::default().openai;
         assert_eq!(settings.model, "gpt-5.4-nano");
     }
 

@@ -307,8 +307,10 @@ pub(crate) fn ensure_category_exists(
     if let Ok(existing) = category_by_name(&store.get_hierarchy()?, name) {
         if existing.value_kind != value_kind {
             return Err(format!(
-                "category '{}' already exists with type {:?}; expected {value_kind:?}",
-                existing.name, existing.value_kind
+                "category '{}' already exists with type {}; expected {}",
+                existing.name,
+                existing.value_kind.label(),
+                value_kind.label()
             )
             .into());
         }

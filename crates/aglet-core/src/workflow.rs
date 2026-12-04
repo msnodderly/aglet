@@ -5,8 +5,7 @@ use uuid::Uuid;
 
 use crate::error::Result;
 use crate::model::{
-    Category, CategoryId, CategoryValueKind, Item, ItemId, Query, Section, View,
-    RESERVED_CATEGORY_NAMES,
+    is_reserved_category_name, Category, CategoryId, CategoryValueKind, Item, ItemId, Section, View,
 };
 use crate::store::Store;
 
@@ -73,9 +72,7 @@ pub fn resolve_workflow_config(store: &Store) -> Result<Option<ResolvedWorkflowC
     // Reserved and numeric categories cannot serve as workflow states.
     let usable = |category: &Category| {
         category.value_kind != CategoryValueKind::Numeric
-            && !RESERVED_CATEGORY_NAMES
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&category.name))
+            && !is_reserved_category_name(&category.name)
     };
     Ok(
         (usable(&ready) && usable(&claim)).then_some(ResolvedWorkflowConfig {
@@ -170,13 +167,7 @@ pub fn build_ready_queue_view(store: &Store, config: ResolvedWorkflowConfig) -> 
     view.show_unmatched = false;
     view.sections.push(Section {
         title: ready_category.name,
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: HashSet::new(),
-        on_remove_unassign: HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
+        ..Section::default()
     });
     Ok(view)
 }

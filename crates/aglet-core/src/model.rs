@@ -5,6 +5,43 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
+/// Defines a fieldless `Copy` enum plus `next()`, which cycles through the
+/// variants in declaration order, `label()`, the display text given after
+/// each variant's `=>`, and `from_label()`, its case-insensitive inverse.
+macro_rules! cycling_enum {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $($(#[$variant_meta:meta])* $variant:ident => $label:literal,)+
+        }
+    ) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($(#[$variant_meta])* $variant,)+
+        }
+
+        impl $name {
+            const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// The next variant in declaration order, wrapping around.
+            pub fn next(self) -> Self {
+                let index = Self::ALL.iter().position(|v| *v == self).unwrap_or(0);
+                Self::ALL[(index + 1) % Self::ALL.len()]
+            }
+
+            pub fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                }
+            }
+
+            pub fn from_label(label: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.label().eq_ignore_ascii_case(label))
+            }
+        }
+    };
+}
+
 /// Names of the three built-in categories that are always present and cannot
 /// be renamed or deleted.
 pub const RESERVED_CATEGORY_NAME_WHEN: &str = "When";
@@ -57,6 +94,16 @@ pub enum ItemLinkKind {
     DependsOn,
     #[serde(rename = "related")]
     Related,
+}
+
+impl ItemLinkKind {
+    /// The serde name, also the stored `item_links.kind` text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DependsOn => "depends-on",
+            Self::Related => "related",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,55 +165,49 @@ impl RecurrenceRule {
     /// the date is clamped to the last day of that month.
     pub fn next_date(&self, anchor: jiff::civil::DateTime) -> jiff::civil::DateTime {
         use jiff::civil::Weekday;
+        use RecurrenceFrequency::*;
 
-        // `target_day` in `base`'s month, clamped to its length, at the anchor's time.
-        let on_day = |base: Date, target_day: u8| {
-            let day = target_day.min(base.days_in_month() as u8);
-            let date = Date::new(base.year(), base.month(), day as i8).expect("valid date");
-            date.at(anchor.hour(), anchor.minute(), anchor.second(), 0)
+        // Monthly and yearly rules advance from the 1st of the month so
+        // month arithmetic never overflows, then pick the day.
+        let start = match self.frequency {
+            Daily | Weekly => anchor.date(),
+            Monthly => anchor.date().first_of_month(),
+            Yearly => {
+                let month = self.month.unwrap_or(anchor.month() as u8);
+                Date::new(anchor.year(), month as i8, 1).expect("valid yearly month")
+            }
+        };
+        let base = crate::dates::advance(start, self.frequency, self.interval)
+            .expect("recurrence advance overflow");
+        let shift = |days: i64| {
+            let date = base.checked_add(jiff::Span::new().days(days));
+            date.expect("weekday adjust overflow")
+                .to_datetime(anchor.time())
         };
         match self.frequency {
-            RecurrenceFrequency::Daily => {
-                let span = jiff::Span::new().days(i64::from(self.interval));
-                let next = anchor.checked_add(span).expect("daily advance overflow");
+            Daily => {
                 // A weekdays-only rule rolls a weekend date forward to Monday.
-                let skip = match next.weekday() {
+                let skip = match base.weekday() {
                     Weekday::Saturday if self.weekdays_only == Some(true) => 2,
                     Weekday::Sunday if self.weekdays_only == Some(true) => 1,
                     _ => 0,
                 };
-                next.checked_add(jiff::Span::new().days(skip))
-                    .expect("weekday skip overflow")
+                shift(skip)
             }
-            RecurrenceFrequency::Weekly => {
-                let target_wd = self
-                    .weekday
-                    .map(weekday_from_u8)
-                    .unwrap_or_else(|| anchor.date().weekday());
-                let base = anchor
-                    .checked_add(jiff::Span::new().weeks(i64::from(self.interval)))
-                    .expect("weekly advance overflow");
-                // Adjust to target weekday within the same week
-                let current_wd = base.date().weekday();
-                let diff = (target_wd.to_monday_zero_offset() as i64)
-                    - (current_wd.to_monday_zero_offset() as i64);
-                base.checked_add(jiff::Span::new().days(diff))
-                    .expect("weekday adjust overflow")
+            Weekly => {
+                // Adjust to the target weekday within the same week.
+                let target_wd = self.weekday.map_or(anchor.weekday(), weekday_from_u8);
+                shift(
+                    i64::from(target_wd.to_monday_zero_offset())
+                        - i64::from(base.weekday().to_monday_zero_offset()),
+                )
             }
-            RecurrenceFrequency::Monthly => {
-                // Advance from the 1st so month arithmetic never overflows.
-                let base = anchor
-                    .date()
-                    .first_of_month()
-                    .checked_add(jiff::Span::new().months(i64::from(self.interval)))
-                    .expect("monthly advance overflow");
-                on_day(base, self.day_of_month.unwrap_or(anchor.day() as u8))
-            }
-            RecurrenceFrequency::Yearly => {
-                let target_month = self.month.unwrap_or(anchor.month() as u8);
-                let base = Date::new(anchor.year() + self.interval as i16, target_month as i8, 1)
-                    .expect("valid yearly month");
-                on_day(base, self.day_of_month.unwrap_or(anchor.day() as u8))
+            Monthly | Yearly => {
+                // The target day, clamped to the month's length.
+                let target_day = self.day_of_month.unwrap_or(anchor.day() as u8);
+                let day = target_day.min(base.days_in_month() as u8);
+                let date = Date::new(base.year(), base.month(), day as i8).expect("valid date");
+                date.at(anchor.hour(), anchor.minute(), anchor.second(), 0)
             }
         }
     }
@@ -180,15 +221,11 @@ impl RecurrenceRule {
             RecurrenceFrequency::Daily if self.interval == 1 => "daily".to_string(),
             RecurrenceFrequency::Daily => format!("every {} days", self.interval),
             RecurrenceFrequency::Weekly if self.interval == 1 => match self.weekday {
-                Some(wd) => format!("every {}", weekday_name(weekday_from_u8(wd))),
+                Some(wd) => format!("every {}", weekday_name(wd)),
                 None => "weekly".to_string(),
             },
             RecurrenceFrequency::Weekly => match self.weekday {
-                Some(wd) => format!(
-                    "every {} weeks on {}",
-                    self.interval,
-                    weekday_name(weekday_from_u8(wd))
-                ),
+                Some(wd) => format!("every {} weeks on {}", self.interval, weekday_name(wd)),
                 None => format!("every {} weeks", self.interval),
             },
             RecurrenceFrequency::Monthly if self.interval == 1 => match self.day_of_month {
@@ -228,34 +265,19 @@ pub fn weekday_to_u8(wd: jiff::civil::Weekday) -> u8 {
     wd.to_monday_one_offset() as u8
 }
 
-pub(crate) fn weekday_name(wd: jiff::civil::Weekday) -> &'static str {
-    match wd {
-        jiff::civil::Weekday::Monday => "Monday",
-        jiff::civil::Weekday::Tuesday => "Tuesday",
-        jiff::civil::Weekday::Wednesday => "Wednesday",
-        jiff::civil::Weekday::Thursday => "Thursday",
-        jiff::civil::Weekday::Friday => "Friday",
-        jiff::civil::Weekday::Saturday => "Saturday",
-        jiff::civil::Weekday::Sunday => "Sunday",
-    }
+/// English name of weekday `n` (1=Mon .. 7=Sun); January 1-7, 2024 ran
+/// Monday to Sunday.
+fn weekday_name(n: u8) -> String {
+    let day = weekday_from_u8(n).to_monday_one_offset();
+    jiff::civil::date(2024, 1, day).strftime("%A").to_string()
 }
 
-pub(crate) fn month_name(m: u8) -> &'static str {
-    match m {
-        1 => "January",
-        2 => "February",
-        3 => "March",
-        4 => "April",
-        5 => "May",
-        6 => "June",
-        7 => "July",
-        8 => "August",
-        9 => "September",
-        10 => "October",
-        11 => "November",
-        12 => "December",
-        _ => "???",
-    }
+/// English name of month `m`, or `"???"` outside 1-12.
+fn month_name(m: u8) -> String {
+    i8::try_from(m)
+        .ok()
+        .and_then(|m| Date::new(2000, m, 1).ok())
+        .map_or("???".to_string(), |date| date.strftime("%B").to_string())
 }
 
 fn ordinal(n: u8) -> String {
@@ -506,10 +528,7 @@ impl AssignmentExplanation {
                 match_mode,
                 rendered_rules,
             } => {
-                let mode = match match_mode {
-                    ConditionMatchMode::Any => "ANY",
-                    ConditionMatchMode::All => "ALL",
-                };
+                let mode = match_mode.label().to_uppercase();
                 if rendered_rules.is_empty() {
                     format!("Derived from {mode} rules on {owner_category_name}")
                 } else {
@@ -718,18 +737,24 @@ const fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum CategoryValueKind {
-    #[default]
-    Tag,
-    Numeric,
+cycling_enum! {
+    /// Labels are also the stored `value_kind` text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum CategoryValueKind {
+        #[default]
+        Tag => "Tag",
+        Numeric => "Numeric",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum ConditionMatchMode {
-    #[default]
-    Any,
-    All,
+cycling_enum! {
+    /// Labels are also the stored `condition_match_mode` text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    pub enum ConditionMatchMode {
+        #[default]
+        Any => "Any",
+        All => "All",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -801,39 +826,6 @@ impl Condition {
             } => render_numeric_condition(&resolve(*category_id), *min, *max, *outside),
         }
     }
-}
-
-/// Defines a fieldless `Copy` enum plus `next()`, which cycles through the
-/// variants in declaration order, and `label()`, the display text given
-/// after each variant's `=>`.
-macro_rules! cycling_enum {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident {
-            $($(#[$variant_meta:meta])* $variant:ident => $label:literal,)+
-        }
-    ) => {
-        $(#[$meta])*
-        pub enum $name {
-            $($(#[$variant_meta])* $variant,)+
-        }
-
-        impl $name {
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-            /// The next variant in declaration order, wrapping around.
-            pub fn next(self) -> Self {
-                let index = Self::ALL.iter().position(|v| *v == self).unwrap_or(0);
-                Self::ALL[(index + 1) % Self::ALL.len()]
-            }
-
-            pub fn label(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $label,)+
-                }
-            }
-        }
-    };
 }
 
 cycling_enum! {
@@ -1108,7 +1100,7 @@ impl Default for DatebookConfig {
 
 // ── Section ─────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Section {
     pub title: String,
     pub criteria: Query,

@@ -1,11 +1,12 @@
-//! Shared formatter for numeric category values.
+//! Shared formatter and column summary for numeric category values.
 //!
-//! Lives in `aglet-core` so both the TUI (board cells, previews) and the
-//! CLI (`aglet show`) render numeric values identically.
+//! Lives in `aglet-core` so both the TUI (board cells, previews, column
+//! summaries) and the CLI (`aglet show`, section totals) render numeric
+//! values identically.
 
 use rust_decimal::Decimal;
 
-use crate::model::NumericFormat;
+use crate::model::{NumericFormat, SummaryFn};
 
 /// Format a numeric value using the supplied `NumericFormat`.
 ///
@@ -21,6 +22,50 @@ pub fn format_numeric_cell(value: Option<Decimal>, format: Option<&NumericFormat
         text = add_thousands_separator(&text);
     }
     format!("{}{text}", fmt.currency_symbol.unwrap_or_default())
+}
+
+/// Running count, sum, min, and max of a column's numeric values, for the
+/// CLI and TUI column summaries.
+#[derive(Default, Clone, Debug)]
+pub struct NumericAggregate {
+    pub count: usize,
+    pub sum: Decimal,
+    pub min: Option<Decimal>,
+    pub max: Option<Decimal>,
+}
+
+impl NumericAggregate {
+    pub fn push(&mut self, v: Decimal) {
+        self.count += 1;
+        self.sum += v;
+        self.min = Some(self.min.map_or(v, |current| current.min(v)));
+        self.max = Some(self.max.map_or(v, |current| current.max(v)));
+    }
+
+    pub fn avg(&self) -> Option<Decimal> {
+        (self.count > 0).then(|| self.sum / Decimal::from(self.count as u32))
+    }
+
+    /// The summary `summary_fn` asks for; `None` for `SummaryFn::None` and
+    /// for anything but `Count` over no values.
+    pub fn value_for(&self, summary_fn: SummaryFn) -> Option<Decimal> {
+        match summary_fn {
+            SummaryFn::None => None,
+            SummaryFn::Sum => (self.count > 0).then_some(self.sum),
+            SummaryFn::Avg => self.avg(),
+            SummaryFn::Min => self.min,
+            SummaryFn::Max => self.max,
+            SummaryFn::Count => Some(Decimal::from(self.count as u32)),
+        }
+    }
+}
+
+impl FromIterator<Decimal> for NumericAggregate {
+    fn from_iter<I: IntoIterator<Item = Decimal>>(values: I) -> Self {
+        let mut aggregate = Self::default();
+        values.into_iter().for_each(|value| aggregate.push(value));
+        aggregate
+    }
 }
 
 /// `-1234567.89` -> `-1,234,567.89`. Expects ASCII digits.
