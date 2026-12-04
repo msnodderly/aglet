@@ -77,7 +77,7 @@ pub(crate) fn item_link_section_lines(store: &Store, item_id: ItemId) -> CliResu
             .map(|id| match store.get_item(id) {
                 Ok(item) => (
                     item.text.to_ascii_lowercase(),
-                    format!("  {id} | {} | {}", status_label(&item), item.text),
+                    format!("  {id} | {} | {}", item.status_label(), item.text),
                 ),
                 Err(_) => (
                     id.to_string(),

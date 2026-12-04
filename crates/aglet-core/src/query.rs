@@ -383,6 +383,22 @@ pub struct ViewResult {
     pub unmatched_label: Option<String>,
 }
 
+impl ViewResult {
+    /// Keeps only the items `keep` accepts, in every section, subsection, and
+    /// the unmatched group.
+    pub fn retain_items(&mut self, keep: impl Fn(&Item) -> bool) {
+        for section in &mut self.sections {
+            section.items.retain(&keep);
+            for subsection in &mut section.subsections {
+                subsection.items.retain(&keep);
+            }
+        }
+        if let Some(unmatched) = &mut self.unmatched {
+            unmatched.retain(&keep);
+        }
+    }
+}
+
 /// Resolve a view into ordered section groups and an optional unmatched group.
 pub fn resolve_view(
     view: &View,

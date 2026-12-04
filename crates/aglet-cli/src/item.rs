@@ -205,7 +205,7 @@ pub(crate) fn cmd_show(store: &Store, item_id_str: String) -> CliResult {
     let when = item.when_date.map_or("-".to_string(), |dt| dt.to_string());
     println!("id:         {}", item.id);
     println!("text:       {}", item.text);
-    println!("status:     {}", status_label(&item));
+    println!("status:     {}", item.status_label());
     println!("when:       {when}");
     println!("created_at: {}", item.created_at);
     println!("modified_at: {}", item.modified_at);

@@ -124,11 +124,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k')
                 if !self.views.is_empty() =>
             {
-                let delta = if matches!(key.code, KeyCode::Down | KeyCode::Char('j')) {
-                    1
-                } else {
-                    -1
-                };
+                let delta = down_or_up_delta(key.code);
                 self.mode = Mode::ViewPicker {
                     index: next_index_clamped(index, self.views.len(), delta),
                 };

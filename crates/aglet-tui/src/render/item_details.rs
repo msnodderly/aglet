@@ -208,8 +208,7 @@ impl App {
             .map(|id| {
                 if let Some(item) = self.item_by_id(*id) {
                     let sort_key = item.text.to_ascii_lowercase();
-                    let status = if item.is_done { "done" } else { "open" };
-                    (sort_key, format!("{status} | {}", item.text))
+                    (sort_key, format!("{} | {}", item.status_label(), item.text))
                 } else {
                     (id.to_string(), format!("missing | {}", id))
                 }

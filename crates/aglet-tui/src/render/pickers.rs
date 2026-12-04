@@ -97,14 +97,6 @@ fn category_rows<'a>(
     (rows, Some(index.min(ids.len() - 1)))
 }
 
-/// Name of the category `id`, or `missing`.
-fn category_name<'a>(categories: &'a [Category], id: CategoryId, missing: &'a str) -> &'a str {
-    categories
-        .iter()
-        .find(|c| c.id == id)
-        .map_or(missing, |c| c.name.as_str())
-}
-
 impl App {
     pub(crate) fn render_category_direct_edit_picker(
         &self,
@@ -235,7 +227,7 @@ impl App {
             "(no matches)"
         };
         let (items, selected) = category_rows(&matches, empty, state.suggest_index, |id| {
-            category_name(&self.categories, id, "?").to_string()
+            self.category_name(id).unwrap_or("?").to_string()
         });
         let mut list_state = Self::list_state_for(chunks[4], selected);
         frame.render_stateful_widget(select_list(items).block(block), chunks[4], &mut list_state);
@@ -325,10 +317,7 @@ impl App {
                 (false, true) => "[x]",
                 (false, false) => "[ ]",
             };
-            format!(
-                "{mark} {}",
-                category_name(&self.categories, id, "(missing)")
-            )
+            format!("{mark} {}", self.category_name(id).unwrap_or("(missing)"))
         });
         let mut list_state = Self::list_state_for(chunks[3], selected);
         let list_focused = state.focus == CategoryColumnPickerFocus::List;
@@ -406,7 +395,7 @@ impl App {
             &matches,
             empty,
             state.map_or(0, |s| s.suggest_index),
-            |id| category_name(&self.categories, id, "(missing)").to_string(),
+            |id| self.category_name(id).unwrap_or("(missing)").to_string(),
         );
         let mut list_state = Self::list_state_for(chunks[2], state.and(selected));
         frame.render_stateful_widget(

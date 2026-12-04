@@ -1,13 +1,5 @@
 use crate::*;
 
-/// Name of the category `id`, if it exists.
-pub(super) fn category_name(categories: &[Category], id: CategoryId) -> Option<&str> {
-    categories
-        .iter()
-        .find(|c| c.id == id)
-        .map(|c| c.name.as_str())
-}
-
 /// The id at `index` in a picker list, clamped to the last row.
 pub(super) fn highlighted(ids: &[CategoryId], index: usize) -> Option<CategoryId> {
     ids.get(index.min(ids.len().saturating_sub(1))).copied()
@@ -157,7 +149,7 @@ impl App {
 
     /// Name of a column heading category, or `(deleted)`.
     fn column_heading_name(&self, heading: CategoryId) -> String {
-        category_name(&self.categories, heading)
+        self.category_name(heading)
             .unwrap_or("(deleted)")
             .to_string()
     }
@@ -245,7 +237,7 @@ impl App {
             .board_add_column
             .as_ref()
             .and_then(|s| highlighted(&matches, s.suggest_index))
-            .and_then(|id| category_name(&self.categories, id))
+            .and_then(|id| self.category_name(id))
             .map(str::to_string);
         if let (Some(name), Some(state)) = (name, self.board_add_column.as_mut()) {
             state.input.set(name);
@@ -288,9 +280,7 @@ impl App {
             }
         } else if let Some(existing) = existing {
             let name = &existing.name;
-            let parent = existing
-                .parent
-                .and_then(|pid| category_name(&self.categories, pid));
+            let parent = existing.parent.and_then(|pid| self.category_name(pid));
             if self
                 .board_add_column_section_headings()
                 .contains(&existing.id)
@@ -370,7 +360,7 @@ impl App {
         self.save_and_reselect(aglet, Some(&view), selected_item_id)?;
         self.restore_slot_index(anchor.slot_index);
         self.column_index = inserted_board_column_index.min(self.current_slot_column_count());
-        let name = category_name(&self.categories, category_id).unwrap_or("(unknown)");
+        let name = self.category_name(category_id).unwrap_or("(unknown)");
         self.status = format!("Inserted column '{name}' to the right");
         Ok(())
     }
@@ -623,7 +613,7 @@ impl App {
         } else {
             "Toggled"
         };
-        let label = category_name(&self.categories, id).unwrap_or("(missing)");
+        let label = self.category_name(id).unwrap_or("(missing)");
         self.status = format!("{verb} '{label}'. Enter saves, Esc cancels");
     }
 

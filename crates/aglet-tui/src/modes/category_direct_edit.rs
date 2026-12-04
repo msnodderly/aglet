@@ -1,5 +1,5 @@
 use super::board::{inline_create_confirm_key_action, InlineCreateConfirmKeyAction};
-use super::board_columns::{category_name, highlighted, wrap_selection, write_child_diff};
+use super::board_columns::{highlighted, wrap_selection, write_child_diff};
 use crate::*;
 
 impl App {
@@ -117,8 +117,7 @@ impl App {
     }
 
     fn resolve_active_category_direct_edit_row(&mut self, category_id: CategoryId) {
-        let Some(cat_name) = category_name(&self.categories, category_id).map(str::to_string)
-        else {
+        let Some(cat_name) = self.category_name(category_id).map(str::to_string) else {
             return;
         };
         let Some(state) = self.category_direct_edit_state() else {
@@ -159,7 +158,7 @@ impl App {
         } else if let Some(existing) = existing {
             let parent_name = existing
                 .parent
-                .and_then(|pid| category_name(&self.categories, pid))
+                .and_then(|pid| self.category_name(pid))
                 .unwrap_or("(root)");
             format!("Category '{typed}' exists under '{parent_name}'. Cannot create duplicate.")
         } else {
@@ -286,7 +285,8 @@ impl App {
             .current_column_assigned_child_ids()
             .into_iter()
             .map(|id| {
-                let name = category_name(&self.categories, id)
+                let name = self
+                    .category_name(id)
                     .map_or_else(|| id.to_string(), str::to_string);
                 CategoryDirectEditRow::resolved(id, name)
             })
@@ -379,7 +379,7 @@ impl App {
         let Some(cat_name) = self
             .category_direct_edit_state()
             .and_then(|state| highlighted(&matches, state.suggest_index))
-            .and_then(|id| category_name(&self.categories, id))
+            .and_then(|id| self.category_name(id))
             .map(str::to_string)
         else {
             return;

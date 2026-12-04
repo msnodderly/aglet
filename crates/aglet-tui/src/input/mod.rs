@@ -6,6 +6,16 @@ pub(crate) fn is_ctrl_s(key: KeyEvent) -> bool {
         && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
+/// List movement step: +1 for Down or `j`, -1 for anything else (Up or `k`
+/// in callers that matched those four keys).
+pub(crate) fn down_or_up_delta(code: KeyCode) -> i32 {
+    if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
+        1
+    } else {
+        -1
+    }
+}
+
 impl App {
     pub(crate) fn handle_key_event(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<bool> {
         self.transient.status = None;

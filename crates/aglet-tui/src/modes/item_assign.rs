@@ -264,11 +264,7 @@ impl App {
                 self.close_item_assign_session("Assign canceled");
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-                let delta = if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
-                    1
-                } else {
-                    -1
-                };
+                let delta = down_or_up_delta(code);
                 if in_views {
                     self.item_assign_view_row_index = next_section_row(
                         &self.view_assign_rows,

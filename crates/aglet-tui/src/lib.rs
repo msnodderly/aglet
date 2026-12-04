@@ -47,7 +47,7 @@ mod async_classify;
 mod error;
 mod fuzzy;
 mod input;
-use input::is_ctrl_s;
+use input::{down_or_up_delta, is_ctrl_s};
 mod input_panel;
 mod keymap;
 mod modes;

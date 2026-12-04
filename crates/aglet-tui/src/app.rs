@@ -693,6 +693,12 @@ impl App {
         self.categories.iter().find(|category| category.id == id)
     }
 
+    /// Name of the category with `id`, if it still exists.
+    pub(crate) fn category_name(&self, id: CategoryId) -> Option<&str> {
+        self.category_by_id(id)
+            .map(|category| category.name.as_str())
+    }
+
     pub(crate) fn insert_into_context(
         &self,
         aglet: &Aglet<'_>,

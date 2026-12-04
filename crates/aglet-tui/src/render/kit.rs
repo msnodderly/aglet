@@ -105,3 +105,11 @@ pub(crate) fn boxed_input_cursor(input_box: Rect, prefix: &str, cursor: usize) -
         .min(max_x);
     (x, input_box.y.saturating_add(1))
 }
+
+/// Name of category `id` from a name map, or `"(deleted)"`.
+pub(crate) fn name_or_deleted(names: &HashMap<CategoryId, String>, id: CategoryId) -> String {
+    names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| "(deleted)".to_string())
+}

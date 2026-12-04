@@ -6,13 +6,7 @@ impl App {
     pub(crate) fn view_edit_default_section(title: &str) -> Section {
         Section {
             title: title.to_string(),
-            criteria: Query::default(),
-            columns: Vec::new(),
-            item_column_index: 0,
-            on_insert_assign: HashSet::new(),
-            on_remove_unassign: HashSet::new(),
-            show_children: false,
-            board_display_mode_override: None,
+            ..Section::default()
         }
     }
 

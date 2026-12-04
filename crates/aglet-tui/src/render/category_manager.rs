@@ -144,7 +144,7 @@ fn condition_summary(condition: &Condition, names: &HashMap<CategoryId, String>)
     match condition {
         Condition::Profile { criteria } => Some(format!(
             "[Profile] {}",
-            criteria.format_trigger(&|id| resolve_category_name(names, id))
+            criteria.format_trigger(&|id| name_or_deleted(names, id))
         )),
         Condition::Date { source, matcher } => Some(format!(
             "[Date] {}",
@@ -152,13 +152,6 @@ fn condition_summary(condition: &Condition, names: &HashMap<CategoryId, String>)
         )),
         _ => None,
     }
-}
-
-fn resolve_category_name(names: &HashMap<CategoryId, String>, id: CategoryId) -> String {
-    names
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| "(deleted)".to_string())
 }
 
 /// One field row of the date condition editor. The renderer and the cursor
@@ -376,7 +369,7 @@ impl App {
                 } else {
                     let trigger = edit
                         .draft_query
-                        .format_trigger(&|id| resolve_category_name(&names, id));
+                        .format_trigger(&|id| name_or_deleted(&names, id));
                     format!("{trigger} -> {category_name}")
                 };
                 let (items, selected) =

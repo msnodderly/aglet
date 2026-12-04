@@ -1,4 +1,4 @@
-use crate::modes::confirm_delete::DeleteTarget;
+use crate::modes::confirm_delete::{plural, DeleteTarget};
 use crate::*;
 
 /// The `f` cycle of numeric formats: (decimal places, thousands separator,
@@ -66,15 +66,6 @@ pub(super) fn inline_create_confirm_key_action(code: KeyCode) -> InlineCreateCon
         | KeyCode::Left
         | KeyCode::Right => InlineCreateConfirmKeyAction::DismissAndContinue,
         _ => InlineCreateConfirmKeyAction::None,
-    }
-}
-
-/// `""` for one, `"s"` otherwise.
-fn plural(count: usize) -> &'static str {
-    if count == 1 {
-        ""
-    } else {
-        "s"
     }
 }
 

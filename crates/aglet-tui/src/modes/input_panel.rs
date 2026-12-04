@@ -494,12 +494,8 @@ impl App {
             }
             InputPanelAction::ToggleType => {
                 if let Some(panel) = &mut self.input_panel {
-                    let (value_kind, label) = match panel.value_kind {
-                        CategoryValueKind::Tag => (CategoryValueKind::Numeric, "Numeric"),
-                        CategoryValueKind::Numeric => (CategoryValueKind::Tag, "Tag"),
-                    };
-                    panel.value_kind = value_kind;
-                    self.status = format!("Type set to {label}");
+                    panel.value_kind = panel.value_kind.next();
+                    self.status = format!("Type set to {}", panel.value_kind.label());
                 }
             }
             InputPanelAction::FocusNext
@@ -1160,10 +1156,7 @@ impl App {
         category.enable_implicit_string = true;
         category.parent = panel.parent_id;
         category.value_kind = panel.value_kind;
-        let kind_label = match category.value_kind {
-            CategoryValueKind::Tag => "tag",
-            CategoryValueKind::Numeric => "numeric",
-        };
+        let kind_label = category.value_kind.label().to_ascii_lowercase();
 
         match aglet.create_category(&category) {
             Ok(result) => {

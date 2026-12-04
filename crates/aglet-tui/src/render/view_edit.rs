@@ -57,13 +57,6 @@ fn display_mode_label(mode: BoardDisplayMode) -> &'static str {
     }
 }
 
-fn category_name(names: &HashMap<CategoryId, String>, id: &CategoryId) -> String {
-    names
-        .get(id)
-        .cloned()
-        .unwrap_or_else(|| "(deleted)".to_string())
-}
-
 /// `"Require: Work"`-style text for each criterion, in query order.
 fn criteria_lines(
     query: &Query,
@@ -74,7 +67,7 @@ fn criteria_lines(
         .iter()
         .map(|criterion| {
             let (_, label, _) = criterion_mode_display(criterion.mode);
-            let name = category_name(names, &criterion.category_id);
+            let name = name_or_deleted(names, criterion.category_id);
             (criterion.mode, format!("{label}: {name}"))
         })
         .collect()
@@ -85,7 +78,7 @@ fn category_set_summary(set: &HashSet<CategoryId>, names: &HashMap<CategoryId, S
     if set.is_empty() {
         return "(none)".to_string();
     }
-    let mut names: Vec<String> = set.iter().map(|id| category_name(names, id)).collect();
+    let mut names: Vec<String> = set.iter().map(|id| name_or_deleted(names, *id)).collect();
     names.sort_by_key(|s| s.to_ascii_lowercase());
     names.join(", ")
 }
@@ -477,7 +470,7 @@ impl App {
             let names: Vec<String> = section
                 .columns
                 .iter()
-                .map(|column| category_name(names, &column.heading))
+                .map(|column| name_or_deleted(names, column.heading))
                 .collect();
             names.join(", ")
         };

@@ -41,17 +41,7 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
         };
         let mut result = resolve_view(&view, &view_items, &app.categories, reference_date);
         if app.effective_hide_dependent_items() {
-            let unblocked =
-                |items: &mut Vec<Item>| items.retain(|item| !app.is_item_blocked(item.id));
-            for section in &mut result.sections {
-                unblocked(&mut section.items);
-                for subsection in &mut section.subsections {
-                    unblocked(&mut subsection.items);
-                }
-            }
-            if let Some(unmatched_items) = &mut result.unmatched {
-                unblocked(unmatched_items);
-            }
+            result.retain_items(|item| !app.is_item_blocked(item.id));
         }
 
         for section in result.sections {

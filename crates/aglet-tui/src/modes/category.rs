@@ -66,11 +66,9 @@ fn editable_condition_indices(category: &Category) -> Vec<usize> {
         .collect()
 }
 
-pub(crate) fn condition_match_mode_label(mode: ConditionMatchMode) -> &'static str {
-    match mode {
-        ConditionMatchMode::Any => "ANY",
-        ConditionMatchMode::All => "ALL",
-    }
+/// `ANY` or `ALL`.
+pub(crate) fn condition_match_mode_label(mode: ConditionMatchMode) -> String {
+    mode.label().to_ascii_uppercase()
 }
 
 /// `current` moved one step through `items`, wrapping.
@@ -1227,11 +1225,7 @@ impl App {
                 self.status = "Workflow category picker closed".to_string();
             }
             code @ (KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k')) => {
-                let delta = if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
-                    1
-                } else {
-                    -1
-                };
+                let delta = down_or_up_delta(code);
                 if let Some(active_picker) = self.settings.workflow_role_picker.as_mut() {
                     active_picker.row_index =
                         next_index_clamped(picker.row_index, visible_row_indices.len(), delta);
@@ -1381,11 +1375,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
                 self.set_category_manager_filter_editing(false);
                 self.save_category_manager_dirty_details(aglet)?;
-                self.move_category_cursor(if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
-                    1
-                } else {
-                    -1
-                });
+                self.move_category_cursor(down_or_up_delta(code));
             }
             // Structural moves are disabled while Details is focused.
             KeyCode::Char('H' | 'J' | 'K' | 'L' | '<' | '>') if details_focused => {
@@ -1677,10 +1667,10 @@ impl App {
     }
 
     fn condition_list_status(&mut self) {
-        let mode = self
-            .selected_category()
-            .map(|category| condition_match_mode_label(category.condition_match_mode))
-            .unwrap_or("ANY");
+        let mode = condition_match_mode_label(
+            self.selected_category()
+                .map_or(ConditionMatchMode::Any, |c| c.condition_match_mode),
+        );
         self.status = format!("Conditions ({mode}): {CONDITION_LIST_HINTS}");
     }
 
@@ -1827,10 +1817,7 @@ impl App {
         let Some(mut category) = self.selected_category().cloned() else {
             return Ok(());
         };
-        category.condition_match_mode = match category.condition_match_mode {
-            ConditionMatchMode::Any => ConditionMatchMode::All,
-            ConditionMatchMode::All => ConditionMatchMode::Any,
-        };
+        category.condition_match_mode = category.condition_match_mode.next();
         let result = aglet.update_category(&category)?;
         self.refresh_and_select(aglet, category.id)?;
         self.status = format!(

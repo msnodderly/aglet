@@ -58,15 +58,6 @@ pub(crate) struct ViewCategoryAliasRow {
     pub(crate) alias: String,
 }
 
-/// The `done`/`open` status word used by every item rendering.
-pub(crate) fn status_label(item: &Item) -> &'static str {
-    if item.is_done {
-        "done"
-    } else {
-        "open"
-    }
-}
-
 pub(crate) fn print_json(payload: &impl Serialize) -> CliResult {
     println!("{}", serde_json::to_string_pretty(payload)?);
     Ok(())
@@ -120,7 +111,7 @@ pub(crate) fn json_rows(
         .map(|item| JsonItemRow {
             id: item.id.to_string(),
             text: item.text.clone(),
-            status: status_label(item).to_string(),
+            status: item.status_label().to_string(),
             is_done: item.is_done,
             when: item.when_date.map(|dt| dt.to_string()),
             categories: item_categories(item, category_names),
@@ -160,7 +151,7 @@ pub(crate) fn append_markdown_items(
         let when = item.when_date.map_or("-".to_string(), |dt| dt.to_string());
         writeln!(out, "{heading_prefix} {}", item.text)?;
         writeln!(out, "- ID: `{}`", item.id)?;
-        writeln!(out, "- Status: `{}`", status_label(item))?;
+        writeln!(out, "- Status: `{}`", item.status_label())?;
         writeln!(out, "- When: `{when}`")?;
 
         let categories = item_categories(item, category_names);
@@ -296,16 +287,7 @@ pub(crate) fn print_items_for_view(
 ) -> CliResult {
     let mut result = resolve_view(view, items, categories, jiff::Zoned::now().date());
     if view.hide_dependent_items {
-        let unblocked = |item: &Item| !blocked_item_ids.contains(&item.id);
-        for section in &mut result.sections {
-            section.items.retain(unblocked);
-            for subsection in &mut section.subsections {
-                subsection.items.retain(unblocked);
-            }
-        }
-        if let Some(unmatched) = &mut result.unmatched {
-            unmatched.retain(unblocked);
-        }
+        result.retain_items(|item| !blocked_item_ids.contains(&item.id));
     }
     let has_sections = !result.sections.is_empty();
     let alias_rows = view_category_alias_rows(view, category_names);
@@ -515,7 +497,7 @@ pub(crate) fn render_compact_item_table(
             if !leaf_names.is_empty() {
                 title.push_str(&format!("  [{}]", leaf_names.join(", ")));
             }
-            (id8, status_label(item), when, title)
+            (id8, item.status_label(), when, title)
         })
         .collect();
 
@@ -576,7 +558,7 @@ pub(crate) fn render_section_column_table(
         .into_iter()
         .map(|item| {
             row(
-                [item.id.to_string(), status_label(item).into()],
+                [item.id.to_string(), item.status_label().into()],
                 &|column| section_column_cell(item, column, categories, category_names),
                 &item.text,
             )
@@ -660,7 +642,7 @@ pub(crate) fn print_item_table(
     println!("{}  ------  {}  -----", "-".repeat(36), "-".repeat(19));
     for item in sorted_rows(items, sort_keys, categories) {
         let when = item.when_date.map_or("-".to_string(), |dt| dt.to_string());
-        let status = status_label(item);
+        let status = item.status_label();
         println!("{:<36}  {status:<6}  {when:<19}  {}", item.id, item.text);
         let categories = item_categories(item, category_names);
         if !categories.is_empty() {

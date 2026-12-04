@@ -1346,6 +1346,15 @@ impl Item {
             recurrence_parent_item_id: None,
         }
     }
+
+    /// `"done"` or `"open"`, the status word every item rendering shows.
+    pub fn status_label(&self) -> &'static str {
+        if self.is_done {
+            "done"
+        } else {
+            "open"
+        }
+    }
 }
 
 impl Category {
