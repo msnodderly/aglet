@@ -1,6 +1,516 @@
 use super::*;
+use crate::modes::view_edit::{SettingsField, SETTINGS_COLUMNS};
+use aglet_core::query::ViewSectionResult;
+
+const FOCUSED_BORDER: Color = Color::Cyan;
+const INACTIVE_BORDER: Color = Color::Rgb(60, 70, 90);
+/// Visible mid-gray for dimmed text.
+const DIM: Color = Color::Rgb(110, 118, 138);
+/// Inline help under the section layout and date range fields.
+const HELP: Style = fg(Color::Rgb(170, 178, 198));
+/// Label column width in the details pane.
+const PAD: usize = 26;
+/// Label column width in the compact view settings pane.
+const SETTINGS_PAD: usize = 22;
+const RULE: &str = "  ─────────────────────────────────────────";
+
+fn border(focused: bool) -> Color {
+    if focused {
+        FOCUSED_BORDER
+    } else {
+        INACTIVE_BORDER
+    }
+}
+
+/// Pane block titled `"> X "` when focused and `" X "` otherwise.
+fn pane_block<'a>(label: &str, focused: bool) -> Block<'a> {
+    titled_block(
+        format!("{} {label} ", if focused { ">" } else { "" }),
+        border(focused),
+    )
+}
+
+/// Glyph, label, and color for a criterion mode.
+fn criterion_mode_display(mode: CriterionMode) -> (&'static str, &'static str, Color) {
+    match mode {
+        CriterionMode::And => ("+", "Require", Color::Green),
+        CriterionMode::Not => ("-", "Exclude", Color::Red),
+        CriterionMode::Or => ("*", "Or", Color::Yellow),
+    }
+}
+
+fn display_mode_label(mode: BoardDisplayMode) -> &'static str {
+    match mode {
+        BoardDisplayMode::SingleLine => "single-line",
+        BoardDisplayMode::MultiLine => "multi-line",
+    }
+}
+
+fn category_name(names: &HashMap<CategoryId, String>, id: &CategoryId) -> String {
+    names
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| "(deleted)".to_string())
+}
+
+/// `"Require: Work"`-style text for each criterion, in query order.
+fn criteria_lines(
+    query: &Query,
+    names: &HashMap<CategoryId, String>,
+) -> Vec<(CriterionMode, String)> {
+    query
+        .criteria
+        .iter()
+        .map(|criterion| {
+            let (_, label, _) = criterion_mode_display(criterion.mode);
+            let name = category_name(names, &criterion.category_id);
+            (criterion.mode, format!("{label}: {name}"))
+        })
+        .collect()
+}
+
+/// Sorted category names, or `(none)` for an empty set.
+fn category_set_summary(set: &HashSet<CategoryId>, names: &HashMap<CategoryId, String>) -> String {
+    if set.is_empty() {
+        return "(none)".to_string();
+    }
+    let mut names: Vec<String> = set.iter().map(|id| category_name(names, id)).collect();
+    names.sort_by_key(|s| s.to_ascii_lowercase());
+    names.join(", ")
+}
+
+/// Bucket labels in canonical order, or `empty` for an empty set.
+fn bucket_summary(set: &HashSet<WhenBucket>, empty: &str) -> String {
+    if set.is_empty() {
+        return empty.to_string();
+    }
+    when_bucket_options()
+        .iter()
+        .filter(|bucket| set.contains(*bucket))
+        .map(|bucket| when_bucket_label(*bucket))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Items in a resolved section, counting generated subsections when present.
+fn resolved_item_count(section: &ViewSectionResult) -> usize {
+    if section.subsections.is_empty() {
+        section.items.len()
+    } else {
+        section.subsections.iter().map(|s| s.items.len()).sum()
+    }
+}
+
+/// `"{marker}{label:<pad}{value}"`, highlighted and marked when `selected`.
+fn field_row(label: &str, value: &str, pad: usize, selected: bool) -> ListItem<'static> {
+    ListItem::new(Line::from(format!(
+        "{}{label:<pad$}{value}",
+        row_marker(selected)
+    )))
+    .style(row_style(selected))
+}
+
+/// Field row whose value is being edited inline after `arrow`.
+fn inline_field_row(
+    label: &str,
+    pad: usize,
+    arrow: &str,
+    buf: &text_buffer::TextBuffer,
+    marked: bool,
+    style: Style,
+) -> ListItem<'static> {
+    let prefix = format!("{}{label:<pad$}{arrow}", row_marker(marked));
+    ListItem::new(Line::from(inline_edit_spans(
+        &prefix,
+        buf.text(),
+        buf.cursor(),
+        style,
+        style,
+    )))
+    .style(style)
+}
+
+/// Places the terminal cursor `cursor` columns into text that starts `prefix`
+/// columns into row `line` of a bordered list, when that row is visible.
+fn set_list_cursor(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    offset: usize,
+    line: usize,
+    prefix: usize,
+    cursor: usize,
+) {
+    if line < offset {
+        return;
+    }
+    let y = area.y + 1 + (line - offset) as u16;
+    if y < area.y + area.height.saturating_sub(1) {
+        let x = area.x + 1 + prefix as u16 + cursor as u16;
+        let max_x = area.x + area.width.saturating_sub(2);
+        frame.set_cursor_position((x.min(max_x), y));
+    }
+}
+
+/// List rows plus the last row marked selected (the scroll and cursor target).
+#[derive(Default)]
+struct Rows {
+    items: Vec<ListItem<'static>>,
+    selected: Option<usize>,
+}
+
+impl Rows {
+    fn push(&mut self, item: ListItem<'static>, selected: bool) {
+        if selected {
+            self.selected = Some(self.items.len());
+        }
+        self.items.push(item);
+    }
+
+    /// A row styled and marked as selected when `selected`.
+    fn row(&mut self, line: impl Into<Line<'static>>, selected: bool) {
+        self.push(
+            ListItem::new(line.into()).style(row_style(selected)),
+            selected,
+        );
+    }
+
+    fn text(&mut self, line: impl Into<Line<'static>>) {
+        self.items.push(ListItem::new(line.into()));
+    }
+
+    fn field(&mut self, label: &str, value: &str, selected: bool) {
+        self.push(field_row(label, value, PAD, selected), selected);
+    }
+
+    fn rule(&mut self) {
+        self.text(Span::styled(RULE, fg(DIM)));
+    }
+
+    /// Renders a bordered list scrolled to the selected row, with a scrollbar.
+    /// Returns the scroll offset.
+    fn render(self, frame: &mut ratatui::Frame<'_>, area: Rect, block: Block<'static>) -> usize {
+        let content_len = self.items.len();
+        let mut list_state = App::list_state_for(area, self.selected);
+        frame.render_stateful_widget(List::new(self.items).block(block), area, &mut list_state);
+        App::render_vertical_scrollbar(frame, area, content_len, list_state.offset());
+        list_state.offset()
+    }
+}
+
+/// Value text for a view settings field. `compact` is the two-column
+/// settings pane, which shows `Show unmatched` without the label.
+fn settings_value(state: &ViewEditState, field: SettingsField, compact: bool) -> String {
+    let draft = &state.draft;
+    match field {
+        SettingsField::Name => draft.name.clone(),
+        SettingsField::ViewType => {
+            let kind = if draft.datebook_config.is_some() {
+                "Datebook"
+            } else {
+                "Board"
+            };
+            if state.is_new_view {
+                kind.to_string()
+            } else {
+                format!("{kind} (locked)")
+            }
+        }
+        SettingsField::Criteria => String::new(),
+        SettingsField::DateInclude => bucket_summary(&draft.criteria.virtual_include, "(all)"),
+        SettingsField::DateExclude => bucket_summary(&draft.criteria.virtual_exclude, "(none)"),
+        SettingsField::DisplayMode => display_mode_label(draft.board_display_mode).to_string(),
+        SettingsField::SectionFlow => match draft.section_flow {
+            SectionFlow::Vertical => "vertical (stacked lanes)".to_string(),
+            SectionFlow::Horizontal => "horizontal (kanban lanes)".to_string(),
+        },
+        SettingsField::EmptySections => draft.empty_sections.label().to_string(),
+        SettingsField::Aliases => {
+            let count = draft
+                .category_aliases
+                .values()
+                .filter(|alias| !alias.trim().is_empty())
+                .count();
+            if count == 0 {
+                "(none)".to_string()
+            } else {
+                format!("{count} configured")
+            }
+        }
+        SettingsField::ShowUnmatched => match (draft.show_unmatched, compact) {
+            (false, _) => "hidden".to_string(),
+            (true, true) => "shown".to_string(),
+            (true, false) => format!("yes, as \"{}\"", draft.unmatched_label),
+        },
+        SettingsField::HideDependent => if draft.hide_dependent_items {
+            "yes"
+        } else {
+            "no"
+        }
+        .to_string(),
+        SettingsField::UnmatchedLabel => format!("\"{}\"", draft.unmatched_label),
+    }
+}
+
+/// Whether a settings field shows as selected while its pane is `focused`.
+/// The panes differ in how a name edit and the Criteria row interact with the
+/// Name/View type focus flags.
+fn settings_field_selected(
+    state: &ViewEditState,
+    field: SettingsField,
+    focused: bool,
+    compact: bool,
+) -> bool {
+    let editing_name = matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
+    match field {
+        SettingsField::Name => {
+            focused && state.name_focused || editing_name && (focused || !compact)
+        }
+        SettingsField::ViewType => focused && state.view_type_focused && (compact || !editing_name),
+        SettingsField::Criteria => {
+            focused
+                && state.region == ViewEditRegion::Criteria
+                && (!compact || !state.name_focused && !state.view_type_focused)
+        }
+        _ => {
+            focused
+                && state.region == ViewEditRegion::Unmatched
+                && field.unmatched_index() == Some(state.unmatched_field_index)
+        }
+    }
+}
+
+/// Whether a rule (details pane) or blank line (compact pane) precedes `field`.
+/// The compact pane splits columns at Display mode instead.
+fn starts_settings_group(field: SettingsField, compact: bool) -> bool {
+    match field {
+        SettingsField::Criteria | SettingsField::DateInclude => true,
+        SettingsField::DisplayMode | SettingsField::ShowUnmatched => !compact,
+        _ => false,
+    }
+}
 
 impl App {
+    /// Pushes the rows for view settings `fields`, in the compact settings
+    /// pane or the details pane.
+    fn push_settings_rows(
+        &self,
+        rows: &mut Rows,
+        state: &ViewEditState,
+        fields: &[SettingsField],
+        focused: bool,
+        compact: bool,
+        names: &HashMap<CategoryId, String>,
+    ) {
+        let pad = if compact { SETTINGS_PAD } else { PAD };
+        for &field in fields {
+            if starts_settings_group(field, compact) {
+                if compact {
+                    rows.text("");
+                } else {
+                    rows.rule();
+                }
+            }
+            let selected = settings_field_selected(state, field, focused, compact);
+            let editing = match field {
+                SettingsField::Name => {
+                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName))
+                }
+                SettingsField::UnmatchedLabel => {
+                    !compact
+                        && matches!(
+                            state.inline_input,
+                            Some(ViewEditInlineInput::UnmatchedLabel)
+                        )
+                }
+                _ => false,
+            };
+            if editing {
+                let arrow = if compact { "< " } else { "◀ " };
+                let item = inline_field_row(
+                    field.label(),
+                    pad,
+                    arrow,
+                    &state.inline_buf,
+                    selected || !compact,
+                    row_style(selected),
+                );
+                rows.push(item, selected);
+            } else if field == SettingsField::Criteria {
+                rows.text("  Filter criteria:");
+                self.push_view_criteria_rows(rows, state, selected, compact, names);
+            } else {
+                let value = settings_value(state, field, compact);
+                rows.push(field_row(field.label(), &value, pad, selected), selected);
+            }
+            if field == SettingsField::Aliases && !compact {
+                // Configured aliases as display-only sub-rows.
+                for (id, alias) in &state.draft.category_aliases {
+                    if !alias.trim().is_empty() {
+                        let name = names.get(id).map_or("?", String::as_str);
+                        rows.text(Span::styled(
+                            format!("      {name} \u{2192} {alias}"),
+                            MUTED,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The view criteria: one summary row (compact) or one colored row per
+    /// criterion (details).
+    fn push_view_criteria_rows(
+        &self,
+        rows: &mut Rows,
+        state: &ViewEditState,
+        selected: bool,
+        compact: bool,
+        names: &HashMap<CategoryId, String>,
+    ) {
+        let lines = criteria_lines(&state.draft.criteria, names);
+        if compact {
+            let summary = if lines.is_empty() {
+                "(no criteria - matches all items)".to_string()
+            } else {
+                let texts: Vec<String> = lines.into_iter().map(|(_, text)| text).collect();
+                texts.join("; ")
+            };
+            rows.row(format!("{}{summary}", row_marker(selected)), selected);
+        } else if lines.is_empty() {
+            let line = format!(
+                "{}  (no criteria — matches all items)",
+                row_marker(selected)
+            );
+            rows.row(line, selected);
+        } else {
+            for (i, (mode, text)) in lines.into_iter().enumerate() {
+                let is_selected = selected && i == state.criteria_index;
+                let (_, _, color) = criterion_mode_display(mode);
+                let line = Line::from(vec![
+                    Span::raw(format!("{}  ", row_marker(is_selected))),
+                    Span::styled(text, fg(if is_selected { Color::Black } else { color })),
+                ]);
+                rows.row(line, is_selected);
+            }
+        }
+    }
+
+    /// Detail rows for the selected section; fields are numbered by
+    /// `section_details_field_index`.
+    fn push_section_detail_rows(
+        &self,
+        rows: &mut Rows,
+        state: &ViewEditState,
+        section: &Section,
+        focused: bool,
+        names: &HashMap<CategoryId, String>,
+    ) {
+        let sel = |field: usize| {
+            focused
+                && state.region == ViewEditRegion::Sections
+                && state.section_details_field_index == field
+        };
+
+        // ── Identity ──
+        let editing_title = matches!(
+            state.inline_input,
+            Some(ViewEditInlineInput::SectionTitle { section_index, .. })
+            if section_index == state.section_index
+        );
+        if editing_title {
+            let item = inline_field_row(
+                "Title",
+                PAD,
+                "◀ ",
+                &state.inline_buf,
+                true,
+                row_style(sel(0)),
+            );
+            rows.push(item, sel(0));
+        } else {
+            rows.field("Title", &section.title, sel(0));
+        }
+        let criteria = criteria_lines(&section.criteria, names);
+        if criteria.is_empty() {
+            rows.field("Filter", "(none)", sel(1));
+        } else {
+            let mut spans = vec![Span::raw(format!(
+                "{}{:<PAD$}",
+                row_marker(sel(1)),
+                "Filter"
+            ))];
+            for (idx, (mode, text)) in criteria.into_iter().enumerate() {
+                if idx > 0 {
+                    spans.push(Span::raw("; "));
+                }
+                let (_, _, color) = criterion_mode_display(mode);
+                spans.push(Span::styled(
+                    text,
+                    fg(if sel(1) { Color::Black } else { color }),
+                ));
+            }
+            rows.row(spans, sel(1));
+        }
+        rows.rule();
+
+        // ── Display ──
+        let columns = if section.columns.is_empty() {
+            "(none)".to_string()
+        } else {
+            let names: Vec<String> = section
+                .columns
+                .iter()
+                .map(|column| category_name(names, &column.heading))
+                .collect();
+            names.join(", ")
+        };
+        rows.field("Columns", &columns, sel(2));
+        let mode = section
+            .board_display_mode_override
+            .map_or("(use view default)", display_mode_label);
+        rows.field("Display mode", mode, sel(3));
+        rows.rule();
+
+        // ── Automation / Behavior ──
+        let mut auto_assign = category_set_summary(&section.on_insert_assign, names);
+        if auto_assign_outside_criteria(
+            &section.on_insert_assign,
+            &section.criteria,
+            &self.categories,
+        ) {
+            auto_assign.push_str("  \u{26A0} not in section criteria");
+        }
+        rows.field("Auto-assign on add", &auto_assign, sel(4));
+        let auto_unassign = category_set_summary(&section.on_remove_unassign, names);
+        rows.field("Auto-unassign on remove", &auto_unassign, sel(5));
+        let layout = self.view_edit_section_layout_value(section);
+        rows.field("Section layout", &layout, sel(6));
+        if sel(6) {
+            for help in [
+                "    Behavior:",
+                "    - Flat: keeps one section",
+                "    - Split: creates child lanes + \"(Other)\"",
+                "    Requirements: single Include parent, no Exclude/Any/Text/Date filters.",
+            ] {
+                rows.text(Span::styled(help, HELP));
+            }
+        }
+
+        // ── Date range (subset of view's date range) ──
+        rows.rule();
+        let include = bucket_summary(&section.criteria.virtual_include, "(inherit view)");
+        rows.field("Date range (include)", &include, sel(7));
+        let exclude = bucket_summary(&section.criteria.virtual_exclude, "(none)");
+        rows.field("Date range (exclude)", &exclude, sel(8));
+        if sel(7) || sel(8) {
+            let view_range = bucket_summary(&state.draft.criteria.virtual_include, "any");
+            rows.text(Span::styled(
+                format!("    Section options limited to view range: {view_range}"),
+                HELP,
+            ));
+        }
+    }
+
     // -------------------------------------------------------------------------
     // ViewEdit (unified view editor)
     // -------------------------------------------------------------------------
@@ -17,11 +527,10 @@ impl App {
             0
         };
         let (view_settings_area, sections_root_area) = if view_settings_height > 0 {
-            let rows = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(view_settings_height), Constraint::Min(1)])
-                .split(area);
-            (Some(rows[0]), rows[1])
+            let [settings, rest] =
+                Layout::vertical([Constraint::Length(view_settings_height), Constraint::Min(1)])
+                    .areas(area);
+            (Some(settings), rest)
         } else {
             (None, area)
         };
@@ -29,287 +538,57 @@ impl App {
         let preview_three_column = state.preview_visible
             && sections_root_area.width >= 120
             && sections_root_area.height >= 12;
-        let preview_stacked_right = state.preview_visible && !preview_three_column;
-        let panes = if preview_three_column {
-            Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Percentage(36),
-                    Constraint::Percentage(42),
-                    Constraint::Percentage(22),
-                ])
-                .split(sections_root_area)
+        let (sections_area, details_area, preview_area) = if preview_three_column {
+            let [sections, details, preview] = Layout::horizontal([
+                Constraint::Percentage(36),
+                Constraint::Percentage(42),
+                Constraint::Percentage(22),
+            ])
+            .areas(sections_root_area);
+            (sections, details, Some(preview))
         } else {
-            Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
-                .split(sections_root_area)
-        };
-        let sections_area = panes[0];
-        let (details_area, preview_area) = if preview_three_column && panes.len() > 2 {
-            (panes[1], Some(panes[2]))
-        } else if preview_stacked_right {
-            let right = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Percentage(68), Constraint::Percentage(32)])
-                .split(panes[1]);
-            (right[0], Some(right[1]))
-        } else {
-            (panes[1], None)
-        };
-
-        let focused_border = Color::Cyan;
-        let inactive_border = Color::Rgb(60, 70, 90);
-
-        let category_names = category_name_map(&self.categories);
-        let dim = Color::Rgb(110, 118, 138); // visible mid-gray for dimmed text
-
-        if let Some(view_settings_area) = view_settings_area {
-            let settings_focused = state.pane_focus == ViewEditPaneFocus::Details
-                && state.region != ViewEditRegion::Sections;
-            let settings_border = if settings_focused {
-                focused_border
+            let [sections, right] =
+                Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)])
+                    .areas(sections_root_area);
+            if state.preview_visible {
+                let [details, preview] =
+                    Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)])
+                        .areas(right);
+                (sections, details, Some(preview))
             } else {
-                inactive_border
-            };
-            frame.render_widget(
-                Block::default()
-                    .title(if settings_focused {
-                        "> VIEW SETTINGS "
-                    } else {
-                        " VIEW SETTINGS "
-                    })
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(settings_border)),
-                view_settings_area,
-            );
+                (sections, right, None)
+            }
+        };
 
-            let inner = Rect {
-                x: view_settings_area.x.saturating_add(1),
-                y: view_settings_area.y.saturating_add(1),
-                width: view_settings_area.width.saturating_sub(2),
-                height: view_settings_area.height.saturating_sub(2),
-            };
+        let names = category_name_map(&self.categories);
+        let datebook_mode = state.draft.datebook_config.is_some();
+        let resolve = || {
+            resolve_view(
+                &state.draft,
+                &self.all_items,
+                &self.categories,
+                jiff::Zoned::now().date(),
+            )
+        };
+
+        if let Some(settings_area) = view_settings_area {
+            let focused = state.pane_focus == ViewEditPaneFocus::Details
+                && state.region != ViewEditRegion::Sections;
+            frame.render_widget(pane_block("VIEW SETTINGS", focused), settings_area);
+            let inner = inner_area(settings_area);
             if inner.width > 8 && inner.height > 0 {
-                let columns = Layout::default()
-                    .direction(Direction::Horizontal)
-                    .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-                    .split(inner);
-                let sel_style = Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD);
-                let row_marker = |active: bool| if active { "> " } else { "  " };
-                let row_style = |active: bool| {
-                    if active {
-                        sel_style
-                    } else {
-                        Style::default()
-                    }
-                };
-                let pad = 22usize;
-
-                let editing_view_name =
-                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
-                let name_selected = settings_focused
-                    && (Self::view_details_on_name_row(state) || editing_view_name);
-                let name_line = if editing_view_name {
-                    let label = format!(
-                        "{}{:<width$}< ",
-                        row_marker(name_selected),
-                        "Name",
-                        width = pad
-                    );
-                    Line::from(inline_edit_spans(
-                        &label,
-                        state.inline_buf.text(),
-                        state.inline_buf.cursor(),
-                        row_style(name_selected),
-                        row_style(name_selected),
-                    ))
-                } else {
-                    Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(name_selected),
-                        "Name",
-                        state.draft.name,
-                        width = pad
-                    ))
-                };
-                let view_type_selected =
-                    settings_focused && Self::view_details_on_view_type_row(state);
-                let view_type = if state.draft.datebook_config.is_some() {
-                    "Datebook"
-                } else {
-                    "Board"
-                };
-                let view_type = if state.is_new_view {
-                    view_type.to_string()
-                } else {
-                    format!("{view_type} (locked)")
-                };
-                let criteria_selected = settings_focused
-                    && state.region == ViewEditRegion::Criteria
-                    && !state.name_focused
-                    && !state.view_type_focused;
-                let criteria_summary = if state.draft.criteria.criteria.is_empty() {
-                    "(no criteria - matches all items)".to_string()
-                } else {
-                    state
-                        .draft
-                        .criteria
-                        .criteria
-                        .iter()
-                        .map(|criterion| {
-                            let prefix = match criterion.mode {
-                                CriterionMode::And => "Require",
-                                CriterionMode::Not => "Exclude",
-                                CriterionMode::Or => "Or",
-                            };
-                            let name = category_names
-                                .get(&criterion.category_id)
-                                .cloned()
-                                .unwrap_or_else(|| "(deleted)".to_string());
-                            format!("{prefix}: {name}")
-                        })
-                        .collect::<Vec<String>>()
-                        .join("; ")
-                };
-                let when_include = if state.draft.criteria.virtual_include.is_empty() {
-                    "(all)".to_string()
-                } else {
-                    when_bucket_options()
-                        .iter()
-                        .filter(|bucket| state.draft.criteria.virtual_include.contains(*bucket))
-                        .map(|bucket| when_bucket_label(*bucket).to_string())
-                        .collect::<Vec<String>>()
-                        .join(", ")
-                };
-                let when_exclude = if state.draft.criteria.virtual_exclude.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    when_bucket_options()
-                        .iter()
-                        .filter(|bucket| state.draft.criteria.virtual_exclude.contains(*bucket))
-                        .map(|bucket| when_bucket_label(*bucket).to_string())
-                        .collect::<Vec<String>>()
-                        .join(", ")
-                };
-
-                let mut left_items = vec![
-                    ListItem::new(name_line).style(row_style(name_selected)),
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(view_type_selected),
-                        "View type",
-                        view_type,
-                        width = pad
-                    )))
-                    .style(row_style(view_type_selected)),
-                    ListItem::new(Line::from("")),
-                    ListItem::new(Line::from("  Filter criteria:")),
-                    ListItem::new(Line::from(format!(
-                        "{}{}",
-                        row_marker(criteria_selected),
-                        criteria_summary
-                    )))
-                    .style(row_style(criteria_selected)),
-                ];
-                left_items.push(ListItem::new(Line::from("")));
-                let date_include_selected = settings_focused
-                    && state.region == ViewEditRegion::Unmatched
-                    && state.unmatched_field_index == 0;
-                left_items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(date_include_selected),
-                        "Date range (include)",
-                        when_include,
-                        width = pad
-                    )))
-                    .style(row_style(date_include_selected)),
-                );
-                let date_exclude_selected = settings_focused
-                    && state.region == ViewEditRegion::Unmatched
-                    && state.unmatched_field_index == 1;
-                left_items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(date_exclude_selected),
-                        "Date range (exclude)",
-                        when_exclude,
-                        width = pad
-                    )))
-                    .style(row_style(date_exclude_selected)),
-                );
-
-                let display_mode = match state.draft.board_display_mode {
-                    BoardDisplayMode::SingleLine => "single-line",
-                    BoardDisplayMode::MultiLine => "multi-line",
-                };
-                let section_flow = match state.draft.section_flow {
-                    SectionFlow::Vertical => "vertical (stacked lanes)",
-                    SectionFlow::Horizontal => "horizontal (kanban lanes)",
-                };
-                let alias_count = state
-                    .draft
-                    .category_aliases
-                    .values()
-                    .filter(|alias| !alias.trim().is_empty())
-                    .count();
-                let alias_summary = if alias_count == 0 {
-                    "(none)".to_string()
-                } else {
-                    format!("{alias_count} configured")
-                };
-                let unmatched_value = if state.draft.show_unmatched {
-                    "shown"
-                } else {
-                    "hidden"
-                };
-                let hide_dependent = if state.draft.hide_dependent_items {
-                    "yes"
-                } else {
-                    "no"
-                };
-                let mut right_items = Vec::new();
-                for (field_index, label, value) in [
-                    (2usize, "Display mode", display_mode.to_string()),
-                    (3, "Section flow", section_flow.to_string()),
-                    (
-                        4,
-                        "Empty sections",
-                        state.draft.empty_sections.label().to_string(),
-                    ),
-                    (8, "Aliases", alias_summary),
-                    (5, "Show unmatched", unmatched_value.to_string()),
-                    (6, "Hide dependent", hide_dependent.to_string()),
-                    (
-                        7,
-                        "Unmatched label",
-                        format!("\"{}\"", state.draft.unmatched_label),
-                    ),
-                ] {
-                    let selected = settings_focused
-                        && state.region == ViewEditRegion::Unmatched
-                        && state.unmatched_field_index == field_index;
-                    right_items.push(
-                        ListItem::new(Line::from(format!(
-                            "{}{:<width$}{}",
-                            row_marker(selected),
-                            label,
-                            value,
-                            width = pad
-                        )))
-                        .style(row_style(selected)),
-                    );
+                let columns =
+                    Layout::horizontal([Constraint::Percentage(52), Constraint::Percentage(48)])
+                        .split(inner);
+                for (fields, column) in SETTINGS_COLUMNS.iter().zip(columns.iter()) {
+                    let mut rows = Rows::default();
+                    self.push_settings_rows(&mut rows, state, fields, focused, true, &names);
+                    frame.render_widget(List::new(rows.items), *column);
                 }
-
-                frame.render_widget(List::new(left_items), columns[0]);
-                frame.render_widget(List::new(right_items), columns[1]);
-
-                if editing_view_name && settings_focused {
-                    let text_start = columns[0].x + 2 + pad as u16 + 2;
+                let editing_name =
+                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
+                if editing_name && focused {
+                    let text_start = columns[0].x + 2 + SETTINGS_PAD as u16 + 2;
                     let cursor_x = text_start + state.inline_buf.cursor() as u16;
                     let max_x = columns[0].x + columns[0].width.saturating_sub(1);
                     frame.set_cursor_position((cursor_x.min(max_x), columns[0].y));
@@ -319,1266 +598,260 @@ impl App {
 
         // ── Details pane (row-based, view or selected section) ──────────────
         {
-            let criterion_mode_label = |mode: CriterionMode| -> &'static str {
-                match mode {
-                    CriterionMode::And => "Require",
-                    CriterionMode::Not => "Exclude",
-                    CriterionMode::Or => "Or",
-                }
-            };
-
-            let criterion_mode_color = |mode: CriterionMode| -> Color {
-                match mode {
-                    CriterionMode::And => Color::Green,
-                    CriterionMode::Not => Color::Red,
-                    CriterionMode::Or => Color::Yellow,
-                }
-            };
-
-            let summarize_query = |query: &Query| -> Vec<(CriterionMode, String)> {
-                query
-                    .criteria
-                    .iter()
-                    .map(|criterion| {
-                        let name = category_names
-                            .get(&criterion.category_id)
-                            .cloned()
-                            .unwrap_or_else(|| "(deleted)".to_string());
-                        (
-                            criterion.mode,
-                            format!("{}: {}", criterion_mode_label(criterion.mode), name),
-                        )
-                    })
-                    .collect()
-            };
-
-            let summarize_category_set = |set: &std::collections::HashSet<CategoryId>| -> String {
-                if set.is_empty() {
-                    return "(none)".to_string();
-                }
-                let mut names: Vec<String> = set
-                    .iter()
-                    .map(|id| {
-                        category_names
-                            .get(id)
-                            .cloned()
-                            .unwrap_or_else(|| "(deleted)".to_string())
-                    })
-                    .collect();
-                names.sort_by_key(|s| s.to_ascii_lowercase());
-                names.join(", ")
-            };
-
             let show_view_details = view_settings_area.is_none()
                 && (state.region != ViewEditRegion::Sections
                     || state.sections_view_row_selected
                     || state.draft.sections.get(state.section_index).is_none());
-            let details_focused = state.pane_focus == ViewEditPaneFocus::Details
+            let focused = state.pane_focus == ViewEditPaneFocus::Details
                 && (view_settings_area.is_none() || state.region == ViewEditRegion::Sections);
-            let details_border = if details_focused {
-                focused_border
+            let mut rows = Rows::default();
+            if datebook_mode {
+                let resolved = resolve();
+                if resolved.sections.is_empty() {
+                    rows.text("  (no generated periods)");
+                }
+                for (idx, section) in resolved.sections.iter().enumerate() {
+                    let count = resolved_item_count(section);
+                    let selected =
+                        focused && idx == state.section_index.min(resolved.sections.len() - 1);
+                    let line = format!(
+                        "{}{:<24}{} item{}",
+                        row_marker(selected),
+                        section.title,
+                        count,
+                        if count == 1 { "" } else { "s" }
+                    );
+                    rows.row(line, selected);
+                }
             } else {
-                inactive_border
-            };
+                let section = state.draft.sections.get(state.section_index);
+                // Context banner: full-width colored bar distinguishing view vs section.
+                let banner = if show_view_details {
+                    Span::styled(
+                        format!(" VIEW: {} ", state.draft.name),
+                        Style::new().fg(Color::Black).bg(Color::Cyan),
+                    )
+                } else {
+                    Span::styled(
+                        format!(" SECTION: {} ", section.map_or("?", |s| s.title.as_str())),
+                        Style::new().fg(Color::Black).bg(Color::Green),
+                    )
+                };
+                rows.text(banner);
+                if show_view_details {
+                    let fields = SETTINGS_COLUMNS.concat();
+                    self.push_settings_rows(&mut rows, state, &fields, focused, false, &names);
+                } else if let Some(section) = section {
+                    self.push_section_detail_rows(&mut rows, state, section, focused, &names);
+                } else {
+                    rows.text("  No selection");
+                }
+            }
 
-            let mut items: Vec<ListItem<'_>> = Vec::new();
-            let mut selected_line: Option<usize> = None;
-            let title_base = if state.draft.datebook_config.is_some() {
+            let title = if datebook_mode {
                 "GENERATED PERIODS"
             } else {
                 "DETAILS"
             };
-            let title = if details_focused {
-                format!("> {title_base} ")
-            } else {
-                format!(" {title_base} ")
-            };
-
-            // Context banner: full-width colored bar distinguishing view vs section
-            {
-                let banner = if show_view_details {
-                    let view_name = &state.draft.name;
-                    ListItem::new(Line::from(vec![Span::styled(
-                        format!(" VIEW: {} ", view_name),
-                        Style::default().fg(Color::Black).bg(Color::Cyan),
-                    )]))
-                } else {
-                    let section_name = state
-                        .draft
-                        .sections
-                        .get(state.section_index)
-                        .map(|s| s.title.as_str())
-                        .unwrap_or("?");
-                    ListItem::new(Line::from(vec![Span::styled(
-                        format!(" SECTION: {} ", section_name),
-                        Style::default().fg(Color::Black).bg(Color::Green),
-                    )]))
-                };
-                items.push(banner);
-            }
-
-            if state.draft.datebook_config.is_some() {
-                items.clear();
-                let reference_date = jiff::Zoned::now().date();
-                let resolved = resolve_view(
-                    &state.draft,
-                    &self.all_items,
-                    &self.categories,
-                    reference_date,
-                );
-                if resolved.sections.is_empty() {
-                    items.push(ListItem::new(Line::from("  (no generated periods)")));
-                } else {
-                    let sel_style = Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD);
-                    for (idx, section) in resolved.sections.iter().enumerate() {
-                        let subsection_count = section.subsections.len();
-                        let count = if subsection_count == 0 {
-                            section.items.len()
-                        } else {
-                            section.subsections.iter().map(|s| s.items.len()).sum()
-                        };
-                        let selected = details_focused
-                            && idx == state.section_index.min(resolved.sections.len() - 1);
-                        if selected {
-                            selected_line = Some(items.len());
-                        }
-                        let marker = if selected { "> " } else { "  " };
-                        let style = if selected {
-                            sel_style
-                        } else {
-                            Style::default()
-                        };
-                        items.push(
-                            ListItem::new(Line::from(format!(
-                                "{}{:<24}{} item{}",
-                                marker,
-                                section.title,
-                                count,
-                                if count == 1 { "" } else { "s" }
-                            )))
-                            .style(style),
-                        );
-                    }
-                }
-            } else if show_view_details {
-                let display_mode_label = match state.draft.board_display_mode {
-                    BoardDisplayMode::SingleLine => "single-line",
-                    BoardDisplayMode::MultiLine => "multi-line",
-                };
-                let section_flow_label = match state.draft.section_flow {
-                    SectionFlow::Vertical => "vertical (stacked lanes)",
-                    SectionFlow::Horizontal => "horizontal (kanban lanes)",
-                };
-                let empty_sections_label = state.draft.empty_sections.label();
-
-                let separator_style = Style::default().fg(dim);
-                let pad = 26; // column alignment width
-
-                let sel_style = Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD);
-                let row_marker = |active: bool| if active { "> " } else { "  " };
-                // Helper: style + track selected_line for unmatched-region fields
-                let style_for_unmatched_field =
-                    |field_index: usize,
-                     items: &[ListItem<'_>],
-                     selected_line_ref: &mut Option<usize>| {
-                        if details_focused
-                            && state.region == ViewEditRegion::Unmatched
-                            && state.unmatched_field_index == field_index
-                        {
-                            *selected_line_ref = Some(items.len());
-                            sel_style
-                        } else {
-                            Style::default()
-                        }
-                    };
-                let unmatched_field_selected = |field_index: usize| {
-                    details_focused
-                        && state.region == ViewEditRegion::Unmatched
-                        && state.unmatched_field_index == field_index
-                };
-
-                // ── Name ──
-                let editing_view_name =
-                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
-                let name_row_focused =
-                    details_focused && Self::view_details_on_name_row(state) && !editing_view_name;
-                let view_name_style = if editing_view_name || name_row_focused {
-                    selected_line = Some(items.len());
-                    sel_style
-                } else {
-                    Style::default()
-                };
-                let name_line = if editing_view_name {
-                    let label = format!(
-                        "{}{:<width$}◀ ",
-                        row_marker(editing_view_name || name_row_focused),
-                        "Name",
-                        width = pad
-                    );
-                    Line::from(inline_edit_spans(
-                        &label,
-                        state.inline_buf.text(),
-                        state.inline_buf.cursor(),
-                        view_name_style,
-                        view_name_style,
-                    ))
-                } else {
-                    Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(name_row_focused),
-                        "Name",
-                        state.draft.name,
-                        width = pad
-                    ))
-                };
-                items.push(ListItem::new(name_line).style(view_name_style));
-
-                let view_type_row_focused = details_focused
-                    && Self::view_details_on_view_type_row(state)
-                    && !editing_view_name;
-                let view_type_style = if view_type_row_focused {
-                    selected_line = Some(items.len());
-                    sel_style
-                } else {
-                    Style::default()
-                };
-                let view_type_label = if state.draft.datebook_config.is_some() {
-                    "Datebook"
-                } else {
-                    "Board"
-                };
-                let view_type_label = if state.is_new_view {
-                    view_type_label.to_string()
-                } else {
-                    format!("{view_type_label} (locked)")
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(view_type_row_focused),
-                        "View type",
-                        view_type_label,
-                        width = pad
-                    )))
-                    .style(view_type_style),
-                );
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Filter criteria ──
-                items.push(ListItem::new(Line::from("  Filter criteria:")));
-
-                let criteria_row_start = items.len();
-                let criteria_lines = summarize_query(&state.draft.criteria);
-                if criteria_lines.is_empty() {
-                    let style = if details_focused && state.region == ViewEditRegion::Criteria {
-                        selected_line = Some(criteria_row_start);
-                        sel_style
-                    } else {
-                        Style::default()
-                    };
-                    items.push(
-                        ListItem::new(Line::from(format!(
-                            "{}  (no criteria — matches all items)",
-                            row_marker(details_focused && state.region == ViewEditRegion::Criteria)
-                        )))
-                        .style(style),
-                    );
-                } else {
-                    for (i, (mode, criterion)) in criteria_lines.iter().enumerate() {
-                        let is_selected = details_focused
-                            && state.region == ViewEditRegion::Criteria
-                            && i == state.criteria_index;
-                        if is_selected {
-                            selected_line = Some(criteria_row_start + i);
-                        }
-                        let text_color = if is_selected {
-                            Color::Black
-                        } else {
-                            criterion_mode_color(*mode)
-                        };
-                        let line = Line::from(vec![
-                            Span::raw(format!("{}  ", row_marker(is_selected))),
-                            Span::styled(criterion.clone(), Style::default().fg(text_color)),
-                        ]);
-                        let style = if is_selected {
-                            sel_style
-                        } else {
-                            Style::default()
-                        };
-                        items.push(ListItem::new(line).style(style));
-                    }
-                }
-
-                // ── Datebook config (only for datebook views) ──
-                if let Some(config) = &state.draft.datebook_config {
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        "  ─────────────────────────────────────────",
-                        separator_style,
-                    ))));
-                    items.push(ListItem::new(Line::from("  Datebook config:")));
-
-                    let datebook_fields: &[(&str, String)] = &[
-                        ("Period", config.period.label().to_string()),
-                        ("Interval", config.interval.label().to_string()),
-                        ("Anchor", config.anchor.label().to_string()),
-                        ("Date source", config.date_source.label().to_string()),
-                    ];
-                    for (fi, (label, value)) in datebook_fields.iter().enumerate() {
-                        let is_selected = details_focused
-                            && state.region == ViewEditRegion::Datebook
-                            && state.datebook_field_index == fi;
-                        if is_selected {
-                            selected_line = Some(items.len());
-                        }
-                        let style = if is_selected {
-                            sel_style
-                        } else {
-                            Style::default()
-                        };
-                        items.push(
-                            ListItem::new(Line::from(format!(
-                                "{}{:<width$}{}",
-                                row_marker(is_selected),
-                                label,
-                                value,
-                                width = pad
-                            )))
-                            .style(style),
-                        );
-                    }
-                }
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Date range ──
-                let when_include = if state.draft.criteria.virtual_include.is_empty() {
-                    "(all)".to_string()
-                } else {
-                    when_bucket_options()
-                        .iter()
-                        .filter(|b| state.draft.criteria.virtual_include.contains(*b))
-                        .map(|b| when_bucket_label(*b).to_string())
-                        .collect::<Vec<String>>()
-                        .join(", ")
-                };
-                let when_exclude = if state.draft.criteria.virtual_exclude.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    when_bucket_options()
-                        .iter()
-                        .filter(|b| state.draft.criteria.virtual_exclude.contains(*b))
-                        .map(|b| when_bucket_label(*b).to_string())
-                        .collect::<Vec<String>>()
-                        .join(", ")
-                };
-
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(0)),
-                        "Date range (include)",
-                        when_include,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        0,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(1)),
-                        "Date range (exclude)",
-                        when_exclude,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        1,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Display ──
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(2)),
-                        "Display mode",
-                        display_mode_label,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        2,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(3)),
-                        "Section flow",
-                        section_flow_label,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        3,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(4)),
-                        "Empty sections",
-                        empty_sections_label,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        4,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-
-                let configured_aliases: Vec<_> = state
-                    .draft
-                    .category_aliases
-                    .iter()
-                    .filter(|(_, alias)| !alias.trim().is_empty())
-                    .map(|(cat_id, alias)| {
-                        let cat_name = self
-                            .categories
-                            .iter()
-                            .find(|c| c.id == *cat_id)
-                            .map(|c| c.name.as_str())
-                            .unwrap_or("?");
-                        (cat_name.to_string(), alias.clone())
-                    })
-                    .collect();
-                let alias_summary = if configured_aliases.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    format!("{} configured", configured_aliases.len())
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(8)),
-                        "Aliases",
-                        alias_summary,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        8,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                // Show configured aliases as indented sub-rows (display-only)
-                for (cat_name, alias) in &configured_aliases {
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        format!("      {} \u{2192} {}", cat_name, alias),
-                        Style::default().fg(MUTED_TEXT_COLOR),
-                    ))));
-                }
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Unmatched ──
-                let unmatched_value = if state.draft.show_unmatched {
-                    format!("yes, as \"{}\"", state.draft.unmatched_label)
-                } else {
-                    "hidden".to_string()
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(5)),
-                        "Show unmatched",
-                        unmatched_value,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        5,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-
-                let hide_dependent_value = if state.draft.hide_dependent_items {
-                    "yes".to_string()
-                } else {
-                    "no".to_string()
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(unmatched_field_selected(6)),
-                        "Hide dependent",
-                        hide_dependent_value,
-                        width = pad
-                    )))
-                    .style(style_for_unmatched_field(
-                        6,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-
-                let editing_unmatched_label = matches!(
-                    state.inline_input,
-                    Some(ViewEditInlineInput::UnmatchedLabel)
-                );
-                let unmatched_label_style =
-                    style_for_unmatched_field(7, &items, &mut selected_line);
-                let unmatched_label_line = if editing_unmatched_label {
-                    let label = format!(
-                        "{}{:<width$}◀ ",
-                        row_marker(unmatched_field_selected(7) || editing_unmatched_label),
-                        "Unmatched label",
-                        width = pad
-                    );
-                    Line::from(inline_edit_spans(
-                        &label,
-                        state.inline_buf.text(),
-                        state.inline_buf.cursor(),
-                        unmatched_label_style,
-                        unmatched_label_style,
-                    ))
-                } else {
-                    Line::from(format!(
-                        "{}{:<width$}\"{}\"",
-                        row_marker(unmatched_field_selected(7)),
-                        "Unmatched label",
-                        state.draft.unmatched_label,
-                        width = pad
-                    ))
-                };
-                items.push(ListItem::new(unmatched_label_line).style(unmatched_label_style));
-            } else if !show_view_details && state.draft.sections.get(state.section_index).is_some()
-            {
-                let section = &state.draft.sections[state.section_index];
-                let editing_title = matches!(
-                    state.inline_input,
-                    Some(ViewEditInlineInput::SectionTitle { section_index, .. })
-                    if section_index == state.section_index
-                );
-                let title_text = if editing_title {
-                    format!("◀ {}", state.inline_buf.text())
-                } else {
-                    section.title.clone()
-                };
-
-                let separator_style = Style::default().fg(dim);
-                let pad = 26; // column alignment width
-
-                let sel_style = Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD);
-                let row_marker = |active: bool| if active { "> " } else { "  " };
-
-                // Helper: style + track selected_line for a given field index
-                let style_for_section_field =
-                    |field_index: usize,
-                     items: &[ListItem<'_>],
-                     selected_line_ref: &mut Option<usize>| {
-                        if details_focused
-                            && state.region == ViewEditRegion::Sections
-                            && state.section_details_field_index == field_index
-                        {
-                            *selected_line_ref = Some(items.len());
-                            sel_style
-                        } else {
-                            Style::default()
-                        }
-                    };
-                let section_field_selected = |field_index: usize| {
-                    details_focused
-                        && state.region == ViewEditRegion::Sections
-                        && state.section_details_field_index == field_index
-                };
-
-                // ── Group 1: Identity ──
-                let title_field_style = style_for_section_field(0, &items, &mut selected_line);
-                let title_line = if editing_title {
-                    let label = format!(
-                        "{}{:<width$}◀ ",
-                        row_marker(section_field_selected(0) || editing_title),
-                        "Title",
-                        width = pad
-                    );
-                    Line::from(inline_edit_spans(
-                        &label,
-                        state.inline_buf.text(),
-                        state.inline_buf.cursor(),
-                        title_field_style,
-                        title_field_style,
-                    ))
-                } else {
-                    Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(0)),
-                        "Title",
-                        title_text,
-                        width = pad
-                    ))
-                };
-                items.push(ListItem::new(title_line).style(title_field_style));
-
-                let criteria_lines = summarize_query(&section.criteria);
-                let is_filter_selected = details_focused
-                    && state.region == ViewEditRegion::Sections
-                    && state.section_details_field_index == 1;
-                if criteria_lines.is_empty() {
-                    items.push(
-                        ListItem::new(Line::from(format!(
-                            "{}{:<width$}(none)",
-                            row_marker(section_field_selected(1)),
-                            "Filter",
-                            width = pad
-                        )))
-                        .style(style_for_section_field(
-                            1,
-                            &items,
-                            &mut selected_line,
-                        )),
-                    );
-                } else {
-                    let mut spans = vec![Span::raw(format!(
-                        "{}{:<width$}",
-                        row_marker(is_filter_selected),
-                        "Filter",
-                        width = pad
-                    ))];
-                    for (idx, (mode, text)) in criteria_lines.iter().enumerate() {
-                        if idx > 0 {
-                            spans.push(Span::raw("; "));
-                        }
-                        let text_color = if is_filter_selected {
-                            Color::Black
-                        } else {
-                            criterion_mode_color(*mode)
-                        };
-                        spans.push(Span::styled(text.clone(), Style::default().fg(text_color)));
-                    }
-                    let line = Line::from(spans);
-                    let style = if is_filter_selected {
-                        selected_line = Some(items.len());
-                        sel_style
-                    } else {
-                        Style::default()
-                    };
-                    items.push(ListItem::new(line).style(style));
-                }
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Group 2: Display ──
-                let columns_summary = if section.columns.is_empty() {
-                    "(none)".to_string()
-                } else {
-                    section
-                        .columns
-                        .iter()
-                        .map(|column| {
-                            category_names
-                                .get(&column.heading)
-                                .cloned()
-                                .unwrap_or_else(|| "(deleted)".to_string())
-                        })
-                        .collect::<Vec<String>>()
-                        .join(", ")
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(2)),
-                        "Columns",
-                        columns_summary,
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        2,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                let mode_label = match section.board_display_mode_override {
-                    None => "(use view default)".to_string(),
-                    Some(BoardDisplayMode::SingleLine) => "single-line".to_string(),
-                    Some(BoardDisplayMode::MultiLine) => "multi-line".to_string(),
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(3)),
-                        "Display mode",
-                        mode_label,
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        3,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-
-                // ── Separator ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                // ── Group 3: Automation / Behavior ──
-                let auto_assign_summary = {
-                    let mut summary = summarize_category_set(&section.on_insert_assign);
-                    if auto_assign_outside_criteria(
-                        &section.on_insert_assign,
-                        &section.criteria,
-                        &self.categories,
-                    ) {
-                        summary.push_str("  \u{26A0} not in section criteria");
-                    }
-                    summary
-                };
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(4)),
-                        "Auto-assign on add",
-                        auto_assign_summary,
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        4,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(5)),
-                        "Auto-unassign on remove",
-                        summarize_category_set(&section.on_remove_unassign),
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        5,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(6)),
-                        "Section layout",
-                        self.view_edit_section_layout_value(section),
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        6,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                if details_focused
-                    && state.region == ViewEditRegion::Sections
-                    && state.section_details_field_index == 6
-                {
-                    let help_style = Style::default().fg(Color::Rgb(170, 178, 198));
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        "    Behavior:",
-                        help_style,
-                    ))));
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        "    - Flat: keeps one section",
-                        help_style,
-                    ))));
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        "    - Split: creates child lanes + \"(Other)\"",
-                        help_style,
-                    ))));
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        "    Requirements: single Include parent, no Exclude/Any/Text/Date filters.",
-                        help_style,
-                    ))));
-                }
-
-                // ── Group 4: Date range (subset of view's date range) ──
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  ─────────────────────────────────────────",
-                    separator_style,
-                ))));
-
-                let format_buckets =
-                    |set: &std::collections::HashSet<WhenBucket>, empty_label: &str| -> String {
-                        if set.is_empty() {
-                            empty_label.to_string()
-                        } else {
-                            when_bucket_options()
-                                .iter()
-                                .filter(|b| set.contains(*b))
-                                .map(|b| when_bucket_label(*b).to_string())
-                                .collect::<Vec<String>>()
-                                .join(", ")
-                        }
-                    };
-                let section_include_label =
-                    format_buckets(&section.criteria.virtual_include, "(inherit view)");
-                let section_exclude_label =
-                    format_buckets(&section.criteria.virtual_exclude, "(none)");
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(7)),
-                        "Date range (include)",
-                        section_include_label,
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        7,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                items.push(
-                    ListItem::new(Line::from(format!(
-                        "{}{:<width$}{}",
-                        row_marker(section_field_selected(8)),
-                        "Date range (exclude)",
-                        section_exclude_label,
-                        width = pad
-                    )))
-                    .style(style_for_section_field(
-                        8,
-                        &items,
-                        &mut selected_line,
-                    )),
-                );
-                if details_focused
-                    && state.region == ViewEditRegion::Sections
-                    && (state.section_details_field_index == 7
-                        || state.section_details_field_index == 8)
-                {
-                    let help_style = Style::default().fg(Color::Rgb(170, 178, 198));
-                    let view_include = &state.draft.criteria.virtual_include;
-                    let view_summary = if view_include.is_empty() {
-                        "any".to_string()
-                    } else {
-                        when_bucket_options()
-                            .iter()
-                            .filter(|b| view_include.contains(*b))
-                            .map(|b| when_bucket_label(*b).to_string())
-                            .collect::<Vec<String>>()
-                            .join(", ")
-                    };
-                    items.push(ListItem::new(Line::from(Span::styled(
-                        format!("    Section options limited to view range: {view_summary}"),
-                        help_style,
-                    ))));
-                }
-            } else {
-                items.push(ListItem::new(Line::from("  No selection")));
-            }
-
-            let content_len = items.len();
-            let block = Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(details_border));
-            let mut list_state = Self::list_state_for(details_area, selected_line);
-            frame.render_stateful_widget(
-                List::new(items).block(block),
-                details_area,
-                &mut list_state,
-            );
-            Self::render_vertical_scrollbar(frame, details_area, content_len, list_state.offset());
-
+            let selected_line = rows.selected;
+            let offset = rows.render(frame, details_area, pane_block(title, focused));
             // Position the terminal cursor on the active inline text input.
-            if state.inline_input.is_some() {
-                if let Some(sel) = selected_line {
-                    let offset = list_state.offset();
-                    if sel >= offset {
-                        let visible_row = (sel - offset) as u16;
-                        // inner area: 1 for border
-                        let inner_y = details_area.y + 1 + visible_row;
-                        if inner_y < details_area.y + details_area.height.saturating_sub(1) {
-                            // Compute x: the inline text is after "◀ " prefix inside
-                            // the formatted row. Place cursor at the TextBuffer cursor.
-                            let cursor_col = state.inline_buf.cursor();
-                            // The text starts at: border(1) + padding(2) + label(pad=26) + "◀ "(2)
-                            let text_start = details_area.x + 1 + 2 + 26 + 2;
-                            let cursor_x = text_start + cursor_col as u16;
-                            let max_x = details_area.x + details_area.width.saturating_sub(2);
-                            frame.set_cursor_position((cursor_x.min(max_x), inner_y));
-                        }
-                    }
-                }
+            if let (Some(_), Some(line)) = (&state.inline_input, selected_line) {
+                let cursor = state.inline_buf.cursor();
+                set_list_cursor(frame, details_area, offset, line, 2 + PAD + 2, cursor);
             }
         }
 
         // ── Sections region ──────────────────────────────────────────────────
         {
-            let inline_editing_section = state.inline_input.as_ref().and_then(|inp| {
-                if let ViewEditInlineInput::SectionTitle { section_index, .. } = inp {
-                    Some(*section_index)
-                } else {
-                    None
+            let inline_editing_section = match state.inline_input {
+                Some(ViewEditInlineInput::SectionTitle { section_index, .. }) => {
+                    Some(section_index)
                 }
-            });
-
-            let filter_active = !state.sections_filter_buf.trimmed().is_empty();
+                _ => None,
+            };
             let filter_editing = matches!(
                 state.inline_input,
                 Some(ViewEditInlineInput::SectionsFilter)
             );
             let dirty_marker = if state.dirty { " *" } else { "" };
-            let datebook_mode = state.draft.datebook_config.is_some();
             let view_label = if datebook_mode {
                 "DATEBOOK RULES".to_string()
             } else {
                 format!("SECTIONS: {}", state.draft.name)
             };
-            let sections_title: Line<'_> = if filter_editing {
-                let prefix = format!(" {view_label}{dirty_marker}  /",);
+            let filter = &state.sections_filter_buf;
+            let title = if filter_editing {
+                let prefix = format!(" {view_label}{dirty_marker}  /");
+                let style = Style::default();
                 Line::from(inline_edit_spans(
                     &prefix,
-                    state.sections_filter_buf.text(),
-                    state.sections_filter_buf.cursor(),
-                    Style::default(),
-                    Style::default(),
+                    filter.text(),
+                    filter.cursor(),
+                    style,
+                    style,
                 ))
-            } else if filter_active {
-                Line::from(format!(
-                    " {view_label}{dirty_marker}  /{} ",
-                    state.sections_filter_buf.text()
-                ))
+            } else if !filter.trimmed().is_empty() {
+                Line::from(format!(" {view_label}{dirty_marker}  /{} ", filter.text()))
             } else {
                 Line::from(format!(" {view_label}{dirty_marker} "))
             };
-            let block = Block::default()
-                .title(sections_title)
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(
-                    if state.pane_focus == ViewEditPaneFocus::Sections {
-                        focused_border
-                    } else {
-                        inactive_border
-                    },
-                ));
+            let pane_focused = state.pane_focus == ViewEditPaneFocus::Sections;
+            let query = filter.trimmed().to_ascii_lowercase();
+            let visible: Vec<usize> = (0..state.draft.sections.len())
+                .filter(|&i| {
+                    state.draft.sections[i]
+                        .title
+                        .to_ascii_lowercase()
+                        .contains(&query)
+                })
+                .collect();
 
-            let mut items: Vec<ListItem<'_>> = Vec::new();
-            let mut selected_line: Option<usize> = None;
-            let sections_pane_focused = state.pane_focus == ViewEditPaneFocus::Sections;
-
-            let visible_section_indices: Vec<usize> = {
-                let q = state.sections_filter_buf.trimmed().to_ascii_lowercase();
-                if q.is_empty() {
-                    (0..state.draft.sections.len()).collect()
-                } else {
-                    state
-                        .draft
-                        .sections
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, s)| {
-                            if s.title.to_ascii_lowercase().contains(&q) {
-                                Some(i)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                }
-            };
-
+            let mut rows = Rows::default();
             if let Some(config) = &state.draft.datebook_config {
-                let sel_style = Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD);
-                let row_marker = |active: bool| if active { "> " } else { "  " };
-                for (idx, (label, value)) in [
+                let fields = [
                     ("Period", config.period.label()),
                     ("Interval", config.interval.label()),
                     ("Anchor", config.anchor.label()),
                     ("Date source", config.date_source.label()),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let selected = sections_pane_focused
+                ];
+                for (idx, (label, value)) in fields.into_iter().enumerate() {
+                    let selected = pane_focused
                         && state.region == ViewEditRegion::Datebook
                         && state.datebook_field_index == idx;
-                    if selected {
-                        selected_line = Some(items.len());
-                    }
-                    let style = if selected {
-                        sel_style
-                    } else {
-                        Style::default()
-                    };
-                    items.push(
-                        ListItem::new(Line::from(format!(
-                            "{}{:<18}{}",
-                            row_marker(selected),
-                            label,
-                            value
-                        )))
-                        .style(style),
-                    );
+                    let line = format!("{}{:<18}{}", row_marker(selected), label, value);
+                    rows.row(line, selected);
                 }
-                items.push(ListItem::new(Line::from("")));
-                items.push(ListItem::new(Line::from(Span::styled(
-                    "  Generated from item dates.",
-                    Style::default().fg(dim),
-                ))));
-                items.push(ListItem::new(Line::from(Span::styled(
+                rows.text("");
+                rows.text(Span::styled("  Generated from item dates.", fg(DIM)));
+                rows.text(Span::styled(
                     "  No manual section add/delete/reorder.",
-                    Style::default().fg(dim),
-                ))));
+                    fg(DIM),
+                ));
             } else if state.draft.sections.is_empty() {
-                items.push(ListItem::new(Line::from("  (no sections — n:add)")));
-            } else if visible_section_indices.is_empty() {
-                items.push(ListItem::new(Line::from("  (no matching sections)")));
+                rows.text("  (no sections — n:add)");
+            } else if visible.is_empty() {
+                rows.text("  (no matching sections)");
             } else {
-                for i in visible_section_indices {
-                    let section = &state.draft.sections[i];
-                    let is_active_section =
-                        i == state.section_index && !state.sections_view_row_selected;
-                    if is_active_section {
-                        selected_line = Some(items.len());
-                    }
-                    let cursor = if is_active_section && state.region == ViewEditRegion::Sections {
+                for i in visible {
+                    let active = i == state.section_index && !state.sections_view_row_selected;
+                    let cursor = if active && state.region == ViewEditRegion::Sections {
                         "▸"
                     } else {
                         " "
                     };
-                    let style = if is_active_section && sections_pane_focused {
-                        Style::default()
-                            .fg(Color::Black)
-                            .bg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD)
-                    } else if is_active_section {
+                    let style = if active && pane_focused {
+                        SELECTED_BOLD
+                    } else if active {
                         Style::default().add_modifier(Modifier::REVERSED)
                     } else {
                         Style::default()
                     };
+                    let prefix = format!(" {cursor} {}. ", i + 1);
                     let line = if inline_editing_section == Some(i) {
-                        let prefix = format!(" {} {}. ", cursor, i + 1,);
+                        let buf = &state.inline_buf;
                         Line::from(inline_edit_spans(
                             &prefix,
-                            state.inline_buf.text(),
-                            state.inline_buf.cursor(),
+                            buf.text(),
+                            buf.cursor(),
                             style,
                             style,
                         ))
                     } else {
-                        Line::from(format!(" {} {}. {}", cursor, i + 1, section.title))
+                        Line::from(format!("{prefix}{}", state.draft.sections[i].title))
                     };
-                    items.push(ListItem::new(line).style(style));
+                    rows.push(ListItem::new(line).style(style), active);
                 }
             }
 
-            let content_len = items.len();
-            let mut list_state = Self::list_state_for(sections_area, selected_line);
-            frame.render_stateful_widget(
-                List::new(items).block(block),
-                sections_area,
-                &mut list_state,
-            );
-            Self::render_vertical_scrollbar(frame, sections_area, content_len, list_state.offset());
-
-            // Position cursor for section title inline editing.
-            if let Some(section_idx) = inline_editing_section {
-                if let Some(sel) = selected_line {
-                    let offset = list_state.offset();
-                    if sel >= offset {
-                        let visible_row = (sel - offset) as u16;
-                        let inner_y = sections_area.y + 1 + visible_row;
-                        if inner_y < sections_area.y + sections_area.height.saturating_sub(1) {
-                            let cursor_col = state.inline_buf.cursor();
-                            // Format: " {cursor}(1) {idx}.(varies) {text}"
-                            let idx_width = format!("{}.", section_idx + 1).len();
-                            let prefix_len = 1 + 1 + 1 + idx_width + 1; // " ▸ N. "
-                            let text_start = sections_area.x + 1 + prefix_len as u16;
-                            let cursor_x = text_start + cursor_col as u16;
-                            let max_x = sections_area.x + sections_area.width.saturating_sub(2);
-                            frame.set_cursor_position((cursor_x.min(max_x), inner_y));
-                        }
-                    }
-                }
+            let selected_line = rows.selected;
+            let block = titled_block(title, border(pane_focused));
+            let offset = rows.render(frame, sections_area, block);
+            // Position cursor for section title inline editing: " ▸ N. text".
+            if let (Some(section_idx), Some(line)) = (inline_editing_section, selected_line) {
+                let prefix = 1 + 1 + 1 + format!("{}.", section_idx + 1).len() + 1;
+                let cursor = state.inline_buf.cursor();
+                set_list_cursor(frame, sections_area, offset, line, prefix, cursor);
             }
-            // Position cursor for sections filter in title bar.
+            // Position cursor for sections filter in title bar: " LABEL{dirty}  /{filter}".
             if filter_editing {
-                let cursor_col = state.sections_filter_buf.cursor();
-                // Title: " VIEW: {name}{dirty}  /{filter}◀ "
-                let prefix_len = 1 + view_label.len() + dirty_marker.len() + 2 + 1; // " VIEW:...  /"
-                let cursor_x = sections_area.x + 1 + prefix_len as u16 + cursor_col as u16;
+                let prefix_len = 1 + view_label.len() + dirty_marker.len() + 2 + 1;
+                let cursor_x = sections_area.x + 1 + prefix_len as u16 + filter.cursor() as u16;
                 let max_x = sections_area.x + sections_area.width.saturating_sub(2);
-                let cursor_y = sections_area.y;
-                frame.set_cursor_position((cursor_x.min(max_x), cursor_y));
+                frame.set_cursor_position((cursor_x.min(max_x), sections_area.y));
             }
         }
 
         // ── Preview pane (optional) ─────────────────────────────────────────
         if let Some(preview_area) = preview_area {
-            let preview_focused = state.pane_focus == ViewEditPaneFocus::Preview;
-            let preview_border = if preview_focused {
-                focused_border
-            } else {
-                inactive_border
-            };
-
-            let reference_date = jiff::Zoned::now().date();
-            let resolved = resolve_view(
-                &state.draft,
-                &self.all_items,
-                &self.categories,
-                reference_date,
-            );
-            let mut preview_items: Vec<ListItem<'_>> = Vec::new();
-            preview_items.push(ListItem::new(Line::from(format!(
-                "  Matches: {}",
-                state.preview_count
-            ))));
-            preview_items.push(ListItem::new(Line::from(format!(
-                "  Sections: {} configured",
-                state.draft.sections.len()
-            ))));
-            preview_items.push(ListItem::new(Line::from("")));
-
+            let focused = state.pane_focus == ViewEditPaneFocus::Preview;
+            let resolved = resolve();
+            let mut items: Vec<ListItem<'_>> = vec![
+                ListItem::new(Line::from(format!("  Matches: {}", state.preview_count))),
+                ListItem::new(Line::from(format!(
+                    "  Sections: {} configured",
+                    state.draft.sections.len()
+                ))),
+                ListItem::new(Line::from("")),
+            ];
             if resolved.sections.is_empty() {
-                preview_items.push(ListItem::new(Line::from("  (no section lanes)")));
-            } else {
-                let sample_limit = 3usize;
-                for section in &resolved.sections {
-                    let subsection_count = section.subsections.len();
-                    let section_count = if subsection_count == 0 {
-                        section.items.len()
-                    } else {
-                        section.subsections.iter().map(|s| s.items.len()).sum()
-                    };
-                    preview_items.push(ListItem::new(Line::from(format!(
-                        "  {}: {}",
-                        section.title, section_count
+                items.push(ListItem::new(Line::from("  (no section lanes)")));
+            }
+            let sample_limit = 3usize;
+            for section in &resolved.sections {
+                let count = resolved_item_count(section);
+                items.push(ListItem::new(Line::from(format!(
+                    "  {}: {}",
+                    section.title, count
+                ))));
+                if !section.subsections.is_empty() {
+                    items.push(ListItem::new(Line::from(format!(
+                        "    generated: {}",
+                        section.subsections.len()
                     ))));
-                    if subsection_count > 0 {
-                        preview_items.push(ListItem::new(Line::from(format!(
-                            "    generated: {}",
-                            subsection_count
-                        ))));
-                    }
-                    // Show sample items
-                    let sample_items = &section.items;
-                    for item in sample_items.iter().take(sample_limit) {
-                        let truncated = if item.text.len() > 30 {
-                            format!("{}…", &item.text[..29])
-                        } else {
-                            item.text.clone()
-                        };
-                        preview_items.push(ListItem::new(Line::from(Span::styled(
-                            format!("    {truncated}"),
-                            Style::default().fg(dim),
-                        ))));
-                    }
-                    if section_count > sample_limit {
-                        preview_items.push(ListItem::new(Line::from(Span::styled(
-                            format!("    ({} more)", section_count - sample_limit),
-                            Style::default().fg(dim),
-                        ))));
-                    }
+                }
+                for item in section.items.iter().take(sample_limit) {
+                    let truncated = if item.text.len() > 30 {
+                        format!("{}…", &item.text[..29])
+                    } else {
+                        item.text.clone()
+                    };
+                    items.push(ListItem::new(Line::from(Span::styled(
+                        format!("    {truncated}"),
+                        fg(DIM),
+                    ))));
+                }
+                if count > sample_limit {
+                    let more = format!("    ({} more)", count - sample_limit);
+                    items.push(ListItem::new(Line::from(Span::styled(more, fg(DIM)))));
                 }
             }
-
-            let unmatched_count = resolved
-                .unmatched
-                .as_ref()
-                .map(|items| items.len())
-                .unwrap_or(0);
-            preview_items.push(ListItem::new(Line::from("")));
-            preview_items.push(ListItem::new(Line::from(format!(
-                "  Unmatched: {} ({})",
-                if state.draft.show_unmatched {
-                    "shown"
-                } else {
-                    "hidden"
-                },
-                unmatched_count
-            ))));
-            preview_items.push(ListItem::new(Line::from(format!(
-                "  Dependent items: {}",
-                if state.draft.hide_dependent_items {
-                    "hidden"
-                } else {
-                    "shown"
-                }
-            ))));
-
-            let selected_preview_row = if preview_items.is_empty() {
-                None
+            let unmatched_count = resolved.unmatched.as_ref().map_or(0, Vec::len);
+            let unmatched = if state.draft.show_unmatched {
+                "shown"
             } else {
-                Some(
-                    state
-                        .preview_scroll
-                        .min(preview_items.len().saturating_sub(1)),
-                )
+                "hidden"
             };
-            let content_len = preview_items.len();
-            let mut list_state = Self::list_state_for(preview_area, selected_preview_row);
+            let dependent = if state.draft.hide_dependent_items {
+                "hidden"
+            } else {
+                "shown"
+            };
+            items.push(ListItem::new(Line::from("")));
+            items.push(ListItem::new(Line::from(format!(
+                "  Unmatched: {unmatched} ({unmatched_count})"
+            ))));
+            items.push(ListItem::new(Line::from(format!(
+                "  Dependent items: {dependent}"
+            ))));
+
+            let content_len = items.len();
+            let selected = state.preview_scroll.min(content_len - 1);
+            let mut list_state = Self::list_state_for(preview_area, Some(selected));
             frame.render_stateful_widget(
-                List::new(preview_items)
-                    .block(
-                        Block::default()
-                            .title(" PREVIEW ")
-                            .borders(Borders::ALL)
-                            .border_style(Style::default().fg(preview_border)),
-                    )
-                    .highlight_style(if preview_focused {
-                        Style::default()
-                            .fg(Color::Black)
-                            .bg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default()
-                    }),
+                List::new(items)
+                    .block(titled_block(" PREVIEW ", border(focused)))
+                    .highlight_style(row_style(focused)),
                 preview_area,
                 &mut list_state,
             );
@@ -1591,304 +864,10 @@ impl App {
             frame.render_widget(Clear, overlay_area);
             match overlay {
                 ViewEditOverlay::CategoryPicker { target } => {
-                    let filtered_indices = self.view_edit_filtered_category_row_indices(state);
-                    let selected_filtered_index = filtered_indices
-                        .iter()
-                        .position(|&i| i == state.picker_index)
-                        .unwrap_or(0);
-                    let is_criteria_picker = matches!(
-                        target,
-                        CategoryEditTarget::ViewCriteria | CategoryEditTarget::SectionCriteria
-                    );
-                    let is_alias_picker = matches!(target, CategoryEditTarget::ViewAliases);
-                    let toggle_hint = if is_alias_picker {
-                        "A/Enter edit alias"
-                    } else if is_criteria_picker {
-                        "Sp:cycle +/-:req/exc 0:clr Enter/Tab done"
-                    } else {
-                        "Space/Enter toggle"
-                    };
-                    let context_label = match target {
-                        CategoryEditTarget::ViewCriteria => "View criteria".to_string(),
-                        CategoryEditTarget::ViewAliases => "View aliases".to_string(),
-                        CategoryEditTarget::SectionCriteria => {
-                            let name = state
-                                .draft
-                                .sections
-                                .get(state.section_index)
-                                .map(|s| s.title.as_str())
-                                .unwrap_or("?");
-                            format!("Section \"{name}\" criteria")
-                        }
-                        CategoryEditTarget::SectionColumns => {
-                            let name = state
-                                .draft
-                                .sections
-                                .get(state.section_index)
-                                .map(|s| s.title.as_str())
-                                .unwrap_or("?");
-                            format!("Section \"{name}\" columns")
-                        }
-                        CategoryEditTarget::SectionOnInsertAssign => {
-                            let name = state
-                                .draft
-                                .sections
-                                .get(state.section_index)
-                                .map(|s| s.title.as_str())
-                                .unwrap_or("?");
-                            format!("Section \"{name}\" auto-assign")
-                        }
-                        CategoryEditTarget::SectionOnRemoveUnassign => {
-                            let name = state
-                                .draft
-                                .sections
-                                .get(state.section_index)
-                                .map(|s| s.title.as_str())
-                                .unwrap_or("?");
-                            format!("Section \"{name}\" auto-unassign")
-                        }
-                    };
-                    let pos_label = format!(
-                        "{}/{}",
-                        (selected_filtered_index + 1).min(filtered_indices.len().max(1)),
-                        filtered_indices.len()
-                    );
-                    let title = if is_criteria_picker {
-                        format!(" {context_label}  {pos_label}  ({toggle_hint}) ")
-                    } else {
-                        format!(" {context_label}  {pos_label}  ({toggle_hint}, Esc done) ")
-                    };
-                    let section_index = state.section_index;
-                    let items: Vec<ListItem<'_>> = self
-                        .category_rows
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| filtered_indices.contains(i))
-                        .map(|(i, row)| {
-                            let indent = "  ".repeat(row.depth);
-                            let is_criteria_target = matches!(
-                                target,
-                                CategoryEditTarget::ViewCriteria
-                                    | CategoryEditTarget::SectionCriteria
-                            );
-                            let criterion_mode = if is_criteria_target {
-                                let query = match target {
-                                    CategoryEditTarget::ViewCriteria => Some(&state.draft.criteria),
-                                    CategoryEditTarget::ViewAliases => None,
-                                    CategoryEditTarget::SectionCriteria => {
-                                        state.draft.sections.get(section_index).map(|s| &s.criteria)
-                                    }
-                                    _ => None,
-                                };
-                                query.and_then(|q| q.mode_for(row.id))
-                            } else {
-                                None
-                            };
-                            let selected_style = if i == state.picker_index {
-                                Style::default()
-                                    .fg(Color::Black)
-                                    .bg(Color::Cyan)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default()
-                            };
-                            if is_criteria_target {
-                                let is_selected = i == state.picker_index;
-                                let (glyph, label, glyph_color) = match criterion_mode {
-                                    None => (" ", "", dim),
-                                    Some(CriterionMode::And) => ("+", " Require", Color::Green),
-                                    Some(CriterionMode::Not) => ("-", " Exclude", Color::Red),
-                                    Some(CriterionMode::Or) => ("*", " Or", Color::Yellow),
-                                };
-                                let fg = if is_selected {
-                                    Color::Black
-                                } else {
-                                    glyph_color
-                                };
-                                let glyph_style = Style::default().fg(fg);
-                                let label_style = if is_selected {
-                                    Style::default().fg(Color::Black)
-                                } else {
-                                    Style::default().fg(glyph_color).add_modifier(Modifier::DIM)
-                                };
-                                let name_style = if is_selected {
-                                    Style::default().fg(Color::Black)
-                                } else {
-                                    Style::default()
-                                };
-                                let line = Line::from(vec![
-                                    Span::raw(indent.to_string()),
-                                    Span::styled(format!("[{glyph}]"), glyph_style),
-                                    Span::styled(format!(" {}", row.name), name_style),
-                                    Span::styled(label.to_string(), label_style),
-                                ]);
-                                ListItem::new(line).style(selected_style)
-                            } else if is_alias_picker {
-                                let active_alias_edit = matches!(
-                                    state.inline_input,
-                                    Some(ViewEditInlineInput::CategoryAlias { category_id })
-                                    if category_id == row.id
-                                );
-                                let current_alias = if active_alias_edit {
-                                    state.inline_buf.text().to_string()
-                                } else {
-                                    state
-                                        .draft
-                                        .category_aliases
-                                        .get(&row.id)
-                                        .cloned()
-                                        .unwrap_or_default()
-                                };
-                                let alias_text = if current_alias.trim().is_empty() {
-                                    "(none)".to_string()
-                                } else {
-                                    current_alias
-                                };
-                                if active_alias_edit {
-                                    let prefix = format!("{indent}{}  alias: ", row.name);
-                                    ListItem::new(Line::from(inline_edit_spans(
-                                        &prefix,
-                                        state.inline_buf.text(),
-                                        state.inline_buf.cursor(),
-                                        selected_style,
-                                        selected_style,
-                                    )))
-                                    .style(selected_style)
-                                } else {
-                                    let label =
-                                        format!("{indent}{}  alias: {alias_text}", row.name);
-                                    ListItem::new(Line::from(label)).style(selected_style)
-                                }
-                            } else {
-                                let checked = match target {
-                                    CategoryEditTarget::ViewAliases => false,
-                                    CategoryEditTarget::SectionColumns => state
-                                        .draft
-                                        .sections
-                                        .get(section_index)
-                                        .map(|section| {
-                                            section.columns.iter().any(|col| col.heading == row.id)
-                                        })
-                                        .unwrap_or(false),
-                                    CategoryEditTarget::SectionOnInsertAssign => state
-                                        .draft
-                                        .sections
-                                        .get(section_index)
-                                        .map(|section| section.on_insert_assign.contains(&row.id))
-                                        .unwrap_or(false),
-                                    CategoryEditTarget::SectionOnRemoveUnassign => state
-                                        .draft
-                                        .sections
-                                        .get(section_index)
-                                        .map(|section| section.on_remove_unassign.contains(&row.id))
-                                        .unwrap_or(false),
-                                    _ => false,
-                                };
-                                let invalid_reason =
-                                    if matches!(target, CategoryEditTarget::SectionColumns) {
-                                        self.categories
-                                            .iter()
-                                            .find(|cat| cat.id == row.id)
-                                            .and_then(column_heading_ineligibility_reason)
-                                    } else {
-                                        None
-                                    };
-                                let checkbox = if invalid_reason.is_some() {
-                                    "-"
-                                } else if checked {
-                                    "x"
-                                } else {
-                                    " "
-                                };
-                                let spans = vec![
-                                    Span::raw(indent.to_string()),
-                                    Span::styled(
-                                        format!("[{checkbox}] "),
-                                        if invalid_reason.is_some() && i != state.picker_index {
-                                            Style::default().fg(dim)
-                                        } else {
-                                            Style::default()
-                                        },
-                                    ),
-                                    Span::styled(
-                                        row.name.clone(),
-                                        if invalid_reason.is_some() && i != state.picker_index {
-                                            Style::default().fg(dim)
-                                        } else {
-                                            Style::default()
-                                        },
-                                    ),
-                                ];
-                                ListItem::new(Line::from(spans)).style(selected_style)
-                            }
-                        })
-                        .collect();
-                    let block = Block::default()
-                        .title(title)
-                        .borders(Borders::ALL)
-                        .border_style(Style::default().fg(Color::Yellow));
-                    let mut list_state = Self::list_state_for(
-                        overlay_area,
-                        if filtered_indices.is_empty() {
-                            None
-                        } else {
-                            Some(selected_filtered_index)
-                        },
-                    );
-                    frame.render_stateful_widget(
-                        List::new(items).block(block),
-                        overlay_area,
-                        &mut list_state,
-                    );
-
-                    // Position cursor for alias inline editing inside the overlay.
-                    if is_alias_picker {
-                        if let Some(ViewEditInlineInput::CategoryAlias { category_id }) =
-                            &state.inline_input
-                        {
-                            // Find the row for this category in the filtered list.
-                            if let Some(row) =
-                                self.category_rows.iter().find(|r| r.id == *category_id)
-                            {
-                                let vis_sel = selected_filtered_index;
-                                let offset = list_state.offset();
-                                if vis_sel >= offset {
-                                    let visible_row = (vis_sel - offset) as u16;
-                                    let inner_y = overlay_area.y + 1 + visible_row;
-                                    if inner_y
-                                        < overlay_area.y + overlay_area.height.saturating_sub(1)
-                                    {
-                                        let indent_len = 2 * row.depth;
-                                        let name_len = row.name.len();
-                                        let prefix_len = indent_len + name_len + "  alias: ".len();
-                                        let cursor_col = state.inline_buf.cursor();
-                                        let cursor_x = overlay_area.x
-                                            + 1
-                                            + prefix_len as u16
-                                            + cursor_col as u16;
-                                        let max_x =
-                                            overlay_area.x + overlay_area.width.saturating_sub(2);
-                                        frame.set_cursor_position((cursor_x.min(max_x), inner_y));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    self.render_view_edit_category_picker(frame, overlay_area, state, *target);
                 }
                 ViewEditOverlay::BucketPicker { target } => {
-                    let view_include = &state.draft.criteria.virtual_include;
-                    let options: Vec<WhenBucket> =
-                        if target.is_section() && !view_include.is_empty() {
-                            when_bucket_options()
-                                .iter()
-                                .copied()
-                                .filter(|b| view_include.contains(b))
-                                .collect()
-                        } else {
-                            when_bucket_options().to_vec()
-                        };
-                    let selected_set: Option<&std::collections::HashSet<WhenBucket>> = match target
-                    {
+                    let selected_set = match target {
                         BucketEditTarget::ViewVirtualInclude => {
                             Some(&state.draft.criteria.virtual_include)
                         }
@@ -1906,24 +885,15 @@ impl App {
                             .get(state.section_index)
                             .map(|s| &s.criteria.virtual_exclude),
                     };
-                    let items: Vec<ListItem<'_>> = options
-                        .iter()
+                    let items: Vec<ListItem<'_>> = Self::view_edit_bucket_options(state, *target)
+                        .into_iter()
                         .enumerate()
                         .map(|(i, bucket)| {
-                            let checked = selected_set
-                                .map(|set| set.contains(bucket))
-                                .unwrap_or(false);
+                            let checked = selected_set.is_some_and(|set| set.contains(&bucket));
                             let mark = if checked { "[x]" } else { "[ ]" };
-                            let label = format!("  {} {}", mark, when_bucket_label(*bucket));
-                            let style = if i == state.picker_index {
-                                Style::default()
-                                    .fg(Color::Black)
-                                    .bg(Color::Cyan)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                Style::default()
-                            };
-                            ListItem::new(Line::from(label)).style(style)
+                            let label = format!("  {} {}", mark, when_bucket_label(bucket));
+                            ListItem::new(Line::from(label))
+                                .style(row_style(i == state.picker_index))
                         })
                         .collect();
                     let title = match target {
@@ -1932,11 +902,8 @@ impl App {
                         BucketEditTarget::SectionVirtualInclude => " Section date range — include ",
                         BucketEditTarget::SectionVirtualExclude => " Section date range — exclude ",
                     };
-                    let block = Block::default()
-                        .title(title)
-                        .title_bottom(" Space:toggle  C:clear  Esc:close ")
-                        .borders(Borders::ALL)
-                        .border_style(Style::default().fg(Color::Yellow));
+                    let block = titled_block(title, Color::Yellow)
+                        .title_bottom(" Space:toggle  C:clear  Esc:close ");
                     let mut list_state =
                         Self::list_state_for(overlay_area, Some(state.picker_index));
                     frame.render_stateful_widget(
@@ -1948,60 +915,223 @@ impl App {
             }
         }
 
-        // ── Discard confirmation overlay ──────────────────────────────────────
-        if state.discard_confirm {
-            let w = area.width.min(48);
-            let h = 5;
-            let x = area.x + area.width.saturating_sub(w) / 2;
-            let y = area.y + area.height.saturating_sub(h) / 2;
-            let overlay_area = Rect::new(x, y, w, h);
-            frame.render_widget(Clear, overlay_area);
+        // ── Confirmation overlays ────────────────────────────────────────────
+        let confirm = |frame: &mut ratatui::Frame<'_>, w: u16, title, lines: Vec<Line<'_>>| {
+            let h = lines.len() as u16 + 2;
+            let overlay_area = overlay(frame, area, area.width.min(w), h);
             frame.render_widget(
-                Paragraph::new(vec![
+                Paragraph::new(lines)
+                    .block(titled_block(title, Color::Yellow))
+                    .wrap(Wrap { trim: false }),
+                overlay_area,
+            );
+        };
+        if state.discard_confirm {
+            confirm(
+                frame,
+                48,
+                " Confirm ",
+                vec![
                     Line::from("Save changes before closing?"),
                     Line::from(""),
                     Line::from("y: save and close   n: discard   Esc: keep editing"),
-                ])
-                .block(
-                    Block::default()
-                        .title(" Confirm ")
-                        .borders(Borders::ALL)
-                        .border_style(Style::default().fg(Color::Yellow)),
-                )
-                .wrap(Wrap { trim: false }),
-                overlay_area,
+                ],
             );
         }
-
         if let Some(section_index) = state.section_delete_confirm {
             let section_name = state
                 .draft
                 .sections
                 .get(section_index)
-                .map(|s| s.title.clone())
-                .unwrap_or_else(|| "(missing)".to_string());
-            let w = area.width.min(64);
-            let h = 6;
-            let x = area.x + area.width.saturating_sub(w) / 2;
-            let y = area.y + area.height.saturating_sub(h) / 2;
-            let overlay_area = Rect::new(x, y, w, h);
-            frame.render_widget(Clear, overlay_area);
-            frame.render_widget(
-                Paragraph::new(vec![
+                .map_or("(missing)", |s| s.title.as_str());
+            confirm(
+                frame,
+                64,
+                " Confirm Delete ",
+                vec![
                     Line::from("Delete section?"),
                     Line::from(format!("\"{section_name}\"")),
                     Line::from(""),
                     Line::from("y:confirm  Esc:cancel"),
-                ])
-                .block(
-                    Block::default()
-                        .title(" Confirm Delete ")
-                        .borders(Borders::ALL)
-                        .border_style(Style::default().fg(Color::Yellow)),
-                )
-                .wrap(Wrap { trim: false }),
-                overlay_area,
+                ],
             );
+        }
+    }
+
+    fn render_view_edit_category_picker(
+        &self,
+        frame: &mut ratatui::Frame<'_>,
+        overlay_area: Rect,
+        state: &ViewEditState,
+        target: CategoryEditTarget,
+    ) {
+        let filtered_indices = self.view_edit_filtered_category_row_indices(state);
+        let selected_filtered_index = filtered_indices
+            .iter()
+            .position(|&i| i == state.picker_index)
+            .unwrap_or(0);
+        let is_criteria_picker = matches!(
+            target,
+            CategoryEditTarget::ViewCriteria | CategoryEditTarget::SectionCriteria
+        );
+        let is_alias_picker = target == CategoryEditTarget::ViewAliases;
+        let section = state.draft.sections.get(state.section_index);
+        let section_name = section.map_or("?", |s| s.title.as_str());
+        let context_label = match target {
+            CategoryEditTarget::ViewCriteria => "View criteria".to_string(),
+            CategoryEditTarget::ViewAliases => "View aliases".to_string(),
+            CategoryEditTarget::SectionCriteria => format!("Section \"{section_name}\" criteria"),
+            CategoryEditTarget::SectionColumns => format!("Section \"{section_name}\" columns"),
+            CategoryEditTarget::SectionOnInsertAssign => {
+                format!("Section \"{section_name}\" auto-assign")
+            }
+            CategoryEditTarget::SectionOnRemoveUnassign => {
+                format!("Section \"{section_name}\" auto-unassign")
+            }
+        };
+        let hint = if is_alias_picker {
+            "A/Enter edit alias, Esc done"
+        } else if is_criteria_picker {
+            "Sp:cycle +/-:req/exc 0:clr Enter/Tab done"
+        } else {
+            "Space/Enter toggle, Esc done"
+        };
+        let title = format!(
+            " {context_label}  {}/{}  ({hint}) ",
+            (selected_filtered_index + 1).min(filtered_indices.len().max(1)),
+            filtered_indices.len()
+        );
+        let query = match target {
+            CategoryEditTarget::ViewCriteria => Some(&state.draft.criteria),
+            CategoryEditTarget::SectionCriteria => section.map(|s| &s.criteria),
+            _ => None,
+        };
+        let items: Vec<ListItem<'_>> = self
+            .category_rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| filtered_indices.contains(i))
+            .map(|(i, row)| {
+                let indent = "  ".repeat(row.depth);
+                let is_selected = i == state.picker_index;
+                let selected_style = row_style(is_selected);
+                if is_criteria_picker {
+                    let (glyph, label, glyph_color) = match query.and_then(|q| q.mode_for(row.id)) {
+                        None => (" ", String::new(), DIM),
+                        Some(mode) => {
+                            let (glyph, label, color) = criterion_mode_display(mode);
+                            (glyph, format!(" {label}"), color)
+                        }
+                    };
+                    let (glyph_style, label_style, name_style) = if is_selected {
+                        (fg(Color::Black), fg(Color::Black), fg(Color::Black))
+                    } else {
+                        (
+                            fg(glyph_color),
+                            fg(glyph_color).add_modifier(Modifier::DIM),
+                            Style::default(),
+                        )
+                    };
+                    ListItem::new(Line::from(vec![
+                        Span::raw(indent),
+                        Span::styled(format!("[{glyph}]"), glyph_style),
+                        Span::styled(format!(" {}", row.name), name_style),
+                        Span::styled(label, label_style),
+                    ]))
+                    .style(selected_style)
+                } else if is_alias_picker {
+                    let editing = matches!(
+                        state.inline_input,
+                        Some(ViewEditInlineInput::CategoryAlias { category_id })
+                        if category_id == row.id
+                    );
+                    let line = if editing {
+                        let prefix = format!("{indent}{}  alias: ", row.name);
+                        let buf = &state.inline_buf;
+                        let spans = inline_edit_spans(
+                            &prefix,
+                            buf.text(),
+                            buf.cursor(),
+                            selected_style,
+                            selected_style,
+                        );
+                        Line::from(spans)
+                    } else {
+                        let alias = state
+                            .draft
+                            .category_aliases
+                            .get(&row.id)
+                            .filter(|alias| !alias.trim().is_empty())
+                            .map_or("(none)", String::as_str);
+                        Line::from(format!("{indent}{}  alias: {alias}", row.name))
+                    };
+                    ListItem::new(line).style(selected_style)
+                } else {
+                    let checked = section.is_some_and(|section| match target {
+                        CategoryEditTarget::SectionColumns => {
+                            section.columns.iter().any(|col| col.heading == row.id)
+                        }
+                        CategoryEditTarget::SectionOnInsertAssign => {
+                            section.on_insert_assign.contains(&row.id)
+                        }
+                        CategoryEditTarget::SectionOnRemoveUnassign => {
+                            section.on_remove_unassign.contains(&row.id)
+                        }
+                        _ => false,
+                    });
+                    let invalid = target == CategoryEditTarget::SectionColumns
+                        && self
+                            .categories
+                            .iter()
+                            .find(|cat| cat.id == row.id)
+                            .and_then(column_heading_ineligibility_reason)
+                            .is_some();
+                    let checkbox = if invalid {
+                        "-"
+                    } else if checked {
+                        "x"
+                    } else {
+                        " "
+                    };
+                    let text_style = if invalid && !is_selected {
+                        fg(DIM)
+                    } else {
+                        Style::default()
+                    };
+                    ListItem::new(Line::from(vec![
+                        Span::raw(indent),
+                        Span::styled(format!("[{checkbox}] "), text_style),
+                        Span::styled(row.name.clone(), text_style),
+                    ]))
+                    .style(selected_style)
+                }
+            })
+            .collect();
+        let mut list_state = Self::list_state_for(
+            overlay_area,
+            (!filtered_indices.is_empty()).then_some(selected_filtered_index),
+        );
+        frame.render_stateful_widget(
+            List::new(items).block(titled_block(title, Color::Yellow)),
+            overlay_area,
+            &mut list_state,
+        );
+
+        // Position cursor for alias inline editing inside the overlay.
+        if let (true, Some(ViewEditInlineInput::CategoryAlias { category_id })) =
+            (is_alias_picker, &state.inline_input)
+        {
+            if let Some(row) = self.category_rows.iter().find(|r| r.id == *category_id) {
+                let prefix = 2 * row.depth + row.name.len() + "  alias: ".len();
+                set_list_cursor(
+                    frame,
+                    overlay_area,
+                    list_state.offset(),
+                    selected_filtered_index,
+                    prefix,
+                    state.inline_buf.cursor(),
+                );
+            }
         }
     }
 }

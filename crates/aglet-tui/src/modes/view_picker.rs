@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem};
+use ratatui::widgets::{Block, Clear, List, ListItem};
 use ratatui::Frame;
 
 use crate::input_panel::InputPanel;
@@ -75,11 +75,9 @@ impl App {
             KeyCode::Char('n') | KeyCode::Char('N') => {
                 let mut view = View::new("Untitled View".to_string());
                 view.show_unmatched = false;
-                if view.sections.is_empty() {
-                    view.sections.push(Self::view_edit_default_section(
-                        Self::DEFAULT_VIEW_EDIT_SECTION_TITLE,
-                    ));
-                }
+                view.sections.push(Self::view_edit_default_section(
+                    Self::DEFAULT_VIEW_EDIT_SECTION_TITLE,
+                ));
                 self.open_view_edit_new_view_focus_name(view, index);
             }
             KeyCode::Char('d') | KeyCode::Char('D') => {
@@ -100,13 +98,13 @@ impl App {
                     );
                 }
             }
-            KeyCode::Char('e') | KeyCode::Char('E') => {
-                if let Some(view) = self.editable_view_at(index, "No selected view to edit") {
-                    self.open_view_edit(view, index);
-                }
-            }
-            KeyCode::Char('V') => {
-                if let Some(view) = self.editable_view_at(index, "No views available") {
+            KeyCode::Char(c @ ('e' | 'E' | 'V')) => {
+                let missing = if c == 'V' {
+                    "No views available"
+                } else {
+                    "No selected view to edit"
+                };
+                if let Some(view) = self.editable_view_at(index, missing) {
                     self.open_view_edit(view, index);
                 }
             }
@@ -133,14 +131,16 @@ impl App {
                     self.status = format!("Delete view '{}' ? y/n", view.name);
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') if !self.views.is_empty() => {
-                self.mode = Mode::ViewPicker {
-                    index: next_index_clamped(index, self.views.len(), 1),
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k')
+                if !self.views.is_empty() =>
+            {
+                let delta = if matches!(key.code, KeyCode::Down | KeyCode::Char('j')) {
+                    1
+                } else {
+                    -1
                 };
-            }
-            KeyCode::Up | KeyCode::Char('k') if !self.views.is_empty() => {
                 self.mode = Mode::ViewPicker {
-                    index: next_index_clamped(index, self.views.len(), -1),
+                    index: next_index_clamped(index, self.views.len(), delta),
                 };
             }
             _ => {}
@@ -207,18 +207,13 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, views: &[View], index: u
     };
     let mut state = App::list_state_for(area, clamped(index, views));
     let item_count = items.len();
-    frame.render_stateful_widget(
-        List::new(items)
-            .highlight_symbol("> ")
-            .highlight_style(selected_row_style())
-            .block(
-                Block::default()
-                    .title("View Palette")
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Magenta)),
-            ),
-        area,
-        &mut state,
-    );
+    let block = Block::bordered()
+        .title("View Palette")
+        .border_style(Style::new().fg(Color::Magenta));
+    let list = List::new(items)
+        .highlight_symbol("> ")
+        .highlight_style(selected_row_style())
+        .block(block);
+    frame.render_stateful_widget(list, area, &mut state);
     App::render_vertical_scrollbar(frame, area, item_count, state.offset());
 }
