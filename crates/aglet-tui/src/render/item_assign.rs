@@ -1,3 +1,4 @@
+use super::input_panel_view::{pane_border_style, text_field_cursor};
 use super::*;
 
 impl App {
@@ -24,52 +25,29 @@ impl App {
             return None;
         }
         let input_inner = Self::item_assign_popup_input_inner(popup_area)?;
-        let (_, visible_cursor) = clip_text_for_row(
+        Some(text_field_cursor(
+            input_inner,
+            0,
             self.input.text(),
             self.input.cursor(),
-            input_inner.width as usize,
-            true,
-        );
-        let max_x = input_inner
-            .x
-            .saturating_add(input_inner.width.saturating_sub(1));
-        let cursor_x = input_inner
-            .x
-            .saturating_add(visible_cursor.min(u16::MAX as usize) as u16)
-            .min(max_x);
-        Some((cursor_x, input_inner.y))
+        ))
     }
 
     pub(crate) fn render_item_assign_picker(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
         frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::default()
-                .title("Assign Item")
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Cyan)),
-            area,
-        );
+        frame.render_widget(titled_block("Assign Item", Color::Cyan), area);
         if area.width < 6 || area.height < 11 {
             return;
         }
 
-        let inner = Rect {
-            x: area.x.saturating_add(1),
-            y: area.y.saturating_add(1),
-            width: area.width.saturating_sub(2),
-            height: area.height.saturating_sub(2),
-        };
-
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(1),
-                Constraint::Length(1),
-                Constraint::Length(1),
-                Constraint::Length(3),
-                Constraint::Min(1),
-            ])
-            .split(inner);
+        let [header_area, legend_area, target_area, input_area, panes_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(3),
+            Constraint::Min(1),
+        ])
+        .areas(inner_area(area));
 
         // Header — changes based on which pane is active.
         let header = match self.item_assign_pane {
@@ -78,17 +56,17 @@ impl App {
             ItemAssignPane::ViewSection =>
                 "Assign to view/section  (Tab/S-Tab: switch pane  Space: assign  Enter: apply+close  r: remove from view  j/k: navigate  Esc: close)",
         };
-        frame.render_widget(Paragraph::new(header), chunks[0]);
+        frame.render_widget(Paragraph::new(header), header_area);
         let legend = if self.item_assign_preview.unavailable {
             Paragraph::new("Preview unavailable: the database is busy with another write")
-                .style(Style::default().fg(Color::Yellow))
+                .style(fg(Color::Yellow))
         } else {
             Paragraph::new(
                 "[x] assigned   [-] vetoed   green = will add   red = will remove   dim = derived (via \u{2026})",
             )
-            .style(Style::default().fg(MUTED_TEXT_COLOR))
+            .style(MUTED)
         };
-        frame.render_widget(legend, chunks[1]);
+        frame.render_widget(legend, legend_area);
 
         let item_context = self
             .item_assign_anchor_id()
@@ -101,45 +79,32 @@ impl App {
         } else {
             String::new()
         };
-        let item_label_width = chunks[2]
+        let item_label_width = target_area
             .width
             .saturating_sub((format!("Target: {batch_suffix}").chars().count() as u16) + 1)
             as usize;
         let item_context = truncate_board_cell(&item_context, item_label_width.max(8));
-        let context_line = Line::from(vec![
-            Span::styled("Target: ", Style::default().fg(MUTED_TEXT_COLOR)),
-            Span::styled(item_context, Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(batch_suffix, Style::default().fg(MUTED_TEXT_COLOR)),
-        ]);
-        frame.render_widget(Paragraph::new(context_line), chunks[2]);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled("Target: ", MUTED),
+                Span::styled(item_context, Style::new().add_modifier(Modifier::BOLD)),
+                Span::styled(batch_suffix, MUTED),
+            ])),
+            target_area,
+        );
 
         // Category input lives inside the popup (next to the results it
         // filters), not in the global footer (UX audit P2-3).
         let input_active = self.mode == Mode::ItemAssignInput;
-        let input_border_style = if input_active {
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::Cyan)
-        };
         frame.render_widget(
-            Block::default()
-                .title(if input_active {
-                    "> Category"
-                } else {
-                    "Category"
-                })
-                .borders(Borders::ALL)
-                .border_style(input_border_style),
-            chunks[3],
+            Block::bordered()
+                .title(focus_title("Category", input_active))
+                .border_style(pane_border_style(input_active)),
+            input_area,
         );
         if let Some(input_inner) = Self::item_assign_popup_input_inner(area) {
             let input_line = if !input_active && self.input.trimmed().is_empty() {
-                Line::from(Span::styled(
-                    "(n or / to type — filters categories; Enter resolves or creates)",
-                    Style::default().fg(MUTED_TEXT_COLOR),
-                ))
+                muted_line("(n or / to type — filters categories; Enter resolves or creates)")
             } else {
                 let (visible, _) = clip_text_for_row(
                     self.input.text(),
@@ -147,32 +112,32 @@ impl App {
                     input_inner.width as usize,
                     input_active,
                 );
-                Line::from(Span::raw(visible))
+                Line::from(visible)
             };
             frame.render_widget(Paragraph::new(input_line), input_inner);
         }
 
-        let panes = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(chunks[4]);
+        let [cat_pane, view_pane] =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .areas(panes_area);
+        self.render_item_assign_category_pane(frame, cat_pane);
+        self.render_item_assign_view_pane(frame, view_pane);
+    }
 
-        // ── Left: category pane ────────────────────────────────────────────
+    /// Left pane: the category checklist with pending-change colors.
+    fn render_item_assign_category_pane(&self, frame: &mut ratatui::Frame<'_>, pane: Rect) {
         let cat_active = self.item_assign_pane == ItemAssignPane::Categories;
-        let cat_border_style = if cat_active {
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::Cyan)
-        };
+        // Filtered lists hide ancestors, so depth indentation is relative to
+        // nothing: render matches flat with a dimmed breadcrumb instead (UX
+        // audit P2-5).
+        let filtered_flat = !self.input.trimmed().is_empty();
         let visible_category_indices = self.item_assign_visible_category_row_indices();
 
         let cat_items: Vec<ListItem<'_>> = if visible_category_indices.is_empty() {
-            let empty_label = if self.input.trimmed().is_empty() {
-                "(no categories)"
-            } else {
+            let empty_label = if filtered_flat {
                 "(no matching categories)"
+            } else {
+                "(no categories)"
             };
             vec![ListItem::new(Line::from(empty_label))]
         } else {
@@ -184,13 +149,13 @@ impl App {
                         .map(|row| (*row_index, row))
                 })
                 .map(|(row_index, row)| {
-                    let mut flags = Vec::new();
-                    if row.value_kind == aglet_core::model::CategoryValueKind::Numeric {
-                        flags.push("numeric");
-                    }
-                    if row.is_exclusive {
-                        flags.push("exclusive");
-                    }
+                    let flags: Vec<&str> = [
+                        (row.value_kind == CategoryValueKind::Numeric, "numeric"),
+                        (row.is_exclusive, "exclusive"),
+                    ]
+                    .into_iter()
+                    .filter_map(|(on, flag)| on.then_some(flag))
+                    .collect();
                     let suffix = if flags.is_empty() {
                         String::new()
                     } else {
@@ -199,7 +164,6 @@ impl App {
                     let (assigned_count, total_count) =
                         self.effective_action_assignment_counts(row.id);
                     let assigned_here = self.selected_item_has_assignment(row.id);
-                    let vetoed = !assigned_here && self.item_assign_vetoes.contains(&row.id);
                     let base_state = if total_count > 1 {
                         if assigned_count == 0 {
                             ' '
@@ -210,7 +174,7 @@ impl App {
                         }
                     } else if assigned_here {
                         'x'
-                    } else if vetoed {
+                    } else if self.item_assign_vetoes.contains(&row.id) {
                         // Agenda's negative assignment: the user said no and
                         // the engine will not re-assign; Space clears the veto
                         // and assigns.
@@ -225,79 +189,66 @@ impl App {
                     // pending change is carried by the row color alone —
                     // green = will add, red = will remove (legend line).
                     let marker = if to_add {
-                        "[x]".to_string()
+                        'x'
                     } else if to_remove {
-                        "[ ]".to_string()
+                        ' '
                     } else {
-                        format!("[{base_state}]")
+                        base_state
                     };
                     let derived_via = if total_count <= 1 && assigned_here {
                         self.selected_item_assignment_via(row.id)
                     } else {
                         None
                     };
-                    // Pending add under an exclusive parent: name the sibling
-                    // it will displace before apply.
-                    let displaced = if to_add {
-                        let names: Vec<String> = modes::board::exclusive_siblings_to_clear(
-                            &self.category_rows,
-                            row_index,
-                        )
-                        .into_iter()
-                        .filter(|sibling| self.selected_item_has_assignment(*sibling))
-                        .filter_map(|sibling| {
-                            self.categories
-                                .iter()
-                                .find(|category| category.id == sibling)
-                                .map(|category| category.name.clone())
-                        })
-                        .collect();
-                        names
-                    } else {
-                        Vec::new()
-                    };
-                    // Filtered lists hide ancestors, so depth indentation is
-                    // relative to nothing: render matches flat with a dimmed
-                    // breadcrumb instead (UX audit P2-5).
-                    let filtered_flat = !self.input.trimmed().is_empty();
                     let indent = if filtered_flat {
                         String::new()
                     } else {
                         "  ".repeat(row.depth)
                     };
-                    let text = format!("{marker} {indent}{}{}", row.name, suffix);
                     let style = if to_add {
-                        Style::default().fg(Color::Green)
+                        fg(Color::Green)
                     } else if to_remove {
-                        Style::default().fg(Color::Red)
+                        fg(Color::Red)
                     } else if derived_via.is_some() {
                         // Derived assignments render dimmed.
-                        Style::default()
-                            .fg(MUTED_TEXT_COLOR)
-                            .add_modifier(Modifier::DIM)
+                        MUTED.add_modifier(Modifier::DIM)
                     } else {
                         Style::default()
                     };
-                    let mut spans = vec![Span::styled(text, style)];
+                    let mut spans = vec![Span::styled(
+                        format!("[{marker}] {indent}{}{suffix}", row.name),
+                        style,
+                    )];
+                    // Pending add under an exclusive parent: name the sibling
+                    // it will displace before apply.
+                    let displaced: Vec<String> = if to_add {
+                        modes::board::exclusive_siblings_to_clear(&self.category_rows, row_index)
+                            .into_iter()
+                            .filter(|sibling| self.selected_item_has_assignment(*sibling))
+                            .filter_map(|sibling| {
+                                self.categories
+                                    .iter()
+                                    .find(|category| category.id == sibling)
+                                    .map(|category| category.name.clone())
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     if !displaced.is_empty() {
                         spans.push(Span::styled(
                             format!("  (replaces: {})", displaced.join(", ")),
-                            Style::default().fg(Color::Yellow),
+                            fg(Color::Yellow),
                         ));
                     }
                     if let Some(via) = derived_via {
-                        spans.push(Span::styled(
-                            format!("  ({via})"),
-                            Style::default().fg(MUTED_TEXT_COLOR),
-                        ));
+                        spans.push(Span::styled(format!("  ({via})"), MUTED));
                     }
-                    if filtered_flat {
-                        if let Some(crumb) = category_breadcrumb(row.id, &self.categories) {
-                            spans.push(Span::styled(
-                                format!("  \u{2014} {crumb}"),
-                                Style::default().fg(MUTED_TEXT_COLOR),
-                            ));
-                        }
+                    if let Some(crumb) = filtered_flat
+                        .then(|| category_breadcrumb(row.id, &self.categories))
+                        .flatten()
+                    {
+                        spans.push(Span::styled(format!("  \u{2014} {crumb}"), MUTED));
                     }
                     ListItem::new(Line::from(spans))
                 })
@@ -305,7 +256,7 @@ impl App {
         };
 
         let mut cat_state =
-            Self::list_state_for(panes[0], self.item_assign_selected_category_row_index());
+            Self::list_state_for(pane, self.item_assign_selected_category_row_index());
         let cat_count = cat_items.len();
         frame.render_stateful_widget(
             List::new(cat_items)
@@ -313,33 +264,22 @@ impl App {
                 .highlight_style(if cat_active {
                     selected_row_style()
                 } else {
-                    Style::default().bg(Color::DarkGray)
+                    Style::new().bg(Color::DarkGray)
                 })
                 .block(
-                    Block::default()
-                        .title(if cat_active {
-                            "> Categories"
-                        } else {
-                            "Categories"
-                        })
-                        .borders(Borders::ALL)
-                        .border_style(cat_border_style),
+                    Block::bordered()
+                        .title(focus_title("Categories", cat_active))
+                        .border_style(pane_border_style(cat_active)),
                 ),
-            panes[0],
+            pane,
             &mut cat_state,
         );
-        Self::render_vertical_scrollbar(frame, panes[0], cat_count, cat_state.offset());
+        Self::render_vertical_scrollbar(frame, pane, cat_count, cat_state.offset());
+    }
 
-        // ── Right: view/section pane ───────────────────────────────────────
+    /// Right pane: views and their sections, with pending gain/lose markers.
+    fn render_item_assign_view_pane(&self, frame: &mut ratatui::Frame<'_>, pane: Rect) {
         let view_active = self.item_assign_pane == ItemAssignPane::ViewSection;
-        let view_border_style = if view_active {
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::Cyan)
-        };
-
         let view_items: Vec<ListItem<'_>> = if self.view_assign_rows.is_empty() {
             vec![ListItem::new(Line::from("(no views)"))]
         } else {
@@ -349,7 +289,7 @@ impl App {
                 .map(|(row_idx, row)| match row {
                     ViewAssignRow::ViewHeader { name, .. } => ListItem::new(Line::styled(
                         format!("  {name}"),
-                        Style::default().add_modifier(Modifier::BOLD),
+                        Style::new().add_modifier(Modifier::BOLD),
                     )),
                     ViewAssignRow::SectionRow {
                         view_idx,
@@ -357,71 +297,50 @@ impl App {
                         label,
                     } => {
                         let (present, total) = self.item_in_section_counts(*view_idx, *section_idx);
-                        let checkbox = if total > 1 {
-                            if present == 0 {
-                                "[ ]"
-                            } else if present == total {
-                                "[x]"
-                            } else {
-                                "[~]"
-                            }
-                        } else if present > 0 {
-                            "[x]"
-                        } else {
+                        let checkbox = if present == 0 {
                             "[ ]"
+                        } else if total > 1 && present != total {
+                            "[~]"
+                        } else {
+                            "[x]"
                         };
                         let key = (*view_idx, *section_idx);
                         let to_gain = self.item_assign_preview.section_to_gain.contains(&key);
                         let to_lose = self.item_assign_preview.section_to_lose.contains(&key);
-                        let preview_prefix = if to_gain {
-                            "[+] "
+                        let (preview_prefix, style) = if to_gain {
+                            ("[+] ", fg(Color::Green))
                         } else if to_lose {
-                            "[-] "
+                            ("[-] ", fg(Color::Red))
                         } else {
-                            "    "
+                            ("    ", Style::default())
                         };
-                        let text = format!("{preview_prefix}{checkbox}   {label}");
                         let is_selected = view_active && row_idx == self.item_assign_view_row_index;
-                        let style = if to_gain {
-                            Style::default().fg(Color::Green)
-                        } else if to_lose {
-                            Style::default().fg(Color::Red)
-                        } else {
-                            Style::default()
-                        };
-                        let line = if is_selected {
-                            Line::styled(format!("> {text}"), style)
-                        } else {
-                            Line::styled(format!("  {text}"), style)
-                        };
-                        ListItem::new(line)
+                        ListItem::new(Line::styled(
+                            format!(
+                                "{}{preview_prefix}{checkbox}   {label}",
+                                row_marker(is_selected)
+                            ),
+                            style,
+                        ))
                     }
                 })
                 .collect()
         };
 
         // Compute scroll offset so the selected row stays visible.
-        let view_selected = if view_active && !self.view_assign_rows.is_empty() {
-            Some(self.item_assign_view_row_index)
-        } else {
-            None
-        };
-        let mut view_state = Self::list_state_for(panes[1], view_selected);
+        let view_selected = (view_active && !self.view_assign_rows.is_empty())
+            .then_some(self.item_assign_view_row_index);
+        let mut view_state = Self::list_state_for(pane, view_selected);
         let view_count = view_items.len();
         frame.render_stateful_widget(
             List::new(view_items).block(
-                Block::default()
-                    .title(if view_active {
-                        "> View / Section"
-                    } else {
-                        "View / Section"
-                    })
-                    .borders(Borders::ALL)
-                    .border_style(view_border_style),
+                Block::bordered()
+                    .title(focus_title("View / Section", view_active))
+                    .border_style(pane_border_style(view_active)),
             ),
-            panes[1],
+            pane,
             &mut view_state,
         );
-        Self::render_vertical_scrollbar(frame, panes[1], view_count, view_state.offset());
+        Self::render_vertical_scrollbar(frame, pane, view_count, view_state.offset());
     }
 }

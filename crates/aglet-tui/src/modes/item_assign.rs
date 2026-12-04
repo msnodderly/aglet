@@ -26,7 +26,7 @@ impl App {
                 name
             )));
         }
-        let single_visible_match = if exact_match.is_none() {
+        let single_visible_match = || {
             let mut matching_rows = self
                 .item_assign_visible_category_row_indices()
                 .into_iter()
@@ -35,10 +35,8 @@ impl App {
                 (Some(row), None) => Some((row.id, row.name.clone())),
                 _ => None,
             }
-        } else {
-            None
         };
-        if let Some((category_id, category_name)) = exact_match.or(single_visible_match) {
+        if let Some((category_id, category_name)) = exact_match.or_else(single_visible_match) {
             return Ok(ItemAssignEnterResolution::Existing(
                 category_id,
                 category_name,
@@ -107,9 +105,7 @@ impl App {
             }
         };
 
-        let mut assigned = 0usize;
-        let mut already_had = 0usize;
-        let mut failed = 0usize;
+        let (mut assigned, mut already_had, mut failed) = (0usize, 0usize, 0usize);
         let mut first_error = None;
 
         for action_item_id in &action_item_ids {
@@ -127,9 +123,7 @@ impl App {
                 Ok(_) => assigned += 1,
                 Err(err) => {
                     failed += 1;
-                    if first_error.is_none() {
-                        first_error = Some(err.to_string());
-                    }
+                    first_error.get_or_insert_with(|| err.to_string());
                 }
             }
         }
@@ -144,68 +138,55 @@ impl App {
         }
         self.clear_input();
         self.status = if action_item_ids.len() > 1 {
+            let verb = if created_new_category {
+                "Created and applied"
+            } else {
+                "Applied"
+            };
             let mut summary = format!(
-                "{} category {} to {} items (assigned={}, already={}, failed={})",
-                if created_new_category {
-                    "Created and applied"
-                } else {
-                    "Applied"
-                },
-                category_name,
+                "{verb} category {category_name} to {} items (assigned={assigned}, already={already_had}, failed={failed})",
                 action_item_ids.len(),
-                assigned,
-                already_had,
-                failed
             );
             if let Some(err) = first_error {
                 summary.push_str(&format!(" first_error={err}"));
             }
             summary
         } else if failed > 0 {
+            let err = first_error.unwrap_or_else(|| "unknown error".to_string());
             if created_new_category {
-                format!(
-                    "Created category {} but could not assign: {}",
-                    category_name,
-                    first_error.unwrap_or_else(|| "unknown error".to_string())
-                )
+                format!("Created category {category_name} but could not assign: {err}")
             } else {
-                format!(
-                    "Could not assign category {}: {}",
-                    category_name,
-                    first_error.unwrap_or_else(|| "unknown error".to_string())
-                )
+                format!("Could not assign category {category_name}: {err}")
             }
         } else if created_new_category {
-            format!("Created and assigned category {}", category_name)
+            format!("Created and assigned category {category_name}")
         } else if already_had > 0 {
-            format!("Category {} already assigned", category_name)
+            format!("Category {category_name} already assigned")
         } else {
-            format!("Assigned category {}", category_name)
+            format!("Assigned category {category_name}")
         };
 
         Ok(false)
     }
 
     pub(crate) fn open_item_assign_from_edit_panel(&mut self, aglet: &Aglet<'_>) {
-        let Some(panel) = self.input_panel.take() else {
-            self.status = "Assign failed: no edit panel".to_string();
-            return;
+        let failure = match &self.input_panel {
+            None => Some("Assign failed: no edit panel"),
+            Some(panel) if panel.kind != input_panel::InputPanelKind::EditItem => {
+                Some("Assign failed: edit panel not active")
+            }
+            Some(panel) if panel.item_id.is_none() => Some("Assign failed: no selected item"),
+            Some(_) if self.item_assign_visible_category_row_indices().is_empty() => {
+                Some("No categories available")
+            }
+            Some(_) => None,
         };
-        if panel.kind != input_panel::InputPanelKind::EditItem {
-            self.input_panel = Some(panel);
-            self.status = "Assign failed: edit panel not active".to_string();
+        if let Some(status) = failure {
+            self.status = status.to_string();
             return;
         }
-        let Some(item_id) = panel.item_id else {
-            self.input_panel = Some(panel);
-            self.status = "Assign failed: no selected item".to_string();
-            return;
-        };
-        if self.item_assign_visible_category_row_indices().is_empty() {
-            self.input_panel = Some(panel);
-            self.status = "No categories available".to_string();
-            return;
-        }
+        let panel = self.input_panel.take().expect("edit panel checked above");
+        let item_id = panel.item_id.expect("item id checked above");
 
         self.item_assign_return_target = Some(ItemAssignReturnTarget::EditPanel(panel));
         self.set_item_selection_by_id(item_id);
@@ -265,7 +246,12 @@ impl App {
             KeyCode::Esc => {
                 self.close_item_assign_session("Assign canceled");
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
+                let delta = if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
+                    1
+                } else {
+                    -1
+                };
                 let visible_len = self.item_assign_visible_category_row_indices().len();
                 if visible_len > 0 {
                     let current_visible_index =
@@ -273,36 +259,20 @@ impl App {
                     self.set_item_assign_category_visible_selection(next_index(
                         current_visible_index,
                         visible_len,
-                        1,
+                        delta,
                     ));
                     self.compute_assignment_preview(aglet);
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                let visible_len = self.item_assign_visible_category_row_indices().len();
-                if visible_len > 0 {
-                    let current_visible_index =
-                        self.item_assign_selected_category_row_index().unwrap_or(0);
-                    self.set_item_assign_category_visible_selection(next_index(
-                        current_visible_index,
-                        visible_len,
-                        -1,
-                    ));
+            KeyCode::Char('n' | '/') => {
+                // `n` starts a fresh name; `/` keeps any existing filter text
+                // so returning to search refines it.
+                self.mode = Mode::ItemAssignInput;
+                if code == KeyCode::Char('n') {
+                    self.clear_input();
+                    self.clamp_item_assign_category_index();
                     self.compute_assignment_preview(aglet);
                 }
-            }
-            KeyCode::Char('n') => {
-                self.mode = Mode::ItemAssignInput;
-                self.clear_input();
-                self.clamp_item_assign_category_index();
-                self.compute_assignment_preview(aglet);
-                self.status =
-                    "Type category name: Enter assign/create, Tab/\u{2193} to list, Esc back"
-                        .to_string();
-            }
-            KeyCode::Char('/') => {
-                // Keep any existing filter text so returning to search refines it.
-                self.mode = Mode::ItemAssignInput;
                 self.status =
                     "Type category name: Enter assign/create, Tab/\u{2193} to list, Esc back"
                         .to_string();
@@ -322,32 +292,25 @@ impl App {
                     return Ok(false);
                 };
 
+                let batch = batch_mode && action_item_ids.len() > 1;
                 if row.name.eq_ignore_ascii_case("Done") {
-                    if batch_mode && action_item_ids.len() > 1 {
-                        if let Err(err) = self.batch_toggle_selected_items_done(
-                            aglet,
-                            DoneToggleOrigin::ItemAssignPicker,
-                        ) {
-                            self.status = format!("Done toggle failed: {}", err);
-                        }
-                        return Ok(false);
-                    }
-                    if let Err(err) = self.begin_done_toggle_or_confirm(
-                        aglet,
-                        item_id,
-                        DoneToggleOrigin::ItemAssignPicker,
-                    ) {
+                    let origin = DoneToggleOrigin::ItemAssignPicker;
+                    let result = if batch {
+                        self.batch_toggle_selected_items_done(aglet, origin)
+                    } else {
+                        self.begin_done_toggle_or_confirm(aglet, item_id, origin)
+                    };
+                    if let Err(err) = result {
                         self.status = format!("Done toggle failed: {}", err);
                     }
                     return Ok(false);
                 }
 
-                if batch_mode && action_item_ids.len() > 1 {
+                if batch {
                     let (assigned_count, total_count) =
                         self.effective_action_assignment_counts(row.id);
                     let should_unassign = assigned_count == total_count;
-                    let mut changed = 0usize;
-                    let mut failed = 0usize;
+                    let (mut changed, mut failed) = (0usize, 0usize);
                     let mut first_error = None;
 
                     for action_item_id in &action_item_ids {
@@ -355,24 +318,17 @@ impl App {
                             aglet
                                 .unassign_item_manual(*action_item_id, row.id)
                                 .map(|_| ())
-                                .map_err(|err| err.to_string())
                         } else {
+                            let origin = Some("manual:tui.assign".to_string());
                             aglet
-                                .assign_item_manual(
-                                    *action_item_id,
-                                    row.id,
-                                    Some("manual:tui.assign".to_string()),
-                                )
+                                .assign_item_manual(*action_item_id, row.id, origin)
                                 .map(|_| ())
-                                .map_err(|err| err.to_string())
                         };
                         match result {
                             Ok(()) => changed += 1,
                             Err(err) => {
                                 failed += 1;
-                                if first_error.is_none() {
-                                    first_error = Some(err);
-                                }
+                                first_error.get_or_insert_with(|| err.to_string());
                             }
                         }
                     }
@@ -382,29 +338,18 @@ impl App {
                     if changed > 0 && failed == 0 {
                         self.item_assign_dirty = true;
                     }
-                    self.status = if failed == 0 {
-                        if should_unassign {
-                            format!("Removed category {} from {} items", row.name, changed)
-                        } else {
-                            format!("Applied category {} to {} items", row.name, changed)
-                        }
+                    let mut summary = if should_unassign {
+                        format!("Removed category {} from {changed} items", row.name)
                     } else {
-                        let mut summary = if should_unassign {
-                            format!(
-                                "Removed category {} from {} items (failed={failed})",
-                                row.name, changed
-                            )
-                        } else {
-                            format!(
-                                "Applied category {} to {} items (failed={failed})",
-                                row.name, changed
-                            )
-                        };
-                        if let Some(err) = first_error {
-                            summary.push_str(&format!(" first_error={err}"));
-                        }
-                        summary
+                        format!("Applied category {} to {changed} items", row.name)
                     };
+                    if failed > 0 {
+                        summary.push_str(&format!(" (failed={failed})"));
+                    }
+                    if let Some(err) = first_error {
+                        summary.push_str(&format!(" first_error={err}"));
+                    }
+                    self.status = summary;
                 } else if self.selected_item_has_assignment(row.id) {
                     // Capture old assignment for undo
                     let old_assignment = self
@@ -475,19 +420,30 @@ impl App {
                     }
                     return Ok(false);
                 }
-                if self.item_assign_dirty {
-                    self.close_item_assign_session(self.status.clone());
-                } else {
-                    self.handle_item_assign_category_key(KeyCode::Char(' ').into(), aglet)?;
-                    if self.mode == Mode::ItemAssignPicker {
-                        self.close_item_assign_session(self.status.clone());
-                    }
-                }
+                self.apply_and_close_item_assign(aglet, Self::handle_item_assign_category_key)?;
             }
             _ => {}
         }
 
         Ok(false)
+    }
+
+    /// Enter in the picker: close if something was already applied this
+    /// session; otherwise apply the row under the cursor (as Space), then
+    /// close unless that opened another mode.
+    fn apply_and_close_item_assign(
+        &mut self,
+        aglet: &Aglet<'_>,
+        apply: fn(&mut Self, KeyEvent, &Aglet<'_>) -> TuiResult<bool>,
+    ) -> TuiResult<()> {
+        if !self.item_assign_dirty {
+            apply(self, KeyCode::Char(' ').into(), aglet)?;
+            if self.mode != Mode::ItemAssignPicker {
+                return Ok(());
+            }
+        }
+        self.close_item_assign_session(self.status.clone());
+        Ok(())
     }
 
     /// Handle key input when the View/Section pane is active inside the assign panel.
@@ -516,198 +472,110 @@ impl App {
                 self.item_assign_preview = AssignmentPreview::default();
                 self.compute_assignment_preview(aglet);
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.item_assign_view_row_index =
-                    next_section_row(&self.view_assign_rows, self.item_assign_view_row_index, 1);
-                self.compute_assignment_preview(aglet);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.item_assign_view_row_index =
-                    next_section_row(&self.view_assign_rows, self.item_assign_view_row_index, -1);
-                self.compute_assignment_preview(aglet);
-            }
-            KeyCode::Char(' ') => {
-                let Some(row) = self
-                    .view_assign_rows
-                    .get(self.item_assign_view_row_index)
-                    .cloned()
-                else {
-                    return Ok(false);
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
+                let delta = if matches!(code, KeyCode::Down | KeyCode::Char('j')) {
+                    1
+                } else {
+                    -1
                 };
-                let ViewAssignRow::SectionRow {
+                self.item_assign_view_row_index = next_section_row(
+                    &self.view_assign_rows,
+                    self.item_assign_view_row_index,
+                    delta,
+                );
+                self.compute_assignment_preview(aglet);
+            }
+            // Space places the items in the selected section (or the view's
+            // unmatched slot); `r` removes them from the view.
+            KeyCode::Char(' ' | 'r') => {
+                let remove = code == KeyCode::Char('r');
+                let Some(ViewAssignRow::SectionRow {
                     view_idx,
                     section_idx,
                     ..
-                } = row
-                else {
-                    return Ok(false);
-                };
-                let Some(view) = self.views.get(view_idx).cloned() else {
-                    return Ok(false);
-                };
-                let to_section = section_idx.and_then(|si| view.sections.get(si)).cloned();
-                let action_ids = self.effective_action_item_ids();
-                if action_ids.is_empty() {
-                    return Ok(false);
-                }
-                let focused_item_id = match self
-                    .item_assign_anchor_id()
-                    .or_else(|| self.selected_item_id())
-                {
-                    Some(id) => id,
-                    None => return Ok(false),
-                };
-                let reference_date = jiff::Zoned::now().date();
-                let result = resolve_view(&view, &self.all_items, &self.categories, reference_date);
-
-                let mut changed = 0usize;
-                let mut first_error: Option<String> = None;
-
-                for item_id in &action_ids {
-                    let current_placement = Self::item_membership_in_view_result(*item_id, &result);
-
-                    let (res, did_change) = match current_placement {
-                        Some(Some(from_section_idx)) => match section_idx {
-                            Some(target_section_idx) if from_section_idx == target_section_idx => {
-                                (Ok(()), false)
-                            }
-                            Some(_) => {
-                                let from_sec =
-                                    view.sections.get(from_section_idx).cloned().unwrap();
-                                let to_sec = to_section.as_ref().unwrap();
-                                (
-                                    aglet
-                                        .move_item_between_sections(
-                                            *item_id, &view, &from_sec, to_sec,
-                                        )
-                                        .map(|_| ()),
-                                    true,
-                                )
-                            }
-                            None => {
-                                let from_sec =
-                                    view.sections.get(from_section_idx).cloned().unwrap();
-                                (
-                                    aglet
-                                        .remove_item_from_section(*item_id, &view, &from_sec)
-                                        .map(|_| ()),
-                                    true,
-                                )
-                            }
-                        },
-                        Some(None) => match section_idx {
-                            Some(_) => {
-                                let to_sec = to_section.as_ref().unwrap();
-                                (
-                                    aglet
-                                        .insert_item_in_section(*item_id, &view, to_sec)
-                                        .map(|_| ()),
-                                    true,
-                                )
-                            }
-                            None => (Ok(()), false),
-                        },
-                        None => match section_idx {
-                            Some(_) => {
-                                let to_sec = to_section.as_ref().unwrap();
-                                (
-                                    aglet
-                                        .insert_item_in_section(*item_id, &view, to_sec)
-                                        .map(|_| ()),
-                                    true,
-                                )
-                            }
-                            None => (
-                                aglet.insert_item_in_unmatched(*item_id, &view).map(|_| ()),
-                                true,
-                            ),
-                        },
-                    };
-
-                    match res {
-                        Ok(()) => {
-                            if did_change {
-                                changed += 1;
-                            }
-                        }
-                        Err(err) => {
-                            if first_error.is_none() {
-                                first_error = Some(err.to_string());
-                            }
-                        }
-                    }
-                }
-
-                self.refresh(aglet.store())?;
-                self.set_item_selection_by_id(focused_item_id);
-                self.view_assign_rows = build_view_assign_rows(&self.views);
-                self.item_assign_dirty = true;
-                self.compute_assignment_preview(aglet);
-
-                self.status = match first_error {
-                    None => format!("Moved {changed} item(s) to section"),
-                    Some(err) => format!("Partial move ({changed} ok): {err}"),
-                };
-            }
-            KeyCode::Char('r') => {
-                let Some(row) = self
+                }) = self
                     .view_assign_rows
                     .get(self.item_assign_view_row_index)
                     .cloned()
                 else {
                     return Ok(false);
                 };
-                let ViewAssignRow::SectionRow { view_idx, .. } = row else {
-                    return Ok(false);
-                };
                 let Some(view) = self.views.get(view_idx).cloned() else {
                     return Ok(false);
                 };
+                let to_section = section_idx.and_then(|si| view.sections.get(si));
                 let action_ids = self.effective_action_item_ids();
-                let focused_item_id = match self
+                if !remove && action_ids.is_empty() {
+                    return Ok(false);
+                }
+                let Some(focused_item_id) = self
                     .item_assign_anchor_id()
                     .or_else(|| self.selected_item_id())
-                {
-                    Some(id) => id,
-                    None => return Ok(false),
+                else {
+                    return Ok(false);
                 };
                 let reference_date = jiff::Zoned::now().date();
                 let result = resolve_view(&view, &self.all_items, &self.categories, reference_date);
+
                 let mut changed = 0usize;
                 let mut first_error: Option<String> = None;
-                for item_id in &action_ids {
-                    if Self::item_membership_in_view_result(*item_id, &result).is_none() {
-                        continue;
-                    }
-
-                    match aglet.remove_item_from_view(*item_id, &view) {
-                        Ok(_) => changed += 1,
-                        Err(err) => {
-                            if first_error.is_none() {
-                                first_error = Some(err.to_string());
-                            }
+                for &item_id in &action_ids {
+                    let placement = Self::item_membership_in_view_result(item_id, &result);
+                    // `None` when the item needs no change.
+                    let outcome = match (placement, section_idx) {
+                        (None, _) if remove => None,
+                        _ if remove => {
+                            Some(aglet.remove_item_from_view(item_id, &view).map(|_| ()))
                         }
+                        (Some(Some(from)), Some(to)) if from == to => None,
+                        (Some(Some(from)), Some(_)) => Some(
+                            aglet
+                                .move_item_between_sections(
+                                    item_id,
+                                    &view,
+                                    &view.sections[from],
+                                    to_section.unwrap(),
+                                )
+                                .map(|_| ()),
+                        ),
+                        (Some(Some(from)), None) => Some(
+                            aglet
+                                .remove_item_from_section(item_id, &view, &view.sections[from])
+                                .map(|_| ()),
+                        ),
+                        (Some(None), None) => None,
+                        (_, Some(_)) => Some(
+                            aglet
+                                .insert_item_in_section(item_id, &view, to_section.unwrap())
+                                .map(|_| ()),
+                        ),
+                        (None, None) => {
+                            Some(aglet.insert_item_in_unmatched(item_id, &view).map(|_| ()))
+                        }
+                    };
+                    match outcome {
+                        Some(Ok(())) => changed += 1,
+                        Some(Err(err)) => {
+                            first_error.get_or_insert_with(|| err.to_string());
+                        }
+                        None => {}
                     }
                 }
+
                 self.refresh(aglet.store())?;
                 self.set_item_selection_by_id(focused_item_id);
                 self.view_assign_rows = build_view_assign_rows(&self.views);
                 self.item_assign_dirty = true;
                 self.compute_assignment_preview(aglet);
-                self.status = match first_error {
-                    None => format!("Removed {changed} item(s) from view"),
-                    Some(err) => format!("Partial remove ({changed} ok): {err}"),
+                self.status = match (first_error, remove) {
+                    (None, false) => format!("Moved {changed} item(s) to section"),
+                    (None, true) => format!("Removed {changed} item(s) from view"),
+                    (Some(err), false) => format!("Partial move ({changed} ok): {err}"),
+                    (Some(err), true) => format!("Partial remove ({changed} ok): {err}"),
                 };
             }
             KeyCode::Enter => {
-                if self.item_assign_dirty {
-                    self.close_item_assign_session(self.status.clone());
-                } else {
-                    self.handle_item_assign_view_key(KeyCode::Char(' ').into(), aglet)?;
-                    if self.mode == Mode::ItemAssignPicker {
-                        self.close_item_assign_session(self.status.clone());
-                    }
-                }
+                self.apply_and_close_item_assign(aglet, Self::handle_item_assign_view_key)?;
             }
             KeyCode::Esc => {
                 self.close_item_assign_session("Assign canceled");
