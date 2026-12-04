@@ -19,14 +19,6 @@ pub(crate) fn cycle_value<T: Copy + PartialEq>(all: &[T], current: T, forward: b
     all[next_index(index, all.len(), if forward { 1 } else { -1 })]
 }
 
-/// The literal mode at `index` in `LITERAL_MODES`; out of range means `AutoApply`.
-pub(crate) fn literal_mode_from_index(index: usize) -> LiteralClassificationMode {
-    LITERAL_MODES
-        .get(index)
-        .copied()
-        .unwrap_or(LiteralClassificationMode::AutoApply)
-}
-
 pub(crate) fn literal_mode_label(mode: LiteralClassificationMode) -> &'static str {
     match mode {
         LiteralClassificationMode::Off => "Off",

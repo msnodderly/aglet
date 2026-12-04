@@ -516,8 +516,7 @@ impl App {
 
     fn close_category_manager_with_status(&mut self, status: &str) {
         self.mode = Mode::Normal;
-        self.close_category_manager_session();
-        self.workflow_setup_open = false;
+        self.category_manager = None;
         self.settings.workflow_role_picker = None;
         self.clear_input();
         self.status = status.to_string();
@@ -1301,25 +1300,6 @@ impl App {
         Ok(true)
     }
 
-    fn handle_workflow_setup_key(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<()> {
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('w') => {
-                self.workflow_setup_open = false;
-                self.settings.workflow_role_picker = None;
-                self.status = "Workflow setup closed".to_string();
-            }
-            KeyCode::Down | KeyCode::Char('j') => self.workflow_setup_focus = 1,
-            KeyCode::Up | KeyCode::Char('k') => self.workflow_setup_focus = 0,
-            KeyCode::Char('x') => self.clear_workflow_role(aglet, self.workflow_setup_focus)?,
-            KeyCode::Enter => self.open_workflow_role_picker_with_origin(
-                self.workflow_setup_focus,
-                WorkflowRolePickerOrigin::CategoryManager,
-            ),
-            _ => {}
-        }
-        Ok(())
-    }
-
     pub(crate) fn workflow_role_picker_row_indices(&self) -> Vec<usize> {
         self.category_rows
             .iter()
@@ -1433,33 +1413,6 @@ impl App {
         Ok(())
     }
 
-    fn handle_classification_mode_picker_key(
-        &mut self,
-        key: KeyEvent,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<()> {
-        let focus = self.settings.classification_mode_picker_focus;
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('m') => {
-                self.settings.classification_mode_picker_open = false;
-                self.status = "Classification mode picker closed".to_string();
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.settings.classification_mode_picker_focus = next_index_clamped(focus, 3, 1);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.settings.classification_mode_picker_focus = next_index_clamped(focus, 3, -1);
-            }
-            KeyCode::Enter => {
-                let mode = modes::classification::literal_mode_from_index(focus);
-                self.apply_category_manager_classification_mode(aglet, mode)?;
-                self.settings.classification_mode_picker_open = false;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
     pub(crate) fn handle_category_manager_key(
         &mut self,
         key: KeyEvent,
@@ -1474,16 +1427,8 @@ impl App {
             self.handle_category_manager_discard_confirm_key(key, aglet)?;
             return Ok(false);
         }
-        if self.settings.classification_mode_picker_open {
-            self.handle_classification_mode_picker_key(key, aglet)?;
-            return Ok(false);
-        }
         if self.settings.workflow_role_picker.is_some() {
             self.handle_workflow_role_picker_key(key, aglet)?;
-            return Ok(false);
-        }
-        if self.workflow_setup_open {
-            self.handle_workflow_setup_key(key, aglet)?;
             return Ok(false);
         }
         if let Some(edit) = self.category_manager_condition_edit().cloned() {
@@ -1672,35 +1617,6 @@ impl App {
             _ => {}
         }
         Ok(false)
-    }
-
-    fn apply_category_manager_classification_mode(
-        &mut self,
-        aglet: &Aglet<'_>,
-        mode: LiteralClassificationMode,
-    ) -> TuiResult<()> {
-        let mut config = self.classification.ui.config.clone();
-        config.literal_mode = mode;
-        config.sync_enabled_flag();
-        let selected_category_id = self.selected_category_id();
-        let manager_focus = self.category_manager_focus();
-        let details_focus = self.category_manager_details_focus();
-        let mode_label = modes::classification::literal_mode_label(config.literal_mode);
-
-        aglet.store().set_classification_config(&config)?;
-        self.refresh(aglet.store())?;
-        self.mode = Mode::CategoryManager;
-        if let Some(category_id) = selected_category_id {
-            self.set_category_selection_by_id(category_id);
-        }
-        if let Some(focus) = manager_focus {
-            self.set_category_manager_focus(focus);
-        }
-        if let Some(focus) = details_focus {
-            self.set_category_manager_details_focus(focus);
-        }
-        self.status = format!("Literal classification: {mode_label}");
-        Ok(())
     }
 
     /// Toggles one of the selected category's boolean config flags.

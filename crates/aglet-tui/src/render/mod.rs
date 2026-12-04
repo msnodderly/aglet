@@ -54,48 +54,26 @@ fn clip_text_for_row(
         return ("…".to_string(), 0);
     }
     if !around_cursor {
-        let keep = width.saturating_sub(1);
-        let prefix: String = chars.iter().take(keep).collect();
-        return (format!("{prefix}…"), cursor.min(keep.saturating_sub(1)));
+        let prefix: String = chars[..width - 1].iter().collect();
+        return (format!("{prefix}…"), cursor.min(width - 2));
     }
 
-    let mut left = cursor
-        .saturating_sub(width / 2)
-        .min(len.saturating_sub(width));
-    let mut right = (left + width).min(len);
-    if cursor >= right {
-        right = (cursor + 1).min(len);
-        left = right.saturating_sub(width);
-    }
-
+    // Window of `width` chars roughly centered on the cursor; ellipses take
+    // a column each, and the inner text shifts to keep the cursor visible.
+    let left = cursor.saturating_sub(width / 2).min(len - width);
     let left_ellipsis = left > 0;
-    let right_ellipsis = right < len;
-    let mut inner_width = width;
-    if left_ellipsis {
-        inner_width = inner_width.saturating_sub(1);
-    }
-    if right_ellipsis {
-        inner_width = inner_width.saturating_sub(1);
-    }
-
-    let mut inner_left = left.min(len.saturating_sub(inner_width));
-    if cursor < inner_left {
-        inner_left = cursor;
-    }
-    if cursor >= inner_left.saturating_add(inner_width) {
-        inner_left = cursor.saturating_add(1).saturating_sub(inner_width);
-    }
+    let right_ellipsis = left + width < len;
+    let inner_width = width - usize::from(left_ellipsis) - usize::from(right_ellipsis);
+    let inner_left = left
+        .min(len - inner_width)
+        .min(cursor)
+        .max((cursor + 1).saturating_sub(inner_width));
     let inner_right = (inner_left + inner_width).min(len);
 
-    let mut out = String::new();
-    if left_ellipsis {
-        out.push('…');
-    }
-    out.extend(chars[inner_left..inner_right].iter());
-    if right_ellipsis {
-        out.push('…');
-    }
-    let cursor_visible = (if left_ellipsis { 1 } else { 0 })
+    let ellipsis = |shown: bool| if shown { "…" } else { "" };
+    let inner: String = chars[inner_left..inner_right].iter().collect();
+    let out = [ellipsis(left_ellipsis), &inner, ellipsis(right_ellipsis)].concat();
+    let cursor_visible = usize::from(left_ellipsis)
         + cursor
             .saturating_sub(inner_left)
             .min(inner_width.saturating_sub(1));
@@ -112,19 +90,10 @@ fn inline_edit_spans<'a>(
     prefix_style: Style,
     text_style: Style,
 ) -> Vec<Span<'a>> {
-    let chars: Vec<char> = text.chars().collect();
-    let pos = cursor_pos.min(chars.len());
-    let before: String = chars[..pos].iter().collect();
-    let cursor_char: String = if pos < chars.len() {
-        chars[pos].to_string()
-    } else {
-        " ".to_string()
-    };
-    let after: String = if pos < chars.len() {
-        chars[pos + 1..].iter().collect()
-    } else {
-        String::new()
-    };
+    let mut chars = text.chars();
+    let before: String = chars.by_ref().take(cursor_pos).collect();
+    let cursor_char = chars.next().unwrap_or(' ').to_string();
+    let after: String = chars.collect();
     let cursor_style = Style::default()
         .fg(Color::Black)
         .bg(Color::White)
@@ -153,6 +122,8 @@ impl App {
         state
     }
 
+    /// Keeps `preferred_offset` while the selected row stays visible in a
+    /// bordered list/table; otherwise scrolls to the selection.
     fn stable_table_offset(
         area: Rect,
         selected_row: Option<usize>,
@@ -162,7 +133,7 @@ impl App {
         if item_count == 0 {
             return 0;
         }
-        let clamped_preferred = preferred_offset.min(item_count.saturating_sub(1));
+        let clamped_preferred = preferred_offset.min(item_count - 1);
         let Some(selected_row) = selected_row else {
             return clamped_preferred;
         };
@@ -170,38 +141,10 @@ impl App {
         if viewport_rows == 0 {
             return 0;
         }
-        let selected_visible = selected_row >= clamped_preferred
-            && selected_row < clamped_preferred.saturating_add(viewport_rows);
-        if selected_visible {
+        if (clamped_preferred..clamped_preferred + viewport_rows).contains(&selected_row) {
             clamped_preferred
         } else {
             list_scroll_for_selected_line(area, Some(selected_row)) as usize
-        }
-    }
-
-    fn stable_list_offset(
-        area: Rect,
-        selected_line: Option<usize>,
-        preferred_offset: usize,
-        item_count: usize,
-    ) -> usize {
-        if item_count == 0 {
-            return 0;
-        }
-        let clamped_preferred = preferred_offset.min(item_count.saturating_sub(1));
-        let Some(selected_line) = selected_line else {
-            return clamped_preferred;
-        };
-        let viewport_rows = area.height.saturating_sub(2) as usize;
-        if viewport_rows == 0 {
-            return 0;
-        }
-        let selected_visible = selected_line >= clamped_preferred
-            && selected_line < clamped_preferred.saturating_add(viewport_rows);
-        if selected_visible {
-            clamped_preferred
-        } else {
-            list_scroll_for_selected_line(area, Some(selected_line)) as usize
         }
     }
 
@@ -227,36 +170,20 @@ impl App {
         ) || self.mode == Mode::InputPanel
             && self.name_input_context == Some(NameInputContext::CategoryCreate));
 
-        let layout = if show_search_bar {
-            Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Length(1),
-                    Constraint::Min(1),
-                    Constraint::Length(FOOTER_HEIGHT),
-                ])
-                .split(frame.area())
-        } else {
-            Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Min(1),
-                    Constraint::Length(FOOTER_HEIGHT),
-                ])
-                .split(frame.area())
-        };
+        // Header, optional search bar, main area, footer.
+        let mut constraints = vec![Constraint::Length(1)];
+        if show_search_bar {
+            constraints.push(Constraint::Length(1));
+        }
+        constraints.extend([Constraint::Min(1), Constraint::Length(FOOTER_HEIGHT)]);
+        let layout = Layout::vertical(constraints).split(frame.area());
+        let (main_area, footer_area) = (layout[layout.len() - 2], layout[layout.len() - 1]);
 
         let header = self.render_header();
         frame.render_widget(header, layout[0]);
-
-        let (main_area, footer_area) = if show_search_bar {
+        if show_search_bar {
             self.render_search_bar(frame, layout[1]);
-            (layout[2], layout[3])
-        } else {
-            (layout[1], layout[2])
-        };
+        }
 
         // Auto-scroll the board so the focused slot is visible.
         let board_viewport_height = if self.show_preview {

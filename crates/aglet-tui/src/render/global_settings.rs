@@ -256,7 +256,7 @@ impl App {
         let selected_row =
             (!row_indices.is_empty()).then(|| picker.row_index.min(row_indices.len() - 1));
         let mut state = ListState::default().with_selected(selected_row);
-        let stable_offset = Self::stable_list_offset(
+        let stable_offset = Self::stable_table_offset(
             list_area,
             selected_row,
             picker.scroll_offset.get(),

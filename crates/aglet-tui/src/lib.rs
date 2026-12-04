@@ -108,62 +108,41 @@ impl TerminalSession {
 
     fn enter() -> TuiResult<Self> {
         enable_raw_mode()?;
-
         let mut stdout = io::stdout();
-        if let Err(err) = execute!(stdout, EnterAlternateScreen) {
+        execute!(stdout, EnterAlternateScreen).inspect_err(|_| {
             let _ = disable_raw_mode();
-            return Err(err.into());
-        }
+        })?;
         Self::try_apply_preferred_cursor_style(&mut stdout);
-
-        let backend = CrosstermBackend::new(stdout);
-        let terminal = match Terminal::new(backend) {
-            Ok(terminal) => terminal,
-            Err(err) => {
-                let _ = execute!(io::stdout(), LeaveAlternateScreen);
-                let _ = disable_raw_mode();
-                return Err(err.into());
-            }
-        };
-
+        let terminal = Terminal::new(CrosstermBackend::new(stdout)).inspect_err(|_| {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+            let _ = disable_raw_mode();
+        })?;
         Ok(Self {
             terminal,
             active: true,
         })
     }
 
-    fn terminal_mut(&mut self) -> &mut TuiTerminal {
-        &mut self.terminal
-    }
-
+    /// Restores the terminal once; every step runs even if an earlier one
+    /// fails, and the first failure is returned.
     fn exit(&mut self) -> TuiResult<()> {
-        if !self.active {
+        if !std::mem::replace(&mut self.active, false) {
             return Ok(());
         }
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            SetCursorStyle::DefaultUserShape
-        );
-        disable_raw_mode()?;
-        execute!(self.terminal.backend_mut(), LeaveAlternateScreen)?;
-        self.terminal.show_cursor()?;
-        self.active = false;
-        Ok(())
+        let backend = self.terminal.backend_mut();
+        let _ = execute!(backend, SetCursorStyle::DefaultUserShape);
+        let raw = disable_raw_mode();
+        let leave = execute!(backend, LeaveAlternateScreen);
+        let cursor = self.terminal.show_cursor();
+        raw?;
+        leave?;
+        Ok(cursor?)
     }
 }
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            SetCursorStyle::DefaultUserShape
-        );
-        let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
-        let _ = self.terminal.show_cursor();
+        let _ = self.exit();
     }
 }
 
@@ -175,14 +154,9 @@ pub fn run_with_options(db_path: &Path, debug: bool) -> TuiResult<()> {
     let store = Store::open(db_path)?;
     let classifier = SubstringClassifier;
     let aglet = Aglet::with_debug(&store, &classifier, debug);
-
-    let mut terminal = TerminalSession::enter()?;
-
-    let mut app = App::default();
-    let result = app.run(terminal.terminal_mut(), &aglet);
-
-    terminal.exit()?;
-
+    let mut session = TerminalSession::enter()?;
+    let result = App::default().run(&mut session.terminal, &aglet);
+    session.exit()?;
     result
 }
 
@@ -210,132 +184,66 @@ enum Mode {
     BoardAddColumnPicker,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum AutoRefreshInterval {
-    Off,
-    OneSecond,
-    FiveSeconds,
+/// A cycling settings enum. `label` is both the display text and the value
+/// persisted in `app_settings`; `from_label` parses it back.
+macro_rules! setting_enum {
+    ($name:ident { $($variant:ident => $label:literal,)+ }) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum $name {
+            $($variant,)+
+        }
+
+        impl $name {
+            const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            fn step(self, delta: usize) -> Self {
+                let index = Self::ALL.iter().position(|v| *v == self).unwrap_or(0);
+                Self::ALL[(index + delta) % Self::ALL.len()]
+            }
+
+            fn next(self) -> Self {
+                self.step(1)
+            }
+
+            fn prev(self) -> Self {
+                self.step(Self::ALL.len() - 1)
+            }
+
+            fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                }
+            }
+
+            fn from_label(value: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.label() == value)
+            }
+        }
+    };
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum SearchMode {
-    Substring,
-    Fuzzy,
-}
+setting_enum!(AutoRefreshInterval {
+    Off => "off",
+    OneSecond => "1s",
+    FiveSeconds => "5s",
+});
 
-impl SearchMode {
-    fn next(self) -> Self {
-        match self {
-            Self::Substring => Self::Fuzzy,
-            Self::Fuzzy => Self::Substring,
-        }
-    }
+setting_enum!(SearchMode {
+    Substring => "substring",
+    Fuzzy => "fuzzy",
+});
 
-    fn prev(self) -> Self {
-        self.next()
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Substring => "substring",
-            Self::Fuzzy => "fuzzy",
-        }
-    }
-
-    fn persisted_value(self) -> &'static str {
-        self.label()
-    }
-
-    fn from_persisted_value(value: &str) -> Option<Self> {
-        match value {
-            "substring" => Some(Self::Substring),
-            "fuzzy" => Some(Self::Fuzzy),
-            _ => None,
-        }
-    }
-}
+setting_enum!(SectionBorderMode {
+    Full => "full",
+    Compact => "compact",
+});
 
 impl AutoRefreshInterval {
-    fn next(self) -> Self {
-        match self {
-            Self::Off => Self::OneSecond,
-            Self::OneSecond => Self::FiveSeconds,
-            Self::FiveSeconds => Self::Off,
-        }
-    }
-
-    fn prev(self) -> Self {
-        match self {
-            Self::Off => Self::FiveSeconds,
-            Self::OneSecond => Self::Off,
-            Self::FiveSeconds => Self::OneSecond,
-        }
-    }
-
     fn as_duration(self) -> Option<Duration> {
         match self {
             Self::Off => None,
             Self::OneSecond => Some(Duration::from_secs(1)),
             Self::FiveSeconds => Some(Duration::from_secs(5)),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::OneSecond => "1s",
-            Self::FiveSeconds => "5s",
-        }
-    }
-
-    fn persisted_value(self) -> &'static str {
-        self.label()
-    }
-
-    fn from_persisted_value(value: &str) -> Option<Self> {
-        match value {
-            "off" => Some(Self::Off),
-            "1s" => Some(Self::OneSecond),
-            "5s" => Some(Self::FiveSeconds),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum SectionBorderMode {
-    Full,
-    Compact,
-}
-
-impl SectionBorderMode {
-    fn next(self) -> Self {
-        match self {
-            Self::Full => Self::Compact,
-            Self::Compact => Self::Full,
-        }
-    }
-
-    fn prev(self) -> Self {
-        self.next()
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::Compact => "compact",
-        }
-    }
-
-    fn persisted_value(self) -> &'static str {
-        self.label()
-    }
-
-    fn from_persisted_value(value: &str) -> Option<Self> {
-        match value {
-            "full" => Some(Self::Full),
-            "compact" => Some(Self::Compact),
-            _ => None,
         }
     }
 }
@@ -361,26 +269,16 @@ fn truncate_str(s: &str, max_len: usize) -> String {
     }
 }
 
+#[derive(Default)]
 struct SettingsUiState {
     workflow_role_picker: Option<WorkflowRolePickerState>,
     ollama_model_picker: Option<OllamaModelPickerState>,
+    /// Never set; still read by the footer.
     classification_mode_picker_open: bool,
-    classification_mode_picker_focus: usize,
     global_settings: Option<GlobalSettingsState>,
 }
 
-impl Default for SettingsUiState {
-    fn default() -> Self {
-        Self {
-            workflow_role_picker: None,
-            ollama_model_picker: None,
-            classification_mode_picker_open: false,
-            classification_mode_picker_focus: 1,
-            global_settings: None,
-        }
-    }
-}
-
+#[derive(Default)]
 struct ClassificationAppState {
     ui: ClassificationUiState,
     suggestion_review: Option<SuggestionReviewState>,
@@ -390,18 +288,6 @@ struct ClassificationAppState {
     /// reports the failure; later saves drop the parenthetical (the durable
     /// signal lives in Global Settings next to the provider row).
     reported_missing_key_warnings: HashSet<String>,
-}
-
-impl Default for ClassificationAppState {
-    fn default() -> Self {
-        Self {
-            ui: ClassificationUiState::default(),
-            suggestion_review: None,
-            worker: async_classify::ClassificationWorker::spawn(),
-            in_flight_classifications: HashSet::new(),
-            reported_missing_key_warnings: HashSet::new(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,13 +329,12 @@ struct App {
     category_rows: Vec<CategoryListRow>,
     category_index: usize,
     workflow_config: WorkflowConfig,
+    /// Never set; still read by the footer.
     workflow_setup_open: bool,
-    workflow_setup_focus: usize,
     settings: SettingsUiState,
     category_manager: Option<CategoryManagerState>,
     category_suggest: Option<CategorySuggestState>,
     category_direct_edit: Option<CategoryDirectEditState>,
-    category_direct_edit_create_confirm: Option<String>,
     category_column_picker: Option<CategoryColumnPickerState>,
     board_add_column: Option<BoardAddColumnState>,
     item_assign_category_index: usize,
@@ -531,12 +416,10 @@ impl Default for App {
             category_index: 0,
             workflow_config: WorkflowConfig::default(),
             workflow_setup_open: false,
-            workflow_setup_focus: 0,
             settings: SettingsUiState::default(),
             category_manager: None,
             category_suggest: None,
             category_direct_edit: None,
-            category_direct_edit_create_confirm: None,
             category_column_picker: None,
             board_add_column: None,
             item_assign_category_index: 0,
