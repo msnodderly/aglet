@@ -42,66 +42,66 @@ pub(crate) enum CategoryManagerDetailsFocus {
 }
 
 impl CategoryManagerDetailsFocus {
-    pub(crate) fn next(self, is_numeric: bool, integer_mode: bool) -> Self {
+    /// Details fields of a tag category in display order, grouped into the
+    /// sections that Tab/Shift-Tab jump between.
+    pub(crate) const TAG_SECTIONS: &'static [&'static [Self]] = &[
+        &[
+            Self::Exclusive,
+            Self::AutoMatch,
+            Self::SemanticMatch,
+            Self::MatchCategoryName,
+            Self::Actionable,
+        ],
+        &[Self::AlsoMatch],
+        &[Self::Conditions],
+        &[Self::Actions],
+        &[Self::Note],
+    ];
+    /// Same for a numeric category.
+    pub(crate) const NUMERIC_SECTIONS: &'static [&'static [Self]] = &[
+        &[
+            Self::Integer,
+            Self::DecimalPlaces,
+            Self::CurrencySymbol,
+            Self::ThousandsSeparator,
+        ],
+        &[Self::Note],
+    ];
+
+    pub(crate) fn sections(is_numeric: bool) -> &'static [&'static [Self]] {
         if is_numeric {
-            match self {
-                Self::Integer => {
-                    if integer_mode {
-                        Self::CurrencySymbol
-                    } else {
-                        Self::DecimalPlaces
-                    }
-                }
-                Self::DecimalPlaces => Self::CurrencySymbol,
-                Self::CurrencySymbol => Self::ThousandsSeparator,
-                Self::ThousandsSeparator => Self::Note,
-                Self::Note => Self::Integer,
-                _ => Self::Integer,
-            }
+            Self::NUMERIC_SECTIONS
         } else {
-            match self {
-                Self::Exclusive => Self::AutoMatch,
-                Self::AutoMatch => Self::SemanticMatch,
-                Self::SemanticMatch => Self::MatchCategoryName,
-                Self::MatchCategoryName => Self::Actionable,
-                Self::Actionable => Self::AlsoMatch,
-                Self::AlsoMatch => Self::Conditions,
-                Self::Conditions => Self::Actions,
-                Self::Actions => Self::Note,
-                Self::Note => Self::Exclusive,
-                _ => Self::Exclusive,
-            }
+            Self::TAG_SECTIONS
         }
     }
 
+    pub(crate) fn next(self, is_numeric: bool, integer_mode: bool) -> Self {
+        self.step(true, is_numeric, integer_mode)
+    }
+
     pub(crate) fn prev(self, is_numeric: bool, integer_mode: bool) -> Self {
-        if is_numeric {
-            match self {
-                Self::Integer => Self::Note,
-                Self::DecimalPlaces => Self::Integer,
-                Self::CurrencySymbol => {
-                    if integer_mode {
-                        Self::Integer
-                    } else {
-                        Self::DecimalPlaces
-                    }
-                }
-                Self::ThousandsSeparator => Self::CurrencySymbol,
-                Self::Note => Self::ThousandsSeparator,
-                _ => Self::Integer,
-            }
-        } else {
-            match self {
-                Self::Exclusive => Self::Note,
-                Self::AutoMatch => Self::Exclusive,
-                Self::SemanticMatch => Self::AutoMatch,
-                Self::MatchCategoryName => Self::SemanticMatch,
-                Self::Actionable => Self::MatchCategoryName,
-                Self::AlsoMatch => Self::Actionable,
-                Self::Conditions => Self::AlsoMatch,
-                Self::Actions => Self::Conditions,
-                Self::Note => Self::Actions,
-                _ => Self::Actionable,
+        self.step(false, is_numeric, integer_mode)
+    }
+
+    /// Field-by-field movement (j/k), wrapping. DecimalPlaces is skipped in
+    /// integer mode.
+    fn step(self, forward: bool, is_numeric: bool, integer_mode: bool) -> Self {
+        let order: Vec<Self> = Self::sections(is_numeric).concat();
+        let Some(mut pos) = order.iter().position(|field| *field == self) else {
+            return match (forward, is_numeric) {
+                (false, false) => Self::Actionable,
+                _ => order[0],
+            };
+        };
+        loop {
+            pos = if forward {
+                (pos + 1) % order.len()
+            } else {
+                (pos + order.len() - 1) % order.len()
+            };
+            if !(integer_mode && order[pos] == Self::DecimalPlaces) {
+                return order[pos];
             }
         }
     }
