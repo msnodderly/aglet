@@ -1,6 +1,6 @@
 use jiff::civil::{Date, DateTime};
 use jiff::Span;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
@@ -173,19 +173,11 @@ pub fn display_category_ids(item: &Item, categories: &[Category]) -> Vec<Categor
         categories.iter().map(|c| (c.id, c.parent)).collect();
     let name_by_id: HashMap<CategoryId, &str> =
         categories.iter().map(|c| (c.id, c.name.as_str())).collect();
-    let depth_of = |mut id: CategoryId| -> usize {
-        let mut depth = 0usize;
-        // Hop guard against malformed parent cycles.
-        for _ in 0..64 {
-            match parent_by_id.get(&id).copied().flatten() {
-                Some(parent) => {
-                    depth += 1;
-                    id = parent;
-                }
-                None => break,
-            }
-        }
-        depth
+    let depth_of = |id: CategoryId| {
+        std::iter::successors(Some(id), |id| parent_by_id.get(id).copied().flatten())
+            .skip(1)
+            .take(64) // Hop guard against malformed parent cycles.
+            .count()
     };
 
     let mut ids: Vec<CategoryId> = item
@@ -196,14 +188,9 @@ pub fn display_category_ids(item: &Item, categories: &[Category]) -> Vec<Categor
         })
         .map(|(category_id, _)| *category_id)
         .collect();
-    ids.sort_by(|a, b| {
-        depth_of(*b).cmp(&depth_of(*a)).then_with(|| {
-            let a_name = name_by_id.get(a).copied().unwrap_or("");
-            let b_name = name_by_id.get(b).copied().unwrap_or("");
-            a_name
-                .to_ascii_lowercase()
-                .cmp(&b_name.to_ascii_lowercase())
-        })
+    ids.sort_by_key(|id| {
+        let name = name_by_id.get(id).copied().unwrap_or("");
+        (Reverse(depth_of(*id)), name.to_ascii_lowercase())
     });
     ids
 }
@@ -250,8 +237,7 @@ pub fn section_column_cell(
                 .iter()
                 .find(|category| category.id == column.heading);
             let is_numeric = heading_category
-                .map(|category| category.value_kind == crate::model::CategoryValueKind::Numeric)
-                .unwrap_or(false);
+                .is_some_and(|category| category.value_kind == CategoryValueKind::Numeric);
             if is_numeric {
                 let value = item
                     .assignments

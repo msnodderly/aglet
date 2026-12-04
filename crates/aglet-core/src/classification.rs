@@ -301,10 +301,7 @@ pub struct ClassificationRequest {
     pub text: String,
     pub note: Option<String>,
     pub when_date: Option<DateTime>,
-    pub manual_category_ids: Vec<CategoryId>,
     pub current_category_ids: Vec<CategoryId>,
-    pub visible_view_name: Option<String>,
-    pub visible_section_title: Option<String>,
     pub numeric_values: Vec<(CategoryId, Decimal)>,
     pub literal_candidate_categories: Vec<CategoryDescriptor>,
     pub semantic_candidate_categories: Vec<CategoryDescriptor>,
@@ -428,9 +425,6 @@ impl ClassificationSuggestion {
 pub trait ClassificationProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult>;
-    fn is_cheap(&self) -> bool {
-        false
-    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -658,10 +652,6 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
         PROVIDER_ID_IMPLICIT_STRING
     }
 
-    fn is_cheap(&self) -> bool {
-        true
-    }
-
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
         let match_text = request.match_text();
         let mut out = Vec::new();
@@ -722,10 +712,6 @@ pub struct WhenParserProvider {
 impl ClassificationProvider for WhenParserProvider {
     fn id(&self) -> &'static str {
         PROVIDER_ID_WHEN_PARSER
-    }
-
-    fn is_cheap(&self) -> bool {
-        true
     }
 
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
@@ -1169,13 +1155,6 @@ impl<'a> ClassificationService<'a> {
 
     fn build_request(&self, item: &Item) -> Result<ClassificationRequest> {
         let categories = self.store.get_hierarchy()?;
-        let manual_category_ids = item
-            .assignments
-            .iter()
-            .filter_map(|(category_id, assignment)| {
-                (assignment.source() == AssignmentSource::Manual).then_some(*category_id)
-            })
-            .collect();
         let current_category_ids = item.assignments.keys().copied().collect();
         let numeric_values = item
             .assignments
@@ -1226,10 +1205,7 @@ impl<'a> ClassificationService<'a> {
             text: item.text.clone(),
             note: item.note.clone(),
             when_date: item.when_date,
-            manual_category_ids,
             current_category_ids,
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values,
             literal_candidate_categories,
             semantic_candidate_categories,
@@ -1384,10 +1360,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![category_a.clone(), category_b.clone()],
@@ -1445,10 +1418,7 @@ mod tests {
             text: "fix crash on startup".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![
@@ -1493,10 +1463,7 @@ mod tests {
             text: "Refine TUI assignment UX".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: vec![high.id],
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![high.clone()],
@@ -1540,10 +1507,7 @@ mod tests {
             text: "Investigate caching".to_string(),
             note: Some(long_note),
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: vec![child.id],
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![parent.clone(), child.clone()],
@@ -1621,10 +1585,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![CategoryDescriptor {
@@ -1680,10 +1641,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: Some("Need a hotel near the conference".to_string()),
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![travel.clone()],
@@ -1737,10 +1695,7 @@ mod tests {
             text: "Book flights".to_string(),
             note: None,
             when_date: None,
-            manual_category_ids: Vec::new(),
             current_category_ids: Vec::new(),
-            visible_view_name: None,
-            visible_section_title: None,
             numeric_values: Vec::new(),
             literal_candidate_categories: Vec::new(),
             semantic_candidate_categories: vec![CategoryDescriptor {

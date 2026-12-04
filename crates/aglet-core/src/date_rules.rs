@@ -92,10 +92,10 @@ pub fn parse_date_value_expr(input: &str) -> Result<DateValueExpr, String> {
 }
 
 pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> String {
+    let source = render_date_source(source);
     match matcher {
         DateMatcher::Compare { op, value } => format!(
-            "{} {} {}",
-            render_date_source(source),
+            "{source} {} {}",
             render_compare_op(*op),
             render_date_value_expr(value)
         ),
@@ -103,21 +103,16 @@ pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> Strin
             (DateValueExpr::TimeToday(time), DateValueExpr::Today)
                 if *time == default_afternoon_start() =>
             {
-                format!("{} this afternoon", render_date_source(source))
+                format!("{source} this afternoon")
             }
-            (DateValueExpr::TimeToday(time), DateValueExpr::Today) => format!(
-                "{} today, after {}",
-                render_date_source(source),
-                render_time(*time)
-            ),
-            (DateValueExpr::Today, DateValueExpr::TimeToday(time)) => format!(
-                "{} today, before {}",
-                render_date_source(source),
-                render_time(*time)
-            ),
+            (DateValueExpr::TimeToday(time), DateValueExpr::Today) => {
+                format!("{source} today, after {}", render_time(*time))
+            }
+            (DateValueExpr::Today, DateValueExpr::TimeToday(time)) => {
+                format!("{source} today, before {}", render_time(*time))
+            }
             _ => format!(
-                "{} from {} through {}",
-                render_date_source(source),
+                "{source} from {} through {}",
                 render_date_value_expr(from),
                 render_date_value_expr(through)
             ),
