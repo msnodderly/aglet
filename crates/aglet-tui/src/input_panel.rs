@@ -8,14 +8,10 @@ use rust_decimal::Decimal;
 use crate::text_buffer::TextBuffer;
 use crate::SuggestionDecision;
 
-fn is_ctrl_s_event(key: KeyEvent) -> bool {
-    matches!(key.code, KeyCode::Char('s') | KeyCode::Char('S'))
-        && key.modifiers.contains(KeyModifiers::CONTROL)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum InputPanelKind {
     /// New item in the current section context.
+    #[default]
     AddItem,
     /// Edit an existing item.
     EditItem,
@@ -29,8 +25,16 @@ pub(crate) enum InputPanelKind {
     CategoryCreate,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+impl InputPanelKind {
+    /// Add/Edit Item: the full editors with When, Note, and Categories fields.
+    pub(crate) fn is_item_editor(self) -> bool {
+        matches!(self, Self::AddItem | Self::EditItem)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum InputPanelFocus {
+    #[default]
     Text,
     When,
     Note,
@@ -63,7 +67,7 @@ pub(crate) enum InputPanelAction {
 }
 
 /// Unified input panel for add-item, edit-item, and name-input flows.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct InputPanel {
     pub(crate) kind: InputPanelKind,
     pub(crate) text: TextBuffer,
@@ -113,37 +117,27 @@ pub(crate) struct InputPanel {
 }
 
 impl InputPanel {
+    /// A single-field panel (`kind`) prefilled with `value`, labelled by `label`.
+    fn single_field(kind: InputPanelKind, value: &str, label: &str) -> Self {
+        Self {
+            kind,
+            text: TextBuffer::new(value.to_string()),
+            preview_context: label.to_string(),
+            original_text: value.to_string(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn new_add_item(
         section_title: &str,
         on_insert_assign: &HashSet<CategoryId>,
         auto_assign_names: &[String],
     ) -> Self {
         Self {
-            kind: InputPanelKind::AddItem,
-            text: TextBuffer::empty(),
-            note: TextBuffer::empty(),
             categories: on_insert_assign.clone(),
-            focus: InputPanelFocus::Text,
-            item_id: None,
             preview_context: format_section_context(section_title, auto_assign_names),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
-            numeric_buffers: HashMap::new(),
-            numeric_originals: HashMap::new(),
-            parent_id: None,
-            parent_label: String::new(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::empty(),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text: String::new(),
-            original_note: String::new(),
             original_categories: on_insert_assign.clone(),
-            original_when: String::new(),
+            ..Self::default()
         }
     }
 
@@ -156,179 +150,53 @@ impl InputPanel {
         numeric_buffers: HashMap<CategoryId, TextBuffer>,
         numeric_originals: HashMap<CategoryId, Option<Decimal>>,
     ) -> Self {
-        let original_text = text.clone();
-        let original_note = note.clone();
-        let original_categories = categories.clone();
-        let original_when = when_value.clone();
         Self {
             kind: InputPanelKind::EditItem,
-            text: TextBuffer::new(text),
-            note: TextBuffer::new(note),
+            text: TextBuffer::new(text.clone()),
+            note: TextBuffer::new(note.clone()),
+            original_categories: categories.clone(),
             categories,
-            focus: InputPanelFocus::Text,
             item_id: Some(item_id),
-            preview_context: String::new(),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
             numeric_buffers,
             numeric_originals,
-            parent_id: None,
-            parent_label: String::new(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::new(when_value),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text,
-            original_note,
-            original_categories,
-            original_when,
+            when_buffer: TextBuffer::new(when_value.clone()),
+            original_text: text,
+            original_note: note,
+            original_when: when_value,
+            ..Self::default()
         }
     }
 
     pub(crate) fn new_name_input(current_name: &str, label: &str) -> Self {
-        Self {
-            kind: InputPanelKind::NameInput,
-            text: TextBuffer::new(current_name.to_string()),
-            note: TextBuffer::empty(),
-            categories: HashSet::new(),
-            focus: InputPanelFocus::Text,
-            item_id: None,
-            preview_context: label.to_string(),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
-            numeric_buffers: HashMap::new(),
-            numeric_originals: HashMap::new(),
-            parent_id: None,
-            parent_label: String::new(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::empty(),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text: current_name.to_string(),
-            original_note: String::new(),
-            original_categories: HashSet::new(),
-            original_when: String::new(),
-        }
+        Self::single_field(InputPanelKind::NameInput, current_name, label)
     }
 
     pub(crate) fn new_numeric_value_input(current_value: &str, label: &str) -> Self {
-        Self {
-            kind: InputPanelKind::NumericValue,
-            text: TextBuffer::new(current_value.to_string()),
-            note: TextBuffer::empty(),
-            categories: HashSet::new(),
-            focus: InputPanelFocus::Text,
-            item_id: None,
-            preview_context: label.to_string(),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
-            numeric_buffers: HashMap::new(),
-            numeric_originals: HashMap::new(),
-            parent_id: None,
-            parent_label: String::new(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::empty(),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text: current_value.to_string(),
-            original_note: String::new(),
-            original_categories: HashSet::new(),
-            original_when: String::new(),
-        }
+        Self::single_field(InputPanelKind::NumericValue, current_value, label)
     }
 
     pub(crate) fn new_when_date_input(current_value: &str, label: &str) -> Self {
-        Self {
-            kind: InputPanelKind::WhenDate,
-            text: TextBuffer::new(current_value.to_string()),
-            note: TextBuffer::empty(),
-            categories: HashSet::new(),
-            focus: InputPanelFocus::Text,
-            item_id: None,
-            preview_context: label.to_string(),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
-            numeric_buffers: HashMap::new(),
-            numeric_originals: HashMap::new(),
-            parent_id: None,
-            parent_label: String::new(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::empty(),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text: current_value.to_string(),
-            original_note: String::new(),
-            original_categories: HashSet::new(),
-            original_when: String::new(),
-        }
+        Self::single_field(InputPanelKind::WhenDate, current_value, label)
     }
 
     pub(crate) fn new_category_create(parent_id: Option<CategoryId>, parent_label: &str) -> Self {
         Self {
             kind: InputPanelKind::CategoryCreate,
-            text: TextBuffer::empty(),
-            note: TextBuffer::empty(),
-            categories: HashSet::new(),
-            focus: InputPanelFocus::Text,
-            item_id: None,
-            preview_context: String::new(),
-            category_cursor: 0,
-            category_filter: TextBuffer::empty(),
-            category_filter_editing: false,
-            numeric_buffers: HashMap::new(),
-            numeric_originals: HashMap::new(),
             parent_id,
             parent_label: parent_label.to_string(),
-            value_kind: CategoryValueKind::Tag,
-            pending_suggestions: Vec::new(),
-            when_buffer: TextBuffer::empty(),
-            parsed_recurrence_rule: None,
-            details_scroll: 0,
-            details_popup_open: false,
-            discard_confirm: false,
-            original_text: String::new(),
-            original_note: String::new(),
-            original_categories: HashSet::new(),
-            original_when: String::new(),
+            ..Self::default()
         }
     }
 
     /// Returns true if any field differs from its original value.
     pub(crate) fn is_dirty(&self) -> bool {
-        if self.text.text() != self.original_text {
-            return true;
-        }
-        if self.note.text() != self.original_note {
-            return true;
-        }
-        if self.categories != self.original_categories {
-            return true;
-        }
-        // Check numeric buffers against originals
-        for (cat_id, buf) in &self.numeric_buffers {
-            let current: Option<Decimal> = buf.text().trim().parse().ok();
-            let original = self.numeric_originals.get(cat_id).copied().flatten();
-            if current != original {
-                return true;
-            }
-        }
-        false
+        self.text.text() != self.original_text
+            || self.note.text() != self.original_note
+            || self.categories != self.original_categories
+            || self.numeric_buffers.iter().any(|(cat_id, buf)| {
+                let current: Option<Decimal> = buf.text().trim().parse().ok();
+                current != self.numeric_originals.get(cat_id).copied().flatten()
+            })
     }
 
     /// Category additions/removals relative to the panel's original state
@@ -353,15 +221,9 @@ impl InputPanel {
     pub(crate) fn numeric_value_changes(&self) -> Vec<(CategoryId, Decimal)> {
         self.numeric_buffers
             .iter()
+            .filter(|(cat_id, _)| self.categories.contains(cat_id))
             .filter_map(|(cat_id, buf)| {
-                if !self.categories.contains(cat_id) {
-                    return None;
-                }
-                let trimmed = buf.trimmed().replace(',', "");
-                if trimmed.is_empty() {
-                    return None;
-                }
-                let parsed: Decimal = trimmed.parse().ok()?;
+                let parsed: Decimal = buf.trimmed().replace(',', "").parse().ok()?;
                 let original = self.numeric_originals.get(cat_id).copied().flatten();
                 (Some(parsed) != original).then_some((*cat_id, parsed))
             })
@@ -370,9 +232,7 @@ impl InputPanel {
 
     /// Toggles `category_id` in the panel's category set.
     pub(crate) fn toggle_category(&mut self, category_id: CategoryId) {
-        if self.categories.contains(&category_id) {
-            self.categories.remove(&category_id);
-        } else {
+        if !self.categories.remove(&category_id) {
             self.categories.insert(category_id);
         }
     }
@@ -385,123 +245,75 @@ impl InputPanel {
         key: KeyEvent,
         current_row_is_assigned_numeric: bool,
     ) -> InputPanelAction {
-        if is_ctrl_s_event(key) {
-            return InputPanelAction::Save;
-        }
-        if let Some(action) = self.handle_focus_navigation(key, current_row_is_assigned_numeric) {
-            return action;
-        }
-
-        match self.focus {
-            InputPanelFocus::Text | InputPanelFocus::Note | InputPanelFocus::When => {
-                let multiline = self.focus == InputPanelFocus::Note;
-                let buffer = self.active_buffer_mut();
-                if buffer.handle_key_event(key, multiline) {
-                    InputPanelAction::Handled
-                } else {
-                    InputPanelAction::Unhandled
-                }
-            }
-            InputPanelFocus::Categories => {
-                self.handle_categories_focus(key, current_row_is_assigned_numeric)
-            }
-            InputPanelFocus::TypePicker => self.handle_type_picker_focus(key),
-        }
-    }
-
-    fn handle_focus_navigation(
-        &mut self,
-        key: KeyEvent,
-        current_row_is_assigned_numeric: bool,
-    ) -> Option<InputPanelAction> {
-        let code = key.code;
-        match code {
+        use InputPanelAction::*;
+        use InputPanelFocus::*;
+        let in_text_field = matches!(self.focus, Text | Note | When);
+        match key.code {
+            KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::CONTROL) => Save,
             KeyCode::Tab => {
                 self.cycle_focus_forward();
-                Some(InputPanelAction::FocusNext)
+                FocusNext
             }
             KeyCode::BackTab => {
                 self.cycle_focus_backward();
-                Some(InputPanelAction::FocusPrev)
+                FocusPrev
             }
             // Esc cancels (caller decides whether to prompt dirty-confirm)
-            KeyCode::Esc => Some(InputPanelAction::Cancel),
+            KeyCode::Esc => Cancel,
             // Capital S saves only when not editing text fields or numeric value buffers
             KeyCode::Char('S')
-                if !(matches!(
-                    self.focus,
-                    InputPanelFocus::Text | InputPanelFocus::Note | InputPanelFocus::When
-                ) || self.focus == InputPanelFocus::Categories
-                    && current_row_is_assigned_numeric) =>
+                if !(in_text_field
+                    || self.focus == Categories && current_row_is_assigned_numeric) =>
             {
-                Some(InputPanelAction::Save)
+                Save
             }
             // Single-value editors: Enter from text field saves directly.
             // The When field is handled separately so Enter can recalculate in place.
-            KeyCode::Enter if matches!(self.focus, InputPanelFocus::Text) => {
-                Some(InputPanelAction::Save)
-            }
-            _ => None,
-        }
-    }
-
-    fn handle_categories_focus(
-        &mut self,
-        key: KeyEvent,
-        current_row_is_assigned_numeric: bool,
-    ) -> InputPanelAction {
-        let code = key.code;
-        match code {
-            KeyCode::Down | KeyCode::Char('j') => InputPanelAction::MoveCategoryCursor(1),
-            KeyCode::Up | KeyCode::Char('k') => InputPanelAction::MoveCategoryCursor(-1),
-            KeyCode::Char(' ') => InputPanelAction::ToggleCategory,
-            KeyCode::Enter => {
-                if current_row_is_assigned_numeric {
-                    // No-op on numeric row to avoid accidental save
-                    InputPanelAction::Handled
+            KeyCode::Enter if self.focus == Text => Save,
+            _ if in_text_field => {
+                let multiline = self.focus == Note;
+                let buffer = match self.focus {
+                    Note => &mut self.note,
+                    When => &mut self.when_buffer,
+                    _ => &mut self.text,
+                };
+                if buffer.handle_key_event(key, multiline) {
+                    Handled
                 } else {
-                    // On tag row, Enter acts as toggle
-                    InputPanelAction::ToggleCategory
+                    Unhandled
                 }
             }
-            _ => {
-                // Route printable chars and editing keys to numeric buffer if on assigned numeric row
+            KeyCode::Down | KeyCode::Char('j') if self.focus == Categories => MoveCategoryCursor(1),
+            KeyCode::Up | KeyCode::Char('k') if self.focus == Categories => MoveCategoryCursor(-1),
+            KeyCode::Char(' ') if self.focus == Categories => ToggleCategory,
+            // Enter toggles a tag row; on a numeric row it is a no-op to avoid
+            // an accidental save.
+            KeyCode::Enter if self.focus == Categories => {
                 if current_row_is_assigned_numeric {
-                    match code {
-                        KeyCode::Char(_)
-                        | KeyCode::Backspace
-                        | KeyCode::Delete
-                        | KeyCode::Left
-                        | KeyCode::Right
-                        | KeyCode::Home
-                        | KeyCode::End => {
-                            // The caller will route this to the appropriate TextBuffer
-                            InputPanelAction::Handled
-                        }
-                        _ => InputPanelAction::Unhandled,
-                    }
+                    Handled
                 } else {
-                    InputPanelAction::Unhandled
+                    ToggleCategory
                 }
             }
-        }
-    }
-
-    fn handle_type_picker_focus(&mut self, key: KeyEvent) -> InputPanelAction {
-        let code = key.code;
-        match code {
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
-                InputPanelAction::ToggleType
+            // Printable chars and editing keys on an assigned numeric row are
+            // routed by the caller to that row's TextBuffer.
+            KeyCode::Char(_)
+            | KeyCode::Backspace
+            | KeyCode::Delete
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End
+                if self.focus == Categories && current_row_is_assigned_numeric =>
+            {
+                Handled
             }
-            _ => InputPanelAction::Unhandled,
-        }
-    }
-
-    fn active_buffer_mut(&mut self) -> &mut TextBuffer {
-        match self.focus {
-            InputPanelFocus::Note => &mut self.note,
-            InputPanelFocus::When => &mut self.when_buffer,
-            _ => &mut self.text,
+            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
+                if self.focus == TypePicker =>
+            {
+                ToggleType
+            }
+            _ => Unhandled,
         }
     }
 
@@ -518,34 +330,24 @@ impl InputPanel {
     }
 
     pub(crate) fn cycle_focus_forward(&mut self) {
-        self.focus = match self.focus {
-            InputPanelFocus::Text => match self.kind {
-                InputPanelKind::NameInput
-                | InputPanelKind::WhenDate
-                | InputPanelKind::NumericValue => InputPanelFocus::Text, // single field, no-op
-                InputPanelKind::CategoryCreate => InputPanelFocus::TypePicker,
-                InputPanelKind::AddItem | InputPanelKind::EditItem => InputPanelFocus::When,
-            },
-            InputPanelFocus::When => InputPanelFocus::Note,
-            InputPanelFocus::Note => InputPanelFocus::Categories,
-            InputPanelFocus::Categories => InputPanelFocus::Text,
-            InputPanelFocus::TypePicker => InputPanelFocus::Text,
+        self.focus = match (self.focus, self.kind) {
+            (InputPanelFocus::Text, InputPanelKind::CategoryCreate) => InputPanelFocus::TypePicker,
+            (InputPanelFocus::Text, kind) if kind.is_item_editor() => InputPanelFocus::When,
+            (InputPanelFocus::When, _) => InputPanelFocus::Note,
+            (InputPanelFocus::Note, _) => InputPanelFocus::Categories,
+            // Single-field panels stay on Text; Categories/TypePicker wrap to Text.
+            _ => InputPanelFocus::Text,
         };
     }
 
     pub(crate) fn cycle_focus_backward(&mut self) {
-        self.focus = match self.focus {
-            InputPanelFocus::Text => match self.kind {
-                InputPanelKind::NameInput
-                | InputPanelKind::WhenDate
-                | InputPanelKind::NumericValue => InputPanelFocus::Text, // single field, no-op
-                InputPanelKind::CategoryCreate => InputPanelFocus::TypePicker,
-                _ => InputPanelFocus::Categories,
-            },
-            InputPanelFocus::When => InputPanelFocus::Text,
-            InputPanelFocus::Note => InputPanelFocus::When,
-            InputPanelFocus::Categories => InputPanelFocus::Note,
-            InputPanelFocus::TypePicker => InputPanelFocus::Text,
+        self.focus = match (self.focus, self.kind) {
+            (InputPanelFocus::Text, InputPanelKind::CategoryCreate) => InputPanelFocus::TypePicker,
+            (InputPanelFocus::Text, kind) if kind.is_item_editor() => InputPanelFocus::Categories,
+            (InputPanelFocus::Note, _) => InputPanelFocus::When,
+            (InputPanelFocus::Categories, _) => InputPanelFocus::Note,
+            // Single-field panels stay on Text; When/TypePicker go back to Text.
+            _ => InputPanelFocus::Text,
         };
     }
 }
@@ -558,20 +360,16 @@ fn format_section_context(section_title: &str, auto_assign_names: &[String]) -> 
     if auto_assign_names.is_empty() {
         return format!("Adding to \"{section_title}\"");
     }
-    let shown = auto_assign_names
-        .iter()
-        .take(SECTION_CONTEXT_MAX_NAMES)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let extra = auto_assign_names
+    let shown =
+        auto_assign_names[..auto_assign_names.len().min(SECTION_CONTEXT_MAX_NAMES)].join(", ");
+    let more = match auto_assign_names
         .len()
-        .saturating_sub(SECTION_CONTEXT_MAX_NAMES);
-    if extra > 0 {
-        format!("Adding to \"{section_title}\" — will assign: {shown} +{extra} more")
-    } else {
-        format!("Adding to \"{section_title}\" — will assign: {shown}")
-    }
+        .saturating_sub(SECTION_CONTEXT_MAX_NAMES)
+    {
+        0 => String::new(),
+        extra => format!(" +{extra} more"),
+    };
+    format!("Adding to \"{section_title}\" — will assign: {shown}{more}")
 }
 
 #[cfg(test)]

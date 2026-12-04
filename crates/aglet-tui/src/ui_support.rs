@@ -151,6 +151,14 @@ pub(super) fn format_category_action(
     }
 }
 
+/// Display name for a category id, falling back to the id itself.
+fn category_label(category_names: &HashMap<CategoryId, String>, id: &CategoryId) -> String {
+    category_names
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| id.to_string())
+}
+
 pub(super) fn item_assignment_labels(
     item: &Item,
     category_names: &HashMap<CategoryId, String>,
@@ -158,12 +166,7 @@ pub(super) fn item_assignment_labels(
     let mut labels: Vec<String> = item
         .assignments
         .keys()
-        .map(|category_id| {
-            category_names
-                .get(category_id)
-                .cloned()
-                .unwrap_or_else(|| category_id.to_string())
-        })
+        .map(|category_id| category_label(category_names, category_id))
         .collect();
     labels.sort_by_key(|name| name.to_ascii_lowercase());
     labels
@@ -181,28 +184,12 @@ pub(super) fn item_display_category_labels(
     let hidden = item.assignments.len().saturating_sub(ids.len());
     let labels = ids
         .iter()
-        .map(|category_id| {
-            category_names
-                .get(category_id)
-                .cloned()
-                .unwrap_or_else(|| category_id.to_string())
-        })
+        .map(|category_id| category_label(category_names, category_id))
         .collect();
     (labels, hidden)
 }
 
 pub(super) const BOARD_MULTI_CATEGORY_LINE_CAP: usize = 8;
-
-// TODO(feature): single-line compact rendering not yet used; kept alongside
-// format_category_values_multi_line for a planned compact display mode
-#[allow(dead_code)]
-pub(super) fn format_category_values_single_line(labels: &[String]) -> String {
-    if labels.is_empty() {
-        "-".to_string()
-    } else {
-        labels.join(", ")
-    }
-}
 
 pub(super) fn format_category_values_multi_line(
     labels: &[String],
@@ -226,63 +213,37 @@ pub(super) fn format_category_values_multi_line(
 }
 
 pub(super) fn wrap_text_for_board_cell(text: &str, width: usize) -> Vec<String> {
-    if width == 0 {
-        return vec![String::new()];
-    }
-    if text.is_empty() {
+    if width == 0 || text.is_empty() {
         return vec![String::new()];
     }
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
-        let current_len = current.chars().count();
         let word_len = word.chars().count();
-        if current.is_empty() {
-            if word_len <= width {
+        if !current.is_empty() {
+            if current.chars().count() + 1 + word_len <= width {
+                current.push(' ');
                 current.push_str(word);
-            } else {
-                let mut chunk = String::new();
-                for ch in word.chars() {
-                    chunk.push(ch);
-                    if chunk.chars().count() >= width {
-                        lines.push(chunk.clone());
-                        chunk.clear();
-                    }
-                }
-                if !chunk.is_empty() {
-                    current.push_str(&chunk);
-                }
+                continue;
             }
+            lines.push(std::mem::take(&mut current));
+        }
+        if word_len <= width {
+            current.push_str(word);
             continue;
         }
-        if current_len + 1 + word_len <= width {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(current);
-            current = String::new();
-            if word_len <= width {
-                current.push_str(word);
+        // Hard-break a word wider than the cell; a short remainder starts the next line.
+        for chunk in word.chars().collect::<Vec<_>>().chunks(width) {
+            let chunk: String = chunk.iter().collect();
+            if chunk.chars().count() == width {
+                lines.push(chunk);
             } else {
-                let mut chunk = String::new();
-                for ch in word.chars() {
-                    chunk.push(ch);
-                    if chunk.chars().count() >= width {
-                        lines.push(chunk.clone());
-                        chunk.clear();
-                    }
-                }
-                if !chunk.is_empty() {
-                    current.push_str(&chunk);
-                }
+                current = chunk;
             }
         }
     }
-    if !current.is_empty() {
+    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
     }
     lines
 }
@@ -517,12 +478,7 @@ pub(super) fn standard_column_value(
     let mut matches: Vec<String> = child_ids
         .iter()
         .filter(|cid| item.assignments.contains_key(cid))
-        .map(|cid| {
-            category_names
-                .get(cid)
-                .cloned()
-                .unwrap_or_else(|| cid.to_string())
-        })
+        .map(|cid| category_label(category_names, cid))
         .collect();
     if matches.is_empty() {
         return "\u{2013}".to_string();
@@ -931,25 +887,19 @@ pub(super) fn first_non_reserved_category_index(category_rows: &[CategoryListRow
 }
 
 pub(super) fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(area);
-
-    let horizontal = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(vertical[1]);
-
-    horizontal[1]
+    let [_, middle, _] = Layout::vertical([
+        Constraint::Percentage((100 - percent_y) / 2),
+        Constraint::Percentage(percent_y),
+        Constraint::Percentage((100 - percent_y) / 2),
+    ])
+    .areas(area);
+    let [_, center, _] = Layout::horizontal([
+        Constraint::Percentage((100 - percent_x) / 2),
+        Constraint::Percentage(percent_x),
+        Constraint::Percentage((100 - percent_x) / 2),
+    ])
+    .areas(middle);
+    center
 }
 
 pub(super) fn centered_fixed_rect(area: Rect, width: u16, height: u16) -> Rect {
@@ -989,6 +939,7 @@ pub(super) fn input_panel_popup_area(area: Rect, kind: crate::input_panel::Input
     }
 }
 
+#[derive(Default)]
 pub(super) struct InputPanelPopupRegions {
     /// Optional context line near text input (NumericValue/AddItem).
     pub(super) context: Option<Rect>,
@@ -1002,8 +953,6 @@ pub(super) struct InputPanelPopupRegions {
     pub(super) categories_inner: Option<Rect>,
     /// First inner line inside categories block for filter input.
     pub(super) categories_filter: Option<Rect>,
-    /// Remaining inner lines inside categories block for category rows.
-    pub(super) categories_list: Option<Rect>,
     /// Type picker field (CategoryCreate only).
     pub(super) type_picker: Option<Rect>,
     pub(super) help: Rect,
@@ -1015,212 +964,101 @@ pub(super) fn input_panel_popup_regions(
     area: Rect,
     kind: crate::input_panel::InputPanelKind,
 ) -> Option<InputPanelPopupRegions> {
+    use crate::input_panel::InputPanelKind;
+    use Constraint::{Length, Min};
+
     if area.width < 3 || area.height < 3 {
         return None;
     }
     let inner = Rect {
         x: area.x.saturating_add(1),
         y: area.y.saturating_add(1),
-        width: area.width.saturating_sub(2),
-        height: area.height.saturating_sub(2),
+        width: area.width - 2,
+        height: area.height - 2,
     };
-
-    if inner.width == 0 {
+    // Each layout needs at least one row per fixed line.
+    let min_height = match kind {
+        InputPanelKind::NameInput => 2,
+        InputPanelKind::NumericValue | InputPanelKind::CategoryCreate => 3,
+        InputPanelKind::WhenDate => 4,
+        InputPanelKind::AddItem | InputPanelKind::EditItem => 7,
+    };
+    if inner.height < min_height {
         return None;
     }
 
-    use crate::input_panel::InputPanelKind;
-    match kind {
+    Some(match kind {
         InputPanelKind::NameInput => {
-            // text + help = 2 lines minimum
-            if inner.height < 2 {
-                return None;
+            let [text, _, help] = Layout::vertical([Length(1), Min(0), Length(1)]).areas(inner);
+            InputPanelPopupRegions {
+                text,
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Min(0),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: None,
-                text: chunks[0],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: None,
-            })
         }
         InputPanelKind::NumericValue => {
-            // context + value text + help = 3 lines minimum
-            if inner.height < 3 {
-                return None;
+            let [context, text, help, _spacer] =
+                Layout::vertical([Length(1), Length(1), Length(1), Min(0)]).areas(inner);
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // context
-                    Constraint::Length(1), // value input
-                    Constraint::Length(1), // help
-                    Constraint::Min(0),    // spacer
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[0]),
-                text: chunks[1],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: None,
-            })
         }
         InputPanelKind::WhenDate => {
-            // context + datetime text + key hints + format hints = 4 lines minimum
-            if inner.height < 4 {
-                return None;
+            // context (item label), datetime input, key hints, format hints
+            let [context, text, help, help2, _spacer] =
+                Layout::vertical([Length(1), Length(1), Length(1), Length(1), Min(0)]).areas(inner);
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                help,
+                help2: Some(help2),
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // context (item label)
-                    Constraint::Length(1), // datetime input
-                    Constraint::Length(1), // key hints (Enter/Tab/Esc)
-                    Constraint::Length(1), // format hints (supported phrases)
-                    Constraint::Min(0),    // spacer
-                ])
-                .split(inner);
-
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[0]),
-                text: chunks[1],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                categories_filter: None,
-                categories_list: None,
-                type_picker: None,
-
-                help: chunks[2],
-                help2: Some(chunks[3]),
-            })
         }
         InputPanelKind::CategoryCreate => {
-            // name(1) + type(1) + help(1) = 3 min
-            if inner.height < 3 {
-                return None;
+            let [text, type_picker, _spacer, help] =
+                Layout::vertical([Length(1), Length(1), Min(0), Length(1)]).areas(inner);
+            InputPanelPopupRegions {
+                text,
+                type_picker: Some(type_picker),
+                help,
+                ..Default::default()
             }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // name
-                    Constraint::Length(1), // type picker
-                    Constraint::Min(0),    // spacer
-                    Constraint::Length(1), // help
-                ])
-                .split(inner);
-            Some(InputPanelPopupRegions {
-                context: None,
-                text: chunks[0],
-                when: None,
-                note: None,
-                categories: None,
-                categories_inner: None,
-                type_picker: Some(chunks[1]),
-
-                help: chunks[3],
-                help2: None,
-                categories_filter: None,
-                categories_list: None,
-            })
         }
         InputPanelKind::AddItem | InputPanelKind::EditItem => {
-            // text + when + context + [note | categories] (horizontal split) + help
-            // Minimum: text(1) + when(1) + context(1) + middle(3) + help(1) = 7
-            if inner.height < 7 {
-                return None;
-            }
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1), // text (+ inline preview context)
-                    Constraint::Length(1), // when-date input
-                    Constraint::Length(1), // static context
-                    Constraint::Min(3),    // middle: note | categories side-by-side
-                    Constraint::Length(1), // help
-                ])
-                .split(inner);
-
+            // text, when-date input, static context, note | categories, help
+            let [text, when, context, middle, help] =
+                Layout::vertical([Length(1), Length(1), Length(1), Min(3), Length(1)]).areas(inner);
             // Split the middle row horizontally: note (left) | categories (right)
-            let middle = chunks[3];
-            let halves = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Percentage(73), // note
-                    Constraint::Percentage(27), // side pane
-                ])
-                .split(middle);
-
-            let note = halves[0];
-            let cat = halves[1];
+            let [note, cat] =
+                Layout::horizontal([Constraint::Percentage(73), Constraint::Percentage(27)])
+                    .areas(middle);
             let cat_inner = Rect {
                 x: cat.x.saturating_add(1),
                 y: cat.y.saturating_add(1),
                 width: cat.width.saturating_sub(2),
                 height: cat.height.saturating_sub(2),
             };
-            let cat_filter = if cat_inner.width > 0 && cat_inner.height > 0 {
-                Some(Rect {
-                    x: cat_inner.x,
-                    y: cat_inner.y,
-                    width: cat_inner.width,
-                    height: 1,
-                })
-            } else {
-                None
-            };
-            let cat_list = if cat_inner.width > 0 && cat_inner.height > 1 {
-                Some(Rect {
-                    x: cat_inner.x,
-                    y: cat_inner.y.saturating_add(1),
-                    width: cat_inner.width,
-                    height: cat_inner.height.saturating_sub(1),
-                })
-            } else {
-                None
-            };
-            Some(InputPanelPopupRegions {
-                context: Some(chunks[2]),
-                text: chunks[0],
-                when: Some(chunks[1]),
+            InputPanelPopupRegions {
+                context: Some(context),
+                text,
+                when: Some(when),
                 note: Some(note),
                 categories: Some(cat),
                 categories_inner: Some(cat_inner),
-                categories_filter: cat_filter,
-                categories_list: cat_list,
+                categories_filter: (cat_inner.width > 0 && cat_inner.height > 0).then_some(Rect {
+                    height: 1,
+                    ..cat_inner
+                }),
                 type_picker: None,
-
-                help: chunks[4],
+                help,
                 help2: None,
-            })
+            }
         }
-    }
+    })
 }
 
 /// True when any of a section's auto-assign-on-add categories is neither one
