@@ -242,7 +242,7 @@ impl App {
         }
         let (line_offset, prefix) = match input.field {
             CategoryManagerDetailsInlineField::DecimalPlaces => (1, "  Decimal places: "),
-            CategoryManagerDetailsInlineField::CurrencySymbol => (2, "  Currency symbol: "),
+            _ => (2, "  Currency symbol: "),
         };
         let (x, y) = boxed_input_cursor(flags, prefix, input.buffer.cursor());
         Some((x, y.saturating_add(line_offset)))
@@ -285,11 +285,7 @@ impl App {
         picker_index: usize,
         mark: impl Fn(&CategoryListRow, bool) -> (&'static str, Color),
     ) -> (Vec<ListItem<'static>>, usize) {
-        let indices = self.editor_picker_row_indices();
-        let selected = indices
-            .iter()
-            .position(|&idx| idx == picker_index)
-            .unwrap_or(0);
+        let (indices, selected) = self.editor_picker_rows(picker_index);
         let self_id = self.selected_category().map(|category| category.id);
         let items = indices
             .iter()
