@@ -40,20 +40,15 @@ pub(crate) enum LinkWizardFocus {
 }
 
 impl LinkWizardFocus {
+    /// Focus order, which matches declaration order.
+    const ORDER: [Self; 3] = [Self::ScopeAction, Self::Target, Self::Confirm];
+
     pub(crate) fn next(self) -> Self {
-        match self {
-            Self::ScopeAction => Self::Target,
-            Self::Target => Self::Confirm,
-            Self::Confirm => Self::ScopeAction,
-        }
+        Self::ORDER[(self as usize + 1) % 3]
     }
 
     pub(crate) fn prev(self) -> Self {
-        match self {
-            Self::ScopeAction => Self::Confirm,
-            Self::Target => Self::ScopeAction,
-            Self::Confirm => Self::Target,
-        }
+        Self::ORDER[(self as usize + 2) % 3]
     }
 }
 
@@ -75,24 +70,24 @@ impl LinkWizardAction {
         Self::ClearDependencies,
     ];
 
+    /// Label and description of each action, in `ALL` order.
+    const TEXT: [(&'static str, &'static str); 5] = [
+        ("blocked by", "(target blocks source item(s))"),
+        ("depends on", "(source item(s) depend on target)"),
+        ("blocks", "(source item(s) block target)"),
+        ("related to", "(source item(s) relate to target)"),
+        (
+            "clear dependencies",
+            "(remove depends-on/blocks links for source item(s))",
+        ),
+    ];
+
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::BlockedBy => "blocked by",
-            Self::DependsOn => "depends on",
-            Self::Blocks => "blocks",
-            Self::RelatedTo => "related to",
-            Self::ClearDependencies => "clear dependencies",
-        }
+        Self::TEXT[self.index()].0
     }
 
     pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::BlockedBy => "(target blocks source item(s))",
-            Self::DependsOn => "(source item(s) depend on target)",
-            Self::Blocks => "(source item(s) block target)",
-            Self::RelatedTo => "(source item(s) relate to target)",
-            Self::ClearDependencies => "(remove depends-on/blocks links for source item(s))",
-        }
+        Self::TEXT[self.index()].1
     }
 
     pub(crate) fn requires_target(self) -> bool {
@@ -213,14 +208,16 @@ pub(crate) struct BoardAddColumnState {
     pub(crate) create_confirm_name: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum PreviewMode {
+    #[default]
     Summary,
     Provenance,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum NormalFocus {
+    #[default]
     Board,
     Preview,
 }

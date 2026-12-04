@@ -71,7 +71,7 @@ impl App {
             GlobalSettingsRow::SearchMode => self.cycle_search_mode(store, forward)?,
             GlobalSettingsRow::SectionBorders => {
                 let cur = self.section_border_mode;
-                self.set_section_border_mode(if forward { cur.next() } else { cur.prev() });
+                self.section_border_mode = if forward { cur.next() } else { cur.prev() };
                 self.persist_section_border_mode(store)?;
                 self.status = format!("Section borders: {}", self.section_border_mode_label());
             }

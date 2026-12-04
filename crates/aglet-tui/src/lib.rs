@@ -155,16 +155,25 @@ pub fn run_with_options(db_path: &Path, debug: bool) -> TuiResult<()> {
     let classifier = SubstringClassifier;
     let aglet = Aglet::with_debug(&store, &classifier, debug);
     let mut session = TerminalSession::enter()?;
-    let result = App::default().run(&mut session.terminal, &aglet);
+    let mut app = App {
+        status:
+            "Press n to add, v for view palette, c for category manager, p for preview, q to quit"
+                .to_string(),
+        ..App::default()
+    };
+    let result = app.run(&mut session.terminal, &aglet);
     session.exit()?;
     result
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 enum Mode {
+    #[default]
     Normal,
     GlobalSettings,
-    HelpPanel { scroll: usize },
+    HelpPanel {
+        scroll: usize,
+    },
     SuggestionReview,
     InputPanel, // unified add/edit/name-input (replaces AddInput + ItemEdit)
     LinkWizard,
@@ -172,12 +181,18 @@ enum Mode {
     ItemAssignInput,
     InspectUnassign,
     SearchBarFocused,
-    ViewPicker { index: usize },
+    ViewPicker {
+        index: usize,
+    },
     ViewEdit,
-    ViewDeleteConfirm { index: usize },
+    ViewDeleteConfirm {
+        index: usize,
+    },
     ConfirmDelete(modes::confirm_delete::DeleteTarget),
     DoneBlocksConfirm(DoneBlocksConfirmState),
-    BoardColumnDeleteConfirm { label: String },
+    BoardColumnDeleteConfirm {
+        label: String,
+    },
     CategoryManager,
     CategoryDirectEdit,
     CategoryColumnPicker,
@@ -217,6 +232,13 @@ macro_rules! setting_enum {
 
             fn from_label(value: &str) -> Option<Self> {
                 Self::ALL.iter().copied().find(|v| v.label() == value)
+            }
+        }
+
+        /// The first listed variant.
+        impl Default for $name {
+            fn default() -> Self {
+                Self::ALL[0]
             }
         }
     };
@@ -273,8 +295,6 @@ fn truncate_str(s: &str, max_len: usize) -> String {
 struct SettingsUiState {
     workflow_role_picker: Option<WorkflowRolePickerState>,
     ollama_model_picker: Option<OllamaModelPickerState>,
-    /// Never set; still read by the footer.
-    classification_mode_picker_open: bool,
     global_settings: Option<GlobalSettingsState>,
 }
 
@@ -303,6 +323,18 @@ struct TransientUiState {
     pending_external_edit: Option<ExternalEditorTarget>,
 }
 
+/// An `Instant` that defaults to the time of construction, so `App` can
+/// derive `Default`.
+#[derive(Clone, Copy, Debug)]
+struct Tick(Instant);
+
+impl Default for Tick {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+
+#[derive(Default)]
 struct App {
     mode: Mode,
     status: String,
@@ -329,8 +361,6 @@ struct App {
     category_rows: Vec<CategoryListRow>,
     category_index: usize,
     workflow_config: WorkflowConfig,
-    /// Never set; still read by the footer.
-    workflow_setup_open: bool,
     settings: SettingsUiState,
     category_manager: Option<CategoryManagerState>,
     category_suggest: Option<CategorySuggestState>,
@@ -350,13 +380,10 @@ struct App {
     item_assign_preview: AssignmentPreview,
     /// Vetoed categories for the item under the assign picker / inspector —
     /// rendered as `[-]` rows (Agenda's negative assignment marker).
-    item_assign_vetoes: std::collections::HashSet<aglet_core::model::CategoryId>,
+    item_assign_vetoes: HashSet<CategoryId>,
     /// All vetoes by item, refreshed with the board — powers the Preview
     /// Info provenance panel's veto line.
-    vetoes_by_item: std::collections::HashMap<
-        aglet_core::model::ItemId,
-        std::collections::HashSet<aglet_core::model::CategoryId>,
-    >,
+    vetoes_by_item: HashMap<ItemId, HashSet<CategoryId>>,
     item_assign_return_target: Option<ItemAssignReturnTarget>,
     input_panel: Option<input_panel::InputPanel>,
     link_wizard: Option<LinkWizardState>,
@@ -379,89 +406,12 @@ struct App {
     section_border_mode: SectionBorderMode,
     show_note_glyphs: bool,
     search_mode: SearchMode,
-    auto_refresh_last_tick: Instant,
+    auto_refresh_last_tick: Tick,
     last_temporal_refresh_minute: Option<(i16, i8, i8, i8, i8)>,
     transient: TransientUiState,
     category_assignment_counts: HashMap<CategoryId, usize>,
     classification: ClassificationAppState,
     undo: UndoState,
-}
-
-impl Default for App {
-    fn default() -> Self {
-        Self {
-            mode: Mode::Normal,
-            status:
-                "Press n to add, v for view palette, c for category manager, p for preview, q to quit"
-                    .to_string(),
-            input: text_buffer::TextBuffer::empty(),
-            section_filters: Vec::new(),
-            slot_sort_keys: Vec::new(),
-            search_buffer: text_buffer::TextBuffer::empty(),
-            show_preview: false,
-            preview_mode: PreviewMode::Summary,
-            normal_focus: NormalFocus::Board,
-            all_items: Vec::new(),
-            item_links_by_item_id: HashMap::new(),
-            blocked_item_ids: HashSet::new(),
-            views: Vec::new(),
-            view_index: 0,
-            active_view_name: None,
-            session_hide_dependent_items_override: None,
-            view_edit_state: None,
-            numeric_edit_target: None,
-            when_edit_target: None,
-            categories: Vec::new(),
-            category_rows: Vec::new(),
-            category_index: 0,
-            workflow_config: WorkflowConfig::default(),
-            workflow_setup_open: false,
-            settings: SettingsUiState::default(),
-            category_manager: None,
-            category_suggest: None,
-            category_direct_edit: None,
-            category_column_picker: None,
-            board_add_column: None,
-            item_assign_category_index: 0,
-            item_assign_dirty: false,
-            item_assign_create_confirm: None,
-            item_assign_anchor_item_id: None,
-            item_assign_target_item_ids: Vec::new(),
-            item_assign_pane: ItemAssignPane::Categories,
-            item_assign_view_row_index: 0,
-            view_assign_rows: Vec::new(),
-            item_assign_preview: AssignmentPreview::default(),
-            item_assign_vetoes: std::collections::HashSet::new(),
-            vetoes_by_item: std::collections::HashMap::new(),
-            item_assign_return_target: None,
-            input_panel: None,
-            link_wizard: None,
-            name_input_context: None,
-            preview_provenance_scroll: 0,
-            preview_summary_scroll: 0,
-            inspect_assignment_index: 0,
-            slots: Vec::new(),
-            selected_item_ids: HashSet::new(),
-            horizontal_slot_item_indices: Vec::new(),
-            horizontal_slot_scroll_offsets: RefCell::new(Vec::new()),
-            slot_index: 0,
-            item_index: 0,
-            board_scroll_offset: 0,
-            column_index: 0,
-            normal_mode_prefix: None,
-            global_search_session: None,
-            auto_refresh_interval: AutoRefreshInterval::Off,
-            section_border_mode: SectionBorderMode::Full,
-            show_note_glyphs: false,
-            search_mode: SearchMode::Substring,
-            auto_refresh_last_tick: Instant::now(),
-            last_temporal_refresh_minute: None,
-            transient: TransientUiState::default(),
-            category_assignment_counts: HashMap::new(),
-            classification: ClassificationAppState::default(),
-            undo: UndoState::default(),
-        }
-    }
 }
 
 #[cfg(test)]

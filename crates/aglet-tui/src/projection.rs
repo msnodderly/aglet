@@ -25,10 +25,7 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
         app.set_active_view_index(0);
     } else {
         app.set_active_view_index(app.view_index);
-        let view = app
-            .current_view()
-            .cloned()
-            .ok_or("No active view".to_string())?;
+        let view = app.current_view().cloned().ok_or("No active view")?;
         let reference_date = jiff::Zoned::now().date();
         let view_items = if !view.name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
             items.to_vec()

@@ -403,7 +403,7 @@ impl App {
                             self.set_item_selection_by_id(item_id);
                             self.reload_item_assign_vetoes();
                             self.status = self
-                                .assignment_event_status_summary(&result)
+                                .assignment_event_status_summary_for_item(&result, None)
                                 .unwrap_or_else(|| format!("Removed category {}", row.name));
                         }
                         Err(err) => {
@@ -425,7 +425,7 @@ impl App {
                     self.set_item_selection_by_id(item_id);
                     self.reload_item_assign_vetoes();
                     self.status = self
-                        .assignment_event_status_summary(&result)
+                        .assignment_event_status_summary_for_item(&result, None)
                         .unwrap_or_else(|| {
                             format!(
                                 "Added category {} (new_assignments={})",

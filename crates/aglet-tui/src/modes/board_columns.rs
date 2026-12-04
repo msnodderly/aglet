@@ -57,7 +57,6 @@ impl App {
             self.column_picker_filter(),
             self.search_mode,
             true,
-            true,
         )
     }
 
@@ -228,7 +227,6 @@ impl App {
             &self.categories,
             self.board_add_column_input_text().unwrap_or(""),
             self.search_mode,
-            true,
             false,
         )
     }

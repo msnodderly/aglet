@@ -80,7 +80,7 @@ impl App {
 
     pub(crate) fn set_auto_refresh_interval(&mut self, interval: AutoRefreshInterval) {
         self.auto_refresh_interval = interval;
-        self.auto_refresh_last_tick = Instant::now();
+        self.auto_refresh_last_tick = Tick(Instant::now());
         self.transient.status = Some(TransientStatus {
             message: format!("Auto-refresh interval: {}", self.auto_refresh_mode_label()),
             expires_at: Instant::now() + Self::AUTO_REFRESH_STATUS_TTL,
@@ -91,20 +91,12 @@ impl App {
         self.section_border_mode.label()
     }
 
-    pub(crate) fn set_section_border_mode(&mut self, mode: SectionBorderMode) {
-        self.section_border_mode = mode;
-    }
-
     pub(crate) fn show_note_glyphs_label(&self) -> &'static str {
         if self.show_note_glyphs {
             "on"
         } else {
             "off"
         }
-    }
-
-    pub(crate) fn search_mode_label(&self) -> &'static str {
-        self.search_mode.label()
     }
 
     pub(crate) fn cycle_search_mode(&mut self, store: &Store, forward: bool) -> TuiResult<()> {
@@ -115,7 +107,7 @@ impl App {
         };
         store.set_app_setting(Self::SEARCH_MODE_SETTING_KEY, self.search_mode.label())?;
         self.refresh(store)?;
-        self.status = format!("Search mode: {}", self.search_mode_label());
+        self.status = format!("Search mode: {}", self.search_mode.label());
         Ok(())
     }
 
@@ -124,7 +116,7 @@ impl App {
             .get_app_setting(Self::AUTO_REFRESH_SETTING_KEY)?
             .and_then(|value| AutoRefreshInterval::from_label(&value))
             .unwrap_or(AutoRefreshInterval::Off);
-        self.auto_refresh_last_tick = Instant::now();
+        self.auto_refresh_last_tick = Tick(Instant::now());
         Ok(())
     }
 
@@ -205,12 +197,12 @@ impl App {
             .auto_refresh_interval
             .as_duration()
             .is_some_and(|interval| {
-                self.mode == Mode::Normal && self.auto_refresh_last_tick.elapsed() >= interval
+                self.mode == Mode::Normal && self.auto_refresh_last_tick.0.elapsed() >= interval
             });
         if due {
             self.maybe_run_temporal_reevaluation(aglet)?;
             self.refresh(aglet.store())?;
-            self.auto_refresh_last_tick = Instant::now();
+            self.auto_refresh_last_tick = Tick(Instant::now());
         }
         Ok(due)
     }
@@ -255,7 +247,7 @@ impl App {
         self.load_last_view_name(aglet.store())?;
         self.refresh(aglet.store())?; // re-resolve slots for the restored view
         self.load_display_settings(aglet.store())?;
-        self.auto_refresh_last_tick = Instant::now();
+        self.auto_refresh_last_tick = Tick(Instant::now());
         self.last_temporal_refresh_minute = Some(Self::current_minute_key());
         let mut needs_redraw = true;
 
@@ -637,10 +629,7 @@ impl App {
             return Ok(());
         }
         let to_title = self.slots[to_index].title.clone();
-        let view = self
-            .current_view()
-            .cloned()
-            .ok_or("No active view".to_string())?;
+        let view = self.current_view().cloned().ok_or("No active view")?;
         let from_section = Self::section_for_context(&view, &self.slots[self.slot_index].context)?;
         let to_section = Self::section_for_context(&view, &self.slots[to_index].context)?;
         let preview =
@@ -719,16 +708,14 @@ impl App {
     }
 
     fn section_for_context(view: &View, context: &SlotContext) -> TuiResult<Option<Section>> {
-        let (SlotContext::Section { section_index }
-        | SlotContext::GeneratedSection { section_index, .. }) = context
-        else {
+        let Some(section_index) = context.section_index() else {
             return Ok(None);
         };
         let mut section = view
             .sections
-            .get(*section_index)
+            .get(section_index)
             .cloned()
-            .ok_or("Section not found".to_string())?;
+            .ok_or("Section not found")?;
         if let SlotContext::GeneratedSection {
             on_insert_assign,
             on_remove_unassign,
@@ -770,13 +757,7 @@ impl App {
         };
         let today = jiff::Zoned::now().date();
         let sections = generate_datebook_sections(config, today);
-        let ds = sections.get(section_index)?;
-        Some(format!(
-            "{:04}-{:02}-{:02}",
-            ds.range_start.date().year(),
-            ds.range_start.date().month(),
-            ds.range_start.date().day()
-        ))
+        Some(sections.get(section_index)?.range_start.date().to_string())
     }
 
     pub(crate) fn current_slot_sort_column(&self) -> Option<SlotSortColumn> {
@@ -786,12 +767,9 @@ impl App {
 
     /// The current view's section backing `slot` (none for the unmatched slot).
     fn slot_section(&self, slot: &Slot) -> Option<&Section> {
-        let (SlotContext::Section { section_index }
-        | SlotContext::GeneratedSection { section_index, .. }) = slot.context
-        else {
-            return None;
-        };
-        self.current_view()?.sections.get(section_index)
+        self.current_view()?
+            .sections
+            .get(slot.context.section_index()?)
     }
 
     pub(crate) fn slot_sort_column_for_board_index(
@@ -882,13 +860,6 @@ impl App {
     pub(crate) fn classification_pending_suffix(&self) -> Option<String> {
         let count = self.classification.ui.pending_count;
         (count > 0).then(|| pending_suggestions_label(count))
-    }
-
-    pub(crate) fn assignment_event_status_summary(
-        &self,
-        result: &aglet_core::engine::ProcessItemResult,
-    ) -> Option<String> {
-        self.assignment_event_status_summary_for_item(result, None)
     }
 
     /// Status summary for assignment events. Implicit/derived additions lead
@@ -1104,10 +1075,7 @@ impl App {
             .iter()
             .map(|(category_id, assignment)| InspectAssignmentRow {
                 category_id: *category_id,
-                category_name: category_names
-                    .get(category_id)
-                    .cloned()
-                    .unwrap_or_else(|| category_id.to_string()),
+                category_name: category_label(&category_names, category_id),
                 source_label: format!("{:?}", assignment.source()),
                 origin_label: assignment.origin.clone().unwrap_or_else(|| "-".to_string()),
                 explanation_label: assignment
@@ -1242,26 +1210,10 @@ impl App {
         row_indices: Vec<usize>,
         query: &str,
     ) -> Vec<usize> {
-        let query = query.trim();
-        if query.is_empty() {
-            return row_indices;
-        }
-        let name = |row_index: &usize| self.category_rows.get(*row_index).map(|row| &row.name);
-        if self.search_mode == SearchMode::Substring {
-            let query = query.to_ascii_lowercase();
-            return row_indices
-                .into_iter()
-                .filter(|row_index| {
-                    name(row_index).is_some_and(|name| name.to_ascii_lowercase().contains(&query))
-                })
-                .collect();
-        }
-        crate::fuzzy::ranked_indices_by_label(&row_indices, query, |row_index| {
-            name(row_index).cloned().unwrap_or_default()
+        filter_by_name(row_indices, query, self.search_mode, |row_index| {
+            let row = self.category_rows.get(*row_index);
+            row.map(|row| row.name.clone()).unwrap_or_default()
         })
-        .into_iter()
-        .filter_map(|index| row_indices.get(index).copied())
-        .collect()
     }
 
     pub(crate) fn item_assign_selected_category_row_index(&self) -> Option<usize> {

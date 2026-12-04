@@ -70,30 +70,25 @@ fn run_classification_job(job: &BackgroundClassificationJob) -> ClassifyResult {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
 
     let id = job.item_id;
-    let (log, candidates, debug_summaries, error) = match result {
-        Ok(Ok((candidates, debug_summaries))) => (
-            format!(
-                "background_classification: success item_id={id} candidates={} debug_summaries={debug_summaries:?}",
-                candidates.len()
-            ),
-            candidates,
-            debug_summaries,
-            None,
-        ),
-        Ok(Err(e)) => (
-            format!("background_classification: error item_id={id} error={e}"),
-            vec![],
-            vec![],
-            Some(e.to_string()),
-        ),
-        Err(_panic) => (
-            format!("background_classification: panic item_id={id} error=classification provider panicked"),
-            vec![],
-            vec![],
-            Some("classification provider panicked".to_string()),
+    let (outcome, candidates, debug_summaries, error) = match result {
+        Ok(Ok((candidates, debug_summaries))) => ("success", candidates, debug_summaries, None),
+        Ok(Err(e)) => ("error", vec![], vec![], Some(e.to_string())),
+        Err(_panic) => {
+            let error = "classification provider panicked".to_string();
+            ("panic", vec![], vec![], Some(error))
+        }
+    };
+    let detail = match &error {
+        Some(error) => format!("error={error}"),
+        None => format!(
+            "candidates={} debug_summaries={debug_summaries:?}",
+            candidates.len()
         ),
     };
-    append_debug_log(job.debug, &log);
+    append_debug_log(
+        job.debug,
+        &format!("background_classification: {outcome} item_id={id} {detail}"),
+    );
     ClassifyResult {
         item_id: job.item_id,
         item_revision_hash: job.item_revision_hash.clone(),

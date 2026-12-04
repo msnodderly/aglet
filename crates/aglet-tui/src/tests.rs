@@ -7718,7 +7718,7 @@ fn auto_refresh_timer_reloads_in_normal_mode_when_due() {
     app.refresh(&store).expect("initial refresh");
     app.mode = Mode::Normal;
     app.auto_refresh_interval = AutoRefreshInterval::OneSecond;
-    app.auto_refresh_last_tick = Instant::now() - Duration::from_secs(2);
+    app.auto_refresh_last_tick = super::Tick(Instant::now() - Duration::from_secs(2));
 
     let external = Item::new("Externally added by timer".to_string());
     store.create_item(&external).expect("create external item");
@@ -7758,7 +7758,7 @@ fn auto_refresh_timer_skips_text_entry_modes() {
     app.refresh(&store).expect("initial refresh");
     app.mode = Mode::InputPanel;
     app.auto_refresh_interval = AutoRefreshInterval::OneSecond;
-    app.auto_refresh_last_tick = Instant::now() - Duration::from_secs(2);
+    app.auto_refresh_last_tick = super::Tick(Instant::now() - Duration::from_secs(2));
 
     let external = Item::new("Should remain hidden while editing".to_string());
     store.create_item(&external).expect("create external item");
@@ -16656,7 +16656,7 @@ fn board_layout_helpers_fit_columns_within_slot_width() {
     ];
 
     let slot_width = 64u16;
-    let dynamic = compute_board_layout(&columns, &categories, &names, "Item", slot_width);
+    let dynamic = compute_board_layout(&columns, &categories, &names, slot_width);
     let dynamic_used = dynamic.marker
         + dynamic.note
         + dynamic.item

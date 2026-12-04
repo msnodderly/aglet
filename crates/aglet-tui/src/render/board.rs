@@ -1005,7 +1005,6 @@ impl App {
             &section.columns,
             &self.categories,
             category_names,
-            &item_label,
             inner_width,
         );
         let mut item_width = layout.item;
