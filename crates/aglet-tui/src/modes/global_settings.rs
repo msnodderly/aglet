@@ -1,5 +1,6 @@
 use aglet_core::classification::SemanticProviderKind;
 
+use crate::input_panel::InputPanel;
 use crate::modes::classification::{
     cycle_value, literal_mode_label, semantic_mode_label, LITERAL_MODES, SEMANTIC_MODES,
 };
@@ -128,10 +129,7 @@ impl App {
             ),
             _ => return,
         };
-        self.input_panel = Some(input_panel::InputPanel::new_name_input(
-            &current_value,
-            label,
-        ));
+        self.input_panel = Some(InputPanel::new_name_input(&current_value, label));
         self.name_input_context = Some(context);
         self.mode = Mode::InputPanel;
         self.status = format!("{label}: edit text and press Enter to save");

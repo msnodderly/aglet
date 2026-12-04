@@ -160,14 +160,9 @@ impl App {
     }
 
     pub(crate) fn normalize_view_edit_sections_selection_for_filter(&mut self) {
-        let Some(visible) = self
-            .view_edit_state
-            .as_ref()
-            .map(|state| self.view_edit_visible_section_indices(state))
-        else {
-            return;
-        };
-        let Some(state) = &mut self.view_edit_state else {
+        let state = self.view_edit_state.as_ref();
+        let visible = state.map(|state| self.view_edit_visible_section_indices(state));
+        let (Some(visible), Some(state)) = (visible, &mut self.view_edit_state) else {
             return;
         };
         if visible.is_empty() {
