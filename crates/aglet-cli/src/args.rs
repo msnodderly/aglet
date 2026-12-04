@@ -170,25 +170,13 @@ pub(crate) enum Command {
         #[arg(long = "not-blocked", conflicts_with = "blocked")]
         not_blocked: bool,
         /// Numeric equality filter (repeat for AND): category value must equal VALUE.
-        #[arg(
-            long = "value-eq",
-            value_names = ["CATEGORY", "VALUE"],
-            num_args = 2
-        )]
+        #[arg(long = "value-eq", value_names = ["CATEGORY", "VALUE"], num_args = 2)]
         value_eq: Vec<String>,
         /// Numeric membership filter (repeat for AND): category value must be in CSV_VALUES.
-        #[arg(
-            long = "value-in",
-            value_names = ["CATEGORY", "CSV_VALUES"],
-            num_args = 2
-        )]
+        #[arg(long = "value-in", value_names = ["CATEGORY", "CSV_VALUES"], num_args = 2)]
         value_in: Vec<String>,
         /// Numeric max filter (repeat for AND): category value must be <= VALUE.
-        #[arg(
-            long = "value-max",
-            value_names = ["CATEGORY", "VALUE"],
-            num_args = 2
-        )]
+        #[arg(long = "value-max", value_names = ["CATEGORY", "VALUE"], num_args = 2)]
         value_max: Vec<String>,
         /// Sort key(s): item, when, or category name. Repeat for multi-key sorting.
         /// Optional suffix `:asc` or `:desc` (default: asc).
@@ -751,7 +739,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Set a summary function on a section column
-    #[command(name = "set-summary")]
     SetSummary {
         /// View name (case-insensitive).
         name: String,
@@ -783,7 +770,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Set or clear the item column label for a view
-    #[command(name = "set-item-label")]
     SetItemLabel {
         /// View name (case-insensitive).
         name: String,
@@ -795,7 +781,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Replace the remove-from-view category set
-    #[command(name = "set-remove-from-view")]
     SetRemoveFromView {
         /// View name (case-insensitive).
         name: String,
@@ -807,7 +792,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Create a datebook (date-interval) view
-    #[command(name = "create-datebook")]
     CreateDatebook {
         /// New view name.
         name: String,
@@ -826,7 +810,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Shift a datebook view's browse window
-    #[command(name = "datebook-browse")]
     DatebookBrowse {
         /// View name (case-insensitive).
         name: String,
@@ -1026,7 +1009,6 @@ pub(crate) enum ImportCommand {
 #[derive(Subcommand, Debug)]
 pub(crate) enum LinkCommand {
     /// Create a dependency link: ITEM depends on DEPENDS_ON_ITEM
-    #[command(name = "depends-on")]
     DependsOn {
         /// Item id that depends on another item.
         item_id: String,
@@ -1062,7 +1044,6 @@ pub(crate) enum UnlinkCommand {
     },
 
     /// Remove a dependency link: ITEM no longer depends on DEPENDS_ON_ITEM
-    #[command(name = "depends-on")]
     DependsOn {
         /// Item id that currently depends on another item.
         item_id: String,
