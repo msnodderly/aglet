@@ -67,43 +67,36 @@ impl Classifier for SubstringClassifier {
 }
 
 fn contains_normalized_phrase(haystack: &[String], needle: &[String]) -> bool {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return false;
-    }
-    haystack
-        .windows(needle.len())
-        .any(|window| window.iter().zip(needle).all(|(left, right)| left == right))
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
 }
 
 fn tokenize_and_normalize(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
+    let is_word = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_alphanumeric);
     let mut tokens = Vec::new();
     let mut index = 0usize;
 
     while index < bytes.len() {
-        if !is_ascii_word_char(bytes[index]) {
+        if !is_word(index) {
             index += 1;
             continue;
         }
 
         let start = index;
-        while index < bytes.len() && is_ascii_word_char(bytes[index]) {
+        while is_word(index) {
             index += 1;
         }
+        tokens.push(normalize_token(&text[start..index]));
 
-        let token_end = index;
-        if index + 1 < bytes.len()
-            && bytes[index] == b'\''
-            && (bytes[index + 1] == b's' || bytes[index + 1] == b'S')
-            && (index + 2 == bytes.len() || !is_ascii_word_char(bytes[index + 2]))
+        // A possessive `'s` ends the word: "Sarah's" is the token "sarah".
+        if bytes.get(index) == Some(&b'\'')
+            && matches!(bytes.get(index + 1), Some(b's' | b'S'))
+            && !is_word(index + 2)
         {
             index += 2;
-        }
-
-        let token = String::from_utf8_lossy(&bytes[start..token_end]).to_string();
-        let token = normalize_token(&token);
-        if !token.is_empty() {
-            tokens.push(token);
         }
     }
 
@@ -116,63 +109,43 @@ fn normalize_token(token: &str) -> String {
         return lower;
     }
 
-    if let Some(stem) = lower.strip_suffix("ies") {
+    if let Some(stem) = lower
+        .strip_suffix("ies")
+        .or_else(|| lower.strip_suffix("ied"))
+    {
         return format!("{stem}y");
     }
-    if let Some(stem) = lower.strip_suffix("ied") {
-        return format!("{stem}y");
-    }
-    for suffix in ["ing", "ers", "er", "ed", "es"] {
-        if let Some(stem) = lower.strip_suffix(suffix) {
-            if stem.chars().count() >= 3 {
-                return stem.to_string();
-            }
+    for suffix in ["ing", "ers", "er", "ed", "es", "s"] {
+        // A double s ("class") is not a plural.
+        if suffix == "s" && lower.ends_with("ss") {
+            continue;
         }
-    }
-    if !lower.ends_with("ss") {
-        if let Some(stem) = lower.strip_suffix('s') {
-            if stem.chars().count() >= 3 {
-                return stem.to_string();
-            }
+        if let Some(stem) = lower
+            .strip_suffix(suffix)
+            .filter(|stem| stem.chars().count() >= 3)
+        {
+            return stem.to_string();
         }
     }
 
     lower
 }
 
-fn is_ascii_word_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-}
-
 /// Extract unique hashtag tokens from text, normalized to lowercase and without `#`.
+/// A token is the run of ASCII letters, digits, `-`, and `_` after a `#`.
 pub fn extract_hashtag_tokens(text: &str) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let mut tokens = Vec::new();
     let mut seen = HashSet::new();
-    let mut index = 0usize;
-
-    while index < bytes.len() {
-        if bytes[index] != b'#' {
-            index += 1;
-            continue;
-        }
-
-        let mut cursor = index + 1;
-        while cursor < bytes.len() && is_hashtag_token_char(bytes[cursor]) {
-            cursor += 1;
-        }
-
-        if cursor > index + 1 {
-            let token = String::from_utf8_lossy(&bytes[index + 1..cursor]).to_ascii_lowercase();
-            if seen.insert(token.clone()) {
-                tokens.push(token);
-            }
-        }
-
-        index = cursor;
-    }
-
-    tokens
+    text.split('#')
+        .skip(1)
+        .map(|after_hash| {
+            after_hash
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect::<String>()
+                .to_ascii_lowercase()
+        })
+        .filter(|token| !token.is_empty() && seen.insert(token.clone()))
+        .collect()
 }
 
 /// Return hashtag tokens that do not match existing category names.
@@ -186,10 +159,6 @@ pub fn unknown_hashtag_tokens(text: &str, category_names: &[String]) -> Vec<Stri
         .into_iter()
         .filter(|token| !known_categories.contains(token))
         .collect()
-}
-
-fn is_hashtag_token_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
 #[cfg(test)]
