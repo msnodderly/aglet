@@ -242,9 +242,7 @@ pub(crate) fn query_from_category_names(
 }
 
 pub(crate) fn ensure_mutable_view(view: &View) -> CliResult {
-    if view.name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME)
-        || view.name.eq_ignore_ascii_case(DEFAULT_VIEW_NAME)
-    {
+    if aglet_core::store::is_system_view_name(&view.name) {
         return Err(format!("cannot modify system view: {}", view.name).into());
     }
     Ok(())

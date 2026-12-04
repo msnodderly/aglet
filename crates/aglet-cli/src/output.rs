@@ -242,14 +242,21 @@ pub(crate) fn build_markdown_export(
     Ok(out)
 }
 
-pub(crate) fn print_items_json(
+/// Prints items outside any view: a JSON `items` list or an item table.
+pub(crate) fn print_items(
     items: &[Item],
     category_names: &HashMap<CategoryId, String>,
     sort_keys: &[SortKey],
     categories: &[Category],
+    output_format: OutputFormatArg,
+    table_style: TableStyle,
 ) -> CliResult {
-    let items = json_rows(items, category_names, sort_keys, categories, None);
-    print_json(&JsonItemsOutput { items })
+    if output_format == OutputFormatArg::Json {
+        let items = json_rows(items, category_names, sort_keys, categories, None);
+        return print_json(&JsonItemsOutput { items });
+    }
+    print_item_table(items, category_names, sort_keys, categories, table_style);
+    Ok(())
 }
 
 pub(crate) fn view_category_alias_rows(

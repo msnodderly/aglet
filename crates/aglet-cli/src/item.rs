@@ -418,17 +418,14 @@ pub(crate) fn cmd_list(
         }
     };
     let Some(view) = view else {
-        if output_format == OutputFormatArg::Json {
-            return print_items_json(&items, &category_names, &sort_keys, &categories);
-        }
-        print_item_table(
+        return print_items(
             &items,
             &category_names,
             &sort_keys,
             &categories,
+            output_format,
             table_style,
         );
-        return Ok(());
     };
     if view.name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
         if let Some(workflow) = resolve_workflow_config(store)? {
@@ -579,17 +576,14 @@ pub(crate) fn cmd_search(
     if let Some(blocked) = dependency_state_filter {
         retain_items_by_dependency_state(store, &mut matched_items, blocked)?;
     }
-    if output_format == OutputFormatArg::Json {
-        return print_items_json(&matched_items, &category_names, &[], &categories);
-    }
-    print_item_table(
+    print_items(
         &matched_items,
         &category_names,
         &[],
         &categories,
+        output_format,
         table_style,
-    );
-    Ok(())
+    )
 }
 
 pub(crate) fn cmd_export(
