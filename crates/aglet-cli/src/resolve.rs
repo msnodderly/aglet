@@ -11,47 +11,40 @@ pub(crate) fn resolve_item_id(input: &str, store: &Store) -> CliResult<ItemId> {
     Ok(store.resolve_item_prefix(input)?)
 }
 
-pub(crate) fn print_process_warnings(result: &aglet_core::engine::ProcessItemResult) {
-    for warning in &result.warnings {
+pub(crate) fn print_warnings(warnings: &[String]) {
+    for warning in warnings {
         eprintln!("warning: {warning}");
     }
 }
 
-pub(crate) fn print_bulk_warnings(result: &aglet_core::engine::EvaluateAllItemsResult) {
-    for warning in &result.warnings {
-        eprintln!("warning: {warning}");
+/// Prints `new_assignments=N` when processing added categories, then any
+/// warnings.
+pub(crate) fn print_process_result(result: &aglet_core::engine::ProcessItemResult) {
+    if !result.new_assignments.is_empty() {
+        println!("new_assignments={}", result.new_assignments.len());
     }
+    print_warnings(&result.warnings);
 }
 
-pub(crate) fn describe_category_targets(
-    targets: &HashSet<CategoryId>,
-    category_names: &HashMap<CategoryId, String>,
-) -> String {
-    let mut names: Vec<String> = targets
-        .iter()
-        .map(|id| {
-            category_names
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| "(deleted)".to_string())
-        })
-        .collect();
-    names.sort();
-    format!("[{}]", names.join(", "))
+/// The `processed_items=N, affected_items=M` tail of bulk-update messages.
+pub(crate) fn bulk_counts(result: &aglet_core::engine::EvaluateAllItemsResult) -> String {
+    let (processed, affected) = (result.processed_items, result.affected_items);
+    format!("processed_items={processed}, affected_items={affected}")
 }
 
 pub(crate) fn describe_category_action(
     action: &Action,
     category_names: &HashMap<CategoryId, String>,
 ) -> String {
-    match action.category_targets() {
-        Some(targets) => format!(
-            "{} {}",
-            action.kind_label(),
-            describe_category_targets(targets, category_names)
-        ),
-        None => action.kind_label().to_string(),
-    }
+    let Some(targets) = action.category_targets() else {
+        return action.kind_label().to_string();
+    };
+    let mut names: Vec<&str> = targets
+        .iter()
+        .map(|id| category_names.get(id).map_or("(deleted)", String::as_str))
+        .collect();
+    names.sort();
+    format!("{} [{}]", action.kind_label(), names.join(", "))
 }
 
 pub(crate) fn indexed_category_action_row(
@@ -59,19 +52,22 @@ pub(crate) fn indexed_category_action_row(
     action: &Action,
     category_names: &HashMap<CategoryId, String>,
 ) -> String {
-    format!(
-        "{}. {}",
-        index + 1,
-        describe_category_action(action, category_names)
-    )
+    let description = describe_category_action(action, category_names);
+    format!("{}. {description}", index + 1)
 }
 
-pub(crate) fn category_id_by_name(categories: &[Category], name: &str) -> CliResult<CategoryId> {
+pub(crate) fn category_by_name<'a>(
+    categories: &'a [Category],
+    name: &str,
+) -> CliResult<&'a Category> {
     categories
         .iter()
         .find(|category| category.name.eq_ignore_ascii_case(name))
-        .map(|category| category.id)
         .ok_or_else(|| format!("category not found: {name}").into())
+}
+
+pub(crate) fn category_id_by_name(categories: &[Category], name: &str) -> CliResult<CategoryId> {
+    Ok(category_by_name(categories, name)?.id)
 }
 
 pub(crate) fn names_to_category_ids(
@@ -113,13 +109,6 @@ pub(crate) fn duplicate_category_create_error(
     )
 }
 
-pub(crate) fn category_value_kind_label(kind: CategoryValueKind) -> &'static str {
-    match kind {
-        CategoryValueKind::Tag => "Tag",
-        CategoryValueKind::Numeric => "Numeric",
-    }
-}
-
 pub(crate) fn parse_decimal_value(input: &str) -> CliResult<Decimal> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -154,25 +143,22 @@ pub(crate) fn parse_when_datetime_input(input: &str) -> CliResult<DateTime> {
     ).into())
 }
 
+/// Resolves `--category` names to `(id, name)` tag assignments, skipping
+/// repeats and rejecting Numeric categories.
 pub(crate) fn resolve_tag_category_assignments(
     categories: &[Category],
     names: &[String],
 ) -> CliResult<Vec<(CategoryId, String)>> {
-    let mut assignments = Vec::new();
-    let mut seen = HashSet::new();
+    let mut assignments: Vec<(CategoryId, String)> = Vec::new();
     for name in names {
-        let category_id = category_id_by_name(categories, name)?;
-        if !seen.insert(category_id) {
+        let category = category_by_name(categories, name)?;
+        if assignments.iter().any(|(id, _)| *id == category.id) {
             continue;
         }
-        let category = categories
-            .iter()
-            .find(|category| category.id == category_id)
-            .ok_or_else(|| format!("category not found: {name}"))?;
         if category.value_kind == CategoryValueKind::Numeric {
             return Err(format!(
-                "category '{}' is Numeric; use --value \"{}=<number>\" instead",
-                category.name, category.name
+                "category '{0}' is Numeric; use --value \"{0}=<number>\" instead",
+                category.name
             )
             .into());
         }
@@ -181,12 +167,13 @@ pub(crate) fn resolve_tag_category_assignments(
     Ok(assignments)
 }
 
+/// Resolves `--value CATEGORY=NUMBER` specs to `(id, value)` pairs; a later
+/// spec for the same category replaces an earlier one.
 pub(crate) fn resolve_value_assignments(
     categories: &[Category],
     specs: &[String],
-) -> CliResult<Vec<NumericValueAssignment>> {
-    let mut assignments = Vec::new();
-    let mut seen = HashSet::new();
+) -> CliResult<Vec<(CategoryId, Decimal)>> {
+    let mut assignments: Vec<(CategoryId, Decimal)> = Vec::new();
     for spec in specs {
         let (category_name, raw_value) = spec
             .split_once('=')
@@ -198,58 +185,40 @@ pub(crate) fn resolve_value_assignments(
             );
         }
         let value = parse_decimal_value(raw_value)?;
-        let category_id = category_id_by_name(categories, category_name)?;
-        let category = categories
-            .iter()
-            .find(|category| category.id == category_id)
-            .ok_or_else(|| format!("category not found: {category_name}"))?;
+        let category = category_by_name(categories, category_name)?;
         if category.value_kind != CategoryValueKind::Numeric {
             return Err(format!(
-                "category '{}' is not Numeric; use --category \"{}\" instead",
-                category.name, category.name
+                "category '{0}' is not Numeric; use --category \"{0}\" instead",
+                category.name
             )
             .into());
         }
-        if !seen.insert(category_id) {
-            assignments.retain(|assignment: &NumericValueAssignment| {
-                assignment.category_id != category_id
-            });
-        }
-        assignments.push(NumericValueAssignment {
-            category_id,
-            category_name: category.name.clone(),
-            value,
-        });
+        assignments.retain(|(id, _)| *id != category.id);
+        assignments.push((category.id, value));
     }
     Ok(assignments)
 }
 
-pub(crate) fn apply_tag_category_assignment(
+/// Applies resolved tag and numeric assignments to a new item. Assigning
+/// `Done` marks the item done instead.
+pub(crate) fn apply_assignments(
     aglet: &Aglet<'_>,
     item_id: ItemId,
-    category_id: CategoryId,
-    category_name: &str,
+    tags: Vec<(CategoryId, String)>,
+    values: Vec<(CategoryId, Decimal)>,
 ) -> CliResult {
-    if category_name.eq_ignore_ascii_case("Done") {
-        aglet.mark_item_done(item_id)?;
-        return Ok(());
+    for (category_id, category_name) in tags {
+        if category_name.eq_ignore_ascii_case("Done") {
+            aglet.mark_item_done(item_id)?;
+        } else {
+            let origin = Some("manual:cli.assign".to_string());
+            aglet.assign_item_manual(item_id, category_id, origin)?;
+        }
     }
-
-    aglet.assign_item_manual(item_id, category_id, Some("manual:cli.assign".to_string()))?;
-    Ok(())
-}
-
-pub(crate) fn apply_numeric_value_assignment(
-    aglet: &Aglet<'_>,
-    item_id: ItemId,
-    assignment: NumericValueAssignment,
-) -> CliResult {
-    aglet.assign_item_numeric_manual(
-        item_id,
-        assignment.category_id,
-        assignment.value,
-        Some("manual:cli.set-value".to_string()),
-    )?;
+    for (category_id, value) in values {
+        let origin = Some("manual:cli.set-value".to_string());
+        aglet.assign_item_numeric_manual(item_id, category_id, value, origin)?;
+    }
     Ok(())
 }
 
@@ -260,14 +229,14 @@ pub(crate) fn query_from_category_names(
     exclude: &[String],
 ) -> CliResult<Query> {
     let mut query = Query::default();
-    for category_id in names_to_category_ids(categories, include)? {
-        query.set_criterion(CriterionMode::And, category_id);
-    }
-    for category_id in names_to_category_ids(categories, or_include)? {
-        query.set_criterion(CriterionMode::Or, category_id);
-    }
-    for category_id in names_to_category_ids(categories, exclude)? {
-        query.set_criterion(CriterionMode::Not, category_id);
+    for (mode, names) in [
+        (CriterionMode::And, include),
+        (CriterionMode::Or, or_include),
+        (CriterionMode::Not, exclude),
+    ] {
+        for category_id in names_to_category_ids(categories, names)? {
+            query.set_criterion(mode, category_id);
+        }
     }
     Ok(query)
 }
@@ -284,11 +253,8 @@ pub(crate) fn ensure_mutable_view(view: &View) -> CliResult {
 pub(crate) fn section_mut(view: &mut View, section_index: usize) -> CliResult<&mut Section> {
     let section_count = view.sections.len();
     view.sections.get_mut(section_index).ok_or_else(|| {
-        format!(
-            "section index {} out of range (view has {} sections)",
-            section_index, section_count
-        )
-        .into()
+        format!("section index {section_index} out of range (view has {section_count} sections)")
+            .into()
     })
 }
 
@@ -306,7 +272,7 @@ pub(crate) fn find_column_index(
                 .get(&column.heading)
                 .is_some_and(|name| name.eq_ignore_ascii_case(&wanted))
         })
-        .ok_or_else(|| format!("column '{}' not found", column_name).into())
+        .ok_or_else(|| format!("column '{column_name}' not found").into())
 }
 
 pub(crate) fn parse_source_parent_mapping(
@@ -327,6 +293,8 @@ pub(crate) fn parse_source_parent_mapping(
     Ok((source.to_string(), parent.to_string()))
 }
 
+/// Returns the id of the category named `name`, creating it (and its
+/// parent, as a Tag) when missing.
 pub(crate) fn ensure_category_exists(
     aglet: &Aglet<'_>,
     store: &Store,
@@ -335,40 +303,24 @@ pub(crate) fn ensure_category_exists(
     value_kind: CategoryValueKind,
 ) -> CliResult<CategoryId> {
     if parent_name.is_some_and(|parent| parent.eq_ignore_ascii_case(name)) {
-        return Err(format!("category '{}' cannot use itself as a parent", name).into());
+        return Err(format!("category '{name}' cannot use itself as a parent").into());
     }
 
-    let existing_categories = store.get_hierarchy()?;
-    if let Some(existing) = existing_categories
-        .iter()
-        .find(|category| category.name.eq_ignore_ascii_case(name))
-    {
+    if let Ok(existing) = category_by_name(&store.get_hierarchy()?, name) {
         if existing.value_kind != value_kind {
             return Err(format!(
-                "category '{}' already exists with type {}; expected {}",
-                existing.name,
-                category_value_kind_label(existing.value_kind),
-                category_value_kind_label(value_kind)
+                "category '{}' already exists with type {:?}; expected {value_kind:?}",
+                existing.name, existing.value_kind
             )
             .into());
         }
         return Ok(existing.id);
     }
 
-    let parent_id = if let Some(parent_name) = parent_name {
-        Some(ensure_category_exists(
-            aglet,
-            store,
-            parent_name,
-            None,
-            CategoryValueKind::Tag,
-        )?)
-    } else {
-        None
-    };
-
     let mut category = Category::new(name.to_string());
-    category.parent = parent_id;
+    category.parent = parent_name
+        .map(|parent| ensure_category_exists(aglet, store, parent, None, CategoryValueKind::Tag))
+        .transpose()?;
     category.value_kind = value_kind;
     aglet.create_category(&category)?;
     Ok(category.id)
@@ -396,8 +348,25 @@ pub(crate) fn parse_sort_specs(
         .collect()
 }
 
+/// Parses `COLUMN[:asc|desc]`: `item`, `when`, or a category name. A suffix
+/// other than asc/desc is treated as part of the column name.
 pub(crate) fn parse_sort_spec(arg: &str, categories: &[Category]) -> CliResult<SortKey> {
-    let (raw_field, direction) = parse_sort_field_and_direction(arg)?;
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return Err("sort key cannot be empty".into());
+    }
+    let (raw_field, direction) = match trimmed.rsplit_once(':') {
+        Some((field, suffix)) if suffix.eq_ignore_ascii_case("asc") => (field, SortDirection::Asc),
+        Some((field, suffix)) if suffix.eq_ignore_ascii_case("desc") => {
+            (field, SortDirection::Desc)
+        }
+        _ => (trimmed, SortDirection::Asc),
+    };
+    let raw_field = raw_field.trim();
+    if raw_field.is_empty() {
+        return Err(format!("invalid sort key '{arg}': missing column name").into());
+    }
+
     let field = if raw_field.eq_ignore_ascii_case("item") {
         SortField::ItemText
     } else if raw_field.eq_ignore_ascii_case("when") {
@@ -405,30 +374,5 @@ pub(crate) fn parse_sort_spec(arg: &str, categories: &[Category]) -> CliResult<S
     } else {
         SortField::Category(category_id_by_name(categories, raw_field)?)
     };
-
     Ok(SortKey { field, direction })
-}
-
-pub(crate) fn parse_sort_field_and_direction(arg: &str) -> CliResult<(&str, SortDirection)> {
-    let trimmed = arg.trim();
-    if trimmed.is_empty() {
-        return Err("sort key cannot be empty".into());
-    }
-
-    if let Some((field, direction_suffix)) = trimmed.rsplit_once(':') {
-        let direction = if direction_suffix.eq_ignore_ascii_case("asc") {
-            SortDirection::Asc
-        } else if direction_suffix.eq_ignore_ascii_case("desc") {
-            SortDirection::Desc
-        } else {
-            return Ok((trimmed, SortDirection::Asc));
-        };
-        let field = field.trim();
-        if field.is_empty() {
-            return Err(format!("invalid sort key '{arg}': missing column name").into());
-        }
-        Ok((field, direction))
-    } else {
-        Ok((trimmed, SortDirection::Asc))
-    }
 }
