@@ -13,7 +13,6 @@ impl App {
             .iter()
             .filter(|item| !item.suggestions.is_empty())
             .map(|item| SuggestionReviewItem {
-                item_id: item.item_id,
                 item_text: item.item_text.clone(),
                 note_excerpt: item.note_excerpt.clone(),
                 current_assignments: item.current_assignments.clone(),
@@ -53,178 +52,69 @@ impl App {
         key: KeyEvent,
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
-        let code = key.code;
-        match code {
+        match key.code {
             KeyCode::Esc => {
                 self.classification.suggestion_review = None;
                 self.mode = Mode::Normal;
                 self.status = "Suggestion review closed".to_string();
             }
-            KeyCode::Char('?') => {
-                self.mode = Mode::HelpPanel { scroll: 0 };
-            }
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Char('?') => self.mode = Mode::HelpPanel { scroll: 0 },
+            KeyCode::Enter => self.confirm_suggestion_review_item(aglet)?,
+            code => {
                 if let Some(state) = &mut self.classification.suggestion_review {
-                    state.focus = match state.focus {
-                        SuggestionReviewFocus::Items => SuggestionReviewFocus::Suggestions,
-                        SuggestionReviewFocus::Suggestions => SuggestionReviewFocus::Items,
-                    };
-                }
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                if let Some(state) = &mut self.classification.suggestion_review {
-                    match state.focus {
-                        SuggestionReviewFocus::Items => {
-                            let len = state.items.len();
-                            if len > 0 {
-                                state.item_index = (state.item_index + 1) % len;
-                                state.suggestion_cursor = 0;
-                            }
-                        }
-                        SuggestionReviewFocus::Suggestions => {
-                            if let Some(item) = state.items.get(state.item_index) {
-                                let len = item.suggestions.len();
-                                if len > 0 {
-                                    state.suggestion_cursor = (state.suggestion_cursor + 1) % len;
-                                }
-                            }
-                        }
+                    if let Some(status) = state.handle_key(code) {
+                        self.status = status.to_string();
                     }
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                if let Some(state) = &mut self.classification.suggestion_review {
-                    match state.focus {
-                        SuggestionReviewFocus::Items => {
-                            let len = state.items.len();
-                            if len > 0 {
-                                state.item_index = (state.item_index + len - 1) % len;
-                                state.suggestion_cursor = 0;
-                            }
-                        }
-                        SuggestionReviewFocus::Suggestions => {
-                            if let Some(item) = state.items.get(state.item_index) {
-                                let len = item.suggestions.len();
-                                if len > 0 {
-                                    state.suggestion_cursor =
-                                        (state.suggestion_cursor + len - 1) % len;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            KeyCode::Char(' ') => {
-                if let Some(state) = &mut self.classification.suggestion_review {
-                    if state.focus == SuggestionReviewFocus::Suggestions {
-                        if let Some(item) = state.items.get_mut(state.item_index) {
-                            if let Some(s) = item.suggestions.get_mut(state.suggestion_cursor) {
-                                s.accepted = !s.accepted;
-                            }
-                        }
-                    }
-                }
-            }
-            KeyCode::Char('A') => {
-                if let Some(state) = &mut self.classification.suggestion_review {
-                    if let Some(item) = state.items.get_mut(state.item_index) {
-                        for s in &mut item.suggestions {
-                            s.accepted = true;
-                        }
-                        self.status = "All suggestions marked as accepted".to_string();
-                    }
-                }
-            }
-            KeyCode::Char('s') => {
-                // Skip: advance to next item without confirming
-                if let Some(state) = &mut self.classification.suggestion_review {
-                    let len = state.items.len();
-                    if len > 1 {
-                        state.item_index = (state.item_index + 1) % len;
-                        state.suggestion_cursor = 0;
-                        state.focus = SuggestionReviewFocus::Suggestions;
-                        self.status = "Skipped to next item".to_string();
-                    } else {
-                        self.status = "No other items to skip to".to_string();
-                    }
-                }
-            }
-            KeyCode::Enter => {
-                self.confirm_suggestion_review_item(aglet)?;
-            }
-            _ => {}
         }
         Ok(false)
     }
 
     fn confirm_suggestion_review_item(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        // Collect decisions and mutate state in a scoped borrow, then refresh after.
-        let outcome = {
-            let state = match &mut self.classification.suggestion_review {
-                Some(s) => s,
-                None => return Ok(()),
-            };
-
-            let item_index = state.item_index;
-            if item_index >= state.items.len() {
-                return Ok(());
-            }
-
-            let item = &state.items[item_index];
-            let mut accepted_count = 0usize;
-            let mut rejected_count = 0usize;
-
-            for review in &item.suggestions {
-                if review.accepted {
-                    aglet.accept_classification_suggestion(review.suggestion.id)?;
-                    accepted_count += 1;
-                } else {
-                    aglet.reject_classification_suggestion(review.suggestion.id)?;
-                    rejected_count += 1;
-                }
-            }
-
-            state.resolved_count += accepted_count + rejected_count;
-            state.resolved_items += 1;
-            state.items.remove(item_index);
-
-            if state.items.is_empty() {
-                let resolved_count = state.resolved_count;
-                let resolved_items = state.resolved_items;
-                Some((
-                    resolved_count,
-                    resolved_items,
-                    accepted_count,
-                    rejected_count,
-                    true,
-                ))
-            } else {
-                state.item_index = state.item_index.min(state.items.len() - 1);
-                state.suggestion_cursor = 0;
-                state.focus = SuggestionReviewFocus::Suggestions;
-                let remaining = state.items.len();
-                Some((remaining, 0, accepted_count, rejected_count, false))
-            }
+        let Some(state) = &mut self.classification.suggestion_review else {
+            return Ok(());
         };
-
-        if let Some((count, resolved_items, accepted, rejected, is_done)) = outcome {
-            self.refresh(aglet.store())?;
-            if is_done {
-                self.classification.suggestion_review = None;
-                self.mode = Mode::Normal;
-                self.status = format!(
-                    "Review complete: {} suggestion{} resolved across {} item{}",
-                    count,
-                    if count == 1 { "" } else { "s" },
-                    resolved_items,
-                    if resolved_items == 1 { "" } else { "s" },
-                );
+        let Some(item) = state.items.get(state.item_index) else {
+            return Ok(());
+        };
+        let mut accepted = 0usize;
+        for review in &item.suggestions {
+            if review.accepted {
+                aglet.accept_classification_suggestion(review.suggestion.id)?;
+                accepted += 1;
             } else {
-                self.status = format!(
-                    "Confirmed ({accepted} accepted, {rejected} rejected). {count} item{} remaining.",
-                    if count == 1 { "" } else { "s" },
-                );
+                aglet.reject_classification_suggestion(review.suggestion.id)?;
             }
+        }
+        let rejected = item.suggestions.len() - accepted;
+
+        state.resolved_count += accepted + rejected;
+        state.resolved_items += 1;
+        state.items.remove(state.item_index);
+        let remaining = state.items.len();
+        let (resolved_count, resolved_items) = (state.resolved_count, state.resolved_items);
+        if remaining > 0 {
+            state.item_index = state.item_index.min(remaining - 1);
+            state.suggestion_cursor = 0;
+            state.focus = SuggestionReviewFocus::Suggestions;
+        }
+
+        self.refresh(aglet.store())?;
+        let plural = |count: usize| if count == 1 { "" } else { "s" };
+        if remaining == 0 {
+            self.classification.suggestion_review = None;
+            self.mode = Mode::Normal;
+            self.status = format!(
+                "Review complete: {resolved_count} suggestion{} resolved across {resolved_items} item{}",
+                plural(resolved_count),
+                plural(resolved_items),
+            );
+        } else {
+            self.status = format!(
+                "Confirmed ({accepted} accepted, {rejected} rejected). {remaining} item{} remaining.",
+                plural(remaining),
+            );
         }
         Ok(())
     }

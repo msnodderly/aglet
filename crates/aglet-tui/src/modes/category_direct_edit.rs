@@ -1,4 +1,5 @@
 use super::board::{inline_create_confirm_key_action, InlineCreateConfirmKeyAction};
+use super::board_columns::{category_name, highlighted, wrap_selection, write_child_diff};
 use crate::*;
 
 impl App {
@@ -35,14 +36,9 @@ impl App {
             .map(|row| row.input.text())
     }
 
-    fn direct_edit_create_confirm_name(&self) -> Option<&str> {
-        self.category_direct_edit_state()?
-            .create_confirm_name
-            .as_deref()
-    }
-
     fn direct_edit_create_confirm_open(&self) -> bool {
-        self.direct_edit_create_confirm_name().is_some()
+        self.category_direct_edit_state()
+            .is_some_and(|state| state.create_confirm_name.is_some())
     }
 
     fn set_direct_edit_create_confirm_name(&mut self, name: Option<String>) {
@@ -66,7 +62,8 @@ impl App {
         Ok(())
     }
 
-    fn category_direct_edit_focus_label(focus: CategoryDirectEditFocus) -> &'static str {
+    /// Label for a direct-edit pane focus, shared by the status line and the popup.
+    pub(crate) fn category_direct_edit_focus_label(focus: CategoryDirectEditFocus) -> &'static str {
         match focus {
             CategoryDirectEditFocus::Entries => "Entries",
             CategoryDirectEditFocus::Input => "Input",
@@ -75,15 +72,14 @@ impl App {
     }
 
     pub(crate) fn cycle_category_direct_edit_focus(&mut self, forward: bool) {
-        let mut new_focus = None;
-        if let Some(state) = self.category_direct_edit_state_mut() {
+        let new_focus = self.category_direct_edit_state_mut().map(|state| {
             state.focus = if forward {
                 state.focus.next()
             } else {
                 state.focus.prev()
             };
-            new_focus = Some(state.focus);
-        }
+            state.focus
+        });
         self.sync_category_direct_edit_input_mirror();
         self.update_suggestions();
         if let Some(focus) = new_focus {
@@ -110,11 +106,9 @@ impl App {
         let Some(state) = self.category_direct_edit_state_mut() else {
             return;
         };
-        let before_len = state.rows.len();
-        let active = state.active_row;
-        let _ = state.remove_row(active);
-        let after_len = state.rows.len();
-        let kept_single_blank = before_len == 1 && after_len == 1;
+        // Removing the only row leaves one blank row in its place.
+        let kept_single_blank = state.rows.len() == 1;
+        state.remove_row(state.active_row);
         self.sync_category_direct_edit_input_mirror();
         self.update_suggestions();
         self.status = if kept_single_blank {
@@ -124,25 +118,17 @@ impl App {
         };
     }
 
-    fn resolve_active_category_direct_edit_row(
-        &mut self,
-        category_id: CategoryId,
-    ) -> TuiResult<bool> {
-        let Some(cat_name) = self
-            .categories
-            .iter()
-            .find(|c| c.id == category_id)
-            .map(|c| c.name.clone())
+    fn resolve_active_category_direct_edit_row(&mut self, category_id: CategoryId) {
+        let Some(cat_name) = category_name(&self.categories, category_id).map(str::to_string)
         else {
-            return Ok(false);
+            return;
         };
-        let duplicate = match self.category_direct_edit_state() {
-            Some(state) => state.row_would_duplicate_category_id(state.active_row, category_id),
-            None => return Ok(false),
+        let Some(state) = self.category_direct_edit_state() else {
+            return;
         };
-        if duplicate {
+        if state.row_would_duplicate_category_id(state.active_row, category_id) {
             self.status = "Category already selected in another row".to_string();
-            return Ok(false);
+            return;
         }
         if let Some(row) = self.active_category_direct_edit_row_mut() {
             row.category_id = Some(category_id);
@@ -150,25 +136,12 @@ impl App {
         }
         self.sync_category_direct_edit_input_mirror();
         self.update_suggestions();
-        if self.current_column_parent_is_exclusive() {
-            self.status = format!("Resolved row to '{cat_name}'. Press s/S to save");
+        let add_hint = if self.current_column_parent_is_exclusive() {
+            ""
         } else {
-            self.status =
-                format!("Resolved row to '{cat_name}'. Press + to add another row or s/S to save");
-        }
-        Ok(true)
-    }
-
-    fn resolve_active_row_from_highlighted_suggestion(&mut self) -> TuiResult<bool> {
-        let matches = self.get_current_suggest_matches();
-        let Some(state) = self.category_direct_edit_state() else {
-            return Ok(false);
+            "+ to add another row or "
         };
-        let Some(&id) = matches.get(state.suggest_index.min(matches.len().saturating_sub(1)))
-        else {
-            return Ok(false);
-        };
-        self.resolve_active_category_direct_edit_row(id)
+        self.status = format!("Resolved row to '{cat_name}'. Press {add_hint}s/S to save");
     }
 
     fn open_direct_edit_create_confirm_for_active_row(&mut self) {
@@ -177,62 +150,26 @@ impl App {
             .unwrap_or("")
             .trim()
             .to_string();
-        if typed.is_empty() {
-            self.status = "Empty row: nothing to create".to_string();
-            return;
-        }
-        if is_reserved_category_name(&typed) {
-            self.status = format!(
-                "Cannot create reserved category '{}'. Use a different name.",
-                typed
-            );
-            return;
-        }
-        if let Some(existing_cat) = self
+        let existing = self
             .categories
             .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(&typed))
-        {
-            let parent_name = existing_cat
+            .find(|c| c.name.eq_ignore_ascii_case(&typed));
+        self.status = if typed.is_empty() {
+            "Empty row: nothing to create".to_string()
+        } else if is_reserved_category_name(&typed) {
+            format!("Cannot create reserved category '{typed}'. Use a different name.")
+        } else if let Some(existing) = existing {
+            let parent_name = existing
                 .parent
-                .and_then(|pid| self.categories.iter().find(|c| c.id == pid))
-                .map(|c| c.name.as_str())
+                .and_then(|pid| category_name(&self.categories, pid))
                 .unwrap_or("(root)");
-            self.status = format!(
-                "Category '{}' exists under '{}'. Cannot create duplicate.",
-                typed, parent_name
-            );
-            return;
-        }
-        self.set_direct_edit_create_confirm_name(Some(typed.clone()));
-        self.status = format!(
-            "Create new category '{}' in this column? y:confirm Esc:cancel",
-            typed
-        );
-    }
-
-    fn desired_child_ids_from_category_direct_edit_draft(&self) -> Vec<CategoryId> {
-        let Some(state) = self.category_direct_edit_state() else {
-            return Vec::new();
+            format!("Category '{typed}' exists under '{parent_name}'. Cannot create duplicate.")
+        } else {
+            let status =
+                format!("Create new category '{typed}' in this column? y:confirm Esc:cancel");
+            self.set_direct_edit_create_confirm_name(Some(typed));
+            status
         };
-        let mut seen = HashSet::new();
-        state
-            .rows
-            .iter()
-            .filter_map(|row| row.category_id)
-            .filter(|id| seen.insert(*id))
-            .collect()
-    }
-
-    fn category_direct_edit_has_unresolved_nonempty_rows(&self) -> bool {
-        self.category_direct_edit_state()
-            .map(|state| {
-                state
-                    .rows
-                    .iter()
-                    .any(|row| row.category_id.is_none() && !row.input.trimmed().is_empty())
-            })
-            .unwrap_or(false)
     }
 
     pub(crate) fn current_category_direct_edit_column_meta(
@@ -270,101 +207,49 @@ impl App {
         })
     }
 
+    /// The item's assigned children of `parent_id`: in the parent's child
+    /// order first, then any others by name.
     fn collect_assigned_child_categories_for_parent(
         &self,
         item: &Item,
         parent_id: CategoryId,
     ) -> Vec<CategoryId> {
-        let mut assigned_child_ids: HashSet<CategoryId> = item
+        let find = |id: &CategoryId| self.categories.iter().find(|c| c.id == *id);
+        let mut assigned: HashSet<CategoryId> = item
             .assignments
             .keys()
-            .filter(|id| {
-                self.categories
-                    .iter()
-                    .find(|c| c.id == **id)
-                    .and_then(|c| c.parent)
-                    .map(|pid| pid == parent_id)
-                    .unwrap_or(false)
-            })
+            .filter(|id| find(id).and_then(|c| c.parent) == Some(parent_id))
             .copied()
             .collect();
-
-        if assigned_child_ids.is_empty() {
-            return Vec::new();
-        }
-
         let mut ordered = Vec::new();
-        if let Some(parent) = self.categories.iter().find(|c| c.id == parent_id) {
-            for child_id in &parent.children {
-                if assigned_child_ids.remove(child_id) {
-                    ordered.push(*child_id);
-                }
+        for child_id in find(&parent_id).map_or(&[][..], |parent| parent.children.as_slice()) {
+            if assigned.remove(child_id) {
+                ordered.push(*child_id);
             }
         }
-
-        let mut extras: Vec<CategoryId> = assigned_child_ids.into_iter().collect();
-        extras.sort_by(|a, b| {
-            let a_name = self
-                .categories
-                .iter()
-                .find(|c| c.id == *a)
-                .map(|c| c.name.to_ascii_lowercase())
-                .unwrap_or_else(|| a.to_string());
-            let b_name = self
-                .categories
-                .iter()
-                .find(|c| c.id == *b)
-                .map(|c| c.name.to_ascii_lowercase())
-                .unwrap_or_else(|| b.to_string());
-            a_name
-                .cmp(&b_name)
-                .then_with(|| a.to_string().cmp(&b.to_string()))
+        let mut extras: Vec<CategoryId> = assigned.into_iter().collect();
+        extras.sort_by_cached_key(|id| {
+            let name = find(id).map_or_else(|| id.to_string(), |c| c.name.to_ascii_lowercase());
+            (name, id.to_string())
         });
         ordered.extend(extras);
         ordered
     }
 
     pub(crate) fn current_column_assigned_child_ids(&self) -> Vec<CategoryId> {
-        let Some(meta) = self.current_category_direct_edit_column_meta() else {
-            return Vec::new();
-        };
-        let Some(item) = self.selected_item() else {
+        let (Some(meta), Some(item)) = (
+            self.current_category_direct_edit_column_meta(),
+            self.selected_item(),
+        ) else {
             return Vec::new();
         };
         self.collect_assigned_child_categories_for_parent(item, meta.parent_id)
     }
 
-    // TODO(feature): inline column direct-edit not yet triggered; see open_category_direct_edit
-    #[allow(dead_code)]
-    fn build_current_column_direct_edit_rows(&self) -> Vec<CategoryDirectEditRow> {
-        let assigned_child_ids = self.current_column_assigned_child_ids();
-        let mut rows: Vec<CategoryDirectEditRow> = assigned_child_ids
-            .into_iter()
-            .map(|category_id| {
-                let name = self
-                    .categories
-                    .iter()
-                    .find(|c| c.id == category_id)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_else(|| category_id.to_string());
-                CategoryDirectEditRow::resolved(category_id, name)
-            })
-            .collect();
-        if rows.is_empty() {
-            rows.push(CategoryDirectEditRow::blank());
-        }
-        rows
-    }
-
     pub(crate) fn current_column_parent_is_exclusive(&self) -> bool {
-        let Some(meta) = self.current_category_direct_edit_column_meta() else {
-            return false;
-        };
-        self.categories
-            .iter()
-            .find(|c| c.id == meta.parent_id)
-            .map(|c| c.is_exclusive)
-            .unwrap_or(false)
+        self.current_category_direct_edit_column_meta()
+            .and_then(|meta| self.categories.iter().find(|c| c.id == meta.parent_id))
+            .is_some_and(|c| c.is_exclusive)
     }
 
     pub(crate) fn category_direct_edit_add_blank_row_guarded(&mut self) -> bool {
@@ -379,8 +264,6 @@ impl App {
         state.add_blank_row();
         state.focus = CategoryDirectEditFocus::Input;
         state.suggest_index = 0;
-        // End mutable borrow before calling other `self` methods.
-        let _ = state;
         self.sync_category_direct_edit_input_mirror();
         self.update_suggestions();
         self.status = "Added row".to_string();
@@ -393,19 +276,24 @@ impl App {
         let Some(meta) = self.current_category_direct_edit_column_meta() else {
             return;
         };
-
         if meta.column_kind == ColumnKind::When {
             self.status = "Editing 'When' date not yet implemented inline".to_string();
             return;
         }
-        let rows = self.build_current_column_direct_edit_rows();
-        let input_value = rows
-            .first()
-            .map(|row| row.input.text().to_string())
-            .unwrap_or_default();
-
-        let original_category_ids: Vec<Option<CategoryId>> =
-            rows.iter().map(|r| r.category_id).collect();
+        let mut rows: Vec<CategoryDirectEditRow> = self
+            .current_column_assigned_child_ids()
+            .into_iter()
+            .map(|id| {
+                let name = category_name(&self.categories, id)
+                    .map_or_else(|| id.to_string(), str::to_string);
+                CategoryDirectEditRow::resolved(id, name)
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(CategoryDirectEditRow::blank());
+        }
+        let input_value = rows[0].input.text().to_string();
+        let original_category_ids = rows.iter().map(|r| r.category_id).collect();
         self.mode = Mode::CategoryDirectEdit;
         self.category_direct_edit = Some(CategoryDirectEditState {
             anchor: meta.anchor,
@@ -422,18 +310,13 @@ impl App {
         });
         self.set_input(input_value);
         self.category_suggest = None;
-        self.category_direct_edit_create_confirm = None;
         self.status = "Set category: type to filter, Enter assign/create, Esc cancel".to_string();
         self.update_suggestions();
     }
 
     pub(crate) fn get_current_column_child_ids(&self) -> Vec<CategoryId> {
-        let Some(meta) = self.current_category_direct_edit_column_meta() else {
-            return Vec::new();
-        };
-        self.categories
-            .iter()
-            .find(|c| c.id == meta.parent_id)
+        self.current_category_direct_edit_column_meta()
+            .and_then(|meta| self.categories.iter().find(|c| c.id == meta.parent_id))
             .map(|c| c.children.clone())
             .unwrap_or_default()
     }
@@ -455,47 +338,38 @@ impl App {
         if self.direct_edit_create_confirm_open() {
             return;
         }
-        let text = self
+        let typed_empty = self
             .active_category_direct_edit_input_text()
             .unwrap_or("")
-            .to_string();
-        let matches = self.get_current_suggest_matches();
-        if matches.is_empty() {
-            self.category_suggest = None;
-            if let Some(state) = self.category_direct_edit_state_mut() {
-                state.suggest_index = 0;
-            }
-            self.status = if text.trim().is_empty() {
-                "No categories in this column yet. Enter clears current value.".to_string()
-            } else {
-                "No categories found. Enter creates a new child category.".to_string()
-            };
-        } else {
-            if let Some(state) = self.category_direct_edit_state_mut() {
-                state.suggest_index = state.suggest_index.min(matches.len() - 1);
-            }
-            self.category_suggest = Some(CategorySuggestState { suggest_index: 0 });
-            self.status =
-                "Choose category: type to narrow, ↑↓ select, Enter apply, Esc cancel".to_string();
+            .trim()
+            .is_empty();
+        let len = self.get_current_suggest_matches().len();
+        if let Some(state) = self.category_direct_edit_state_mut() {
+            state.suggest_index = state.suggest_index.min(len.saturating_sub(1));
         }
+        self.category_suggest = (len > 0).then_some(CategorySuggestState { suggest_index: 0 });
+        self.status = if len > 0 {
+            "Choose category: type to narrow, ↑↓ select, Enter apply, Esc cancel"
+        } else if typed_empty {
+            "No categories in this column yet. Enter clears current value."
+        } else {
+            "No categories found. Enter creates a new child category."
+        }
+        .to_string();
     }
 
-    fn move_suggest_cursor(&mut self, delta: i32) {
-        if self.direct_edit_create_confirm_open() {
-            return;
-        }
-        let matches = self.get_current_suggest_matches();
-        let len = matches.len();
-        if len == 0 {
-            return;
-        }
-        let Some(state) = self.category_direct_edit_state() else {
-            return;
-        };
-        let current_idx = state.suggest_index.min(len - 1);
-        let new_idx = (current_idx as i64 + delta as i64).rem_euclid(len as i64) as usize;
-        if let Some(state) = self.category_direct_edit_state_mut() {
-            state.suggest_index = new_idx;
+    /// Up/Down in the focused list: rows in Entries, suggestions in Suggestions.
+    fn move_category_direct_edit_focused_list(&mut self, delta: i32) {
+        let focus = self.active_category_direct_edit_focus();
+        match focus.unwrap_or(CategoryDirectEditFocus::Input) {
+            CategoryDirectEditFocus::Entries => self.move_category_direct_edit_active_row(delta),
+            CategoryDirectEditFocus::Suggestions if !self.direct_edit_create_confirm_open() => {
+                let len = self.get_current_suggest_matches().len();
+                if let Some(state) = self.category_direct_edit_state_mut() {
+                    wrap_selection(&mut state.suggest_index, len, delta);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -504,18 +378,11 @@ impl App {
             return;
         }
         let matches = self.get_current_suggest_matches();
-        let Some(state) = self.category_direct_edit_state() else {
-            return;
-        };
-        let Some(&id) = matches.get(state.suggest_index.min(matches.len().saturating_sub(1)))
-        else {
-            return;
-        };
         let Some(cat_name) = self
-            .categories
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.name.clone())
+            .category_direct_edit_state()
+            .and_then(|state| highlighted(&matches, state.suggest_index))
+            .and_then(|id| category_name(&self.categories, id))
+            .map(str::to_string)
         else {
             return;
         };
@@ -525,129 +392,69 @@ impl App {
         self.update_suggestions();
     }
 
-    fn assign_selected_suggestion(&mut self, _aglet: &Aglet<'_>) -> TuiResult<()> {
-        self.resolve_active_row_from_highlighted_suggestion()?;
-        Ok(())
-    }
-
-    fn exact_current_column_child_match_id(&self) -> Option<CategoryId> {
-        let child_ids = self.get_current_column_child_ids();
-        exact_category_name_match_in_scope(
-            &child_ids,
-            &self.categories,
-            self.active_category_direct_edit_input_text()?,
-        )
-    }
-
     fn confirm_inline_create_category_direct_edit(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let Some(name) = self.direct_edit_create_confirm_name().map(str::to_string) else {
+        let Some(name) = self
+            .category_direct_edit_state()
+            .and_then(|state| state.create_confirm_name.clone())
+        else {
             return Ok(());
         };
         let child_parent_id = self.current_view().and_then(|view| {
-            self.current_slot().and_then(|slot| {
-                let section = match slot.context {
-                    SlotContext::Section { section_index }
-                    | SlotContext::GeneratedSection { section_index, .. } => {
-                        view.sections.get(section_index)
-                    }
-                    _ => None,
-                }?;
-                let section_column_index =
-                    Self::board_column_to_section_column_index(section, self.column_index)?;
-                Some(section.columns.get(section_column_index)?.heading)
-            })
+            let section = match self.current_slot()?.context {
+                SlotContext::Section { section_index }
+                | SlotContext::GeneratedSection { section_index, .. } => {
+                    view.sections.get(section_index)
+                }
+                SlotContext::Unmatched => None,
+            }?;
+            let section_column_index =
+                Self::board_column_to_section_column_index(section, self.column_index)?;
+            Some(section.columns.get(section_column_index)?.heading)
         });
         let Some(parent_id) = child_parent_id else {
             self.set_direct_edit_create_confirm_name(None);
             return Ok(());
         };
-
-        let mut category = Category::new(name.clone());
-        category.parent = Some(parent_id);
-        category.enable_implicit_string = true;
-        let cat_id = category.id;
-        aglet.create_category(&category)?;
-        self.refresh_category_cache(aglet.store())?;
+        let cat_id = self.create_column_child_category(aglet, name.clone(), parent_id)?;
         self.set_direct_edit_create_confirm_name(None);
-        let _ = self.resolve_active_category_direct_edit_row(cat_id)?;
-        self.status = format!("Created category '{}' and resolved current row", name);
+        self.resolve_active_category_direct_edit_row(cat_id);
+        self.status = format!("Created category '{name}' and resolved current row");
         Ok(())
     }
 
     fn apply_category_direct_edit_draft(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        if self.direct_edit_create_confirm_open() {
-            self.status = "Confirm or cancel category creation before saving".to_string();
-            return Ok(());
-        }
-        if self.category_direct_edit_has_unresolved_nonempty_rows() {
-            self.status = "Resolve or clear all non-empty rows before saving".to_string();
-            return Ok(());
-        }
-        if self
-            .category_direct_edit_state()
-            .map(|s| s.has_duplicate_resolved_category_ids())
-            .unwrap_or(false)
-        {
-            self.status =
-                "Duplicate categories in draft; remove duplicates before saving".to_string();
-            return Ok(());
-        }
-
-        let desired_ids = self.desired_child_ids_from_category_direct_edit_draft();
-        if self.current_column_parent_is_exclusive() && desired_ids.len() > 1 {
-            self.status =
-                "Cannot save: parent category is exclusive (only one row may be resolved)"
-                    .to_string();
-            return Ok(());
-        }
-
-        let current_ids = self.current_column_assigned_child_ids();
-        let current_set: HashSet<CategoryId> = current_ids.iter().copied().collect();
-        let desired_set: HashSet<CategoryId> = desired_ids.iter().copied().collect();
-        let to_remove: Vec<CategoryId> = current_ids
-            .iter()
-            .copied()
-            .filter(|id| !desired_set.contains(id))
-            .collect();
-        let to_add: Vec<CategoryId> = desired_ids
-            .iter()
-            .copied()
-            .filter(|id| !current_set.contains(id))
-            .collect();
-
         let Some(state) = self.category_direct_edit_state() else {
             return Ok(());
         };
-        let item_id = state.item_id;
-        let item_label = state.item_label.clone();
-        let view_name = self.current_view().map(|v| v.name.clone());
-        let column_index = self.column_index;
-
-        for id in to_remove {
-            aglet.unassign_item_manual(item_id, id)?;
+        let unresolved = state
+            .rows
+            .iter()
+            .any(|row| row.category_id.is_none() && !row.input.trimmed().is_empty());
+        // Duplicates are refused, so the resolved ids are the desired set.
+        let desired: Vec<CategoryId> = state.rows.iter().filter_map(|r| r.category_id).collect();
+        let refusal = if state.create_confirm_name.is_some() {
+            Some("Confirm or cancel category creation before saving")
+        } else if unresolved {
+            Some("Resolve or clear all non-empty rows before saving")
+        } else if state.has_duplicate_resolved_category_ids() {
+            Some("Duplicate categories in draft; remove duplicates before saving")
+        } else if desired.len() > 1 && self.current_column_parent_is_exclusive() {
+            Some("Cannot save: parent category is exclusive (only one row may be resolved)")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.status = refusal.to_string();
+            return Ok(());
         }
-        for id in to_add {
-            aglet.assign_item_manual(
-                item_id,
-                id,
-                Some("manual:tui.direct_edit.multi".to_string()),
-            )?;
-        }
-
+        let (item_id, item_label) = (state.item_id, state.item_label.clone());
+        let current = self.current_column_assigned_child_ids();
+        let origin = "manual:tui.direct_edit.multi";
+        write_child_diff(aglet, item_id, &current, &desired, origin)?;
         self.mode = Mode::Normal;
         self.clear_input();
         self.clear_category_direct_edit_session();
-        self.refresh(aglet.store())?;
-        if let Some(name) = view_name {
-            self.set_view_selection_by_name(&name);
-        }
-        self.set_item_selection_by_id(item_id);
-        self.column_index = column_index.min(self.current_slot_column_count());
-        self.status = format!(
-            "Saved column edits for '{}'",
-            truncate_board_cell(&item_label, 40)
-        );
-        Ok(())
+        self.finish_column_edit(aglet, item_id, &item_label)
     }
 
     pub(crate) fn handle_category_direct_edit_key(
@@ -668,161 +475,84 @@ impl App {
                     self.status = "Create canceled. Continue editing category.".to_string();
                     return Ok(false);
                 }
+                // Closes the prompt and lets the key edit as usual.
                 InlineCreateConfirmKeyAction::DismissAndContinue => {
                     self.set_direct_edit_create_confirm_name(None);
-                    self.status = "Create canceled. Continue editing category.".to_string();
                     self.update_suggestions();
                 }
                 InlineCreateConfirmKeyAction::None => {}
             }
         }
 
+        let focus = self.active_category_direct_edit_focus();
+        let focused = |pane| focus == Some(pane);
+        let in_input = focused(CategoryDirectEditFocus::Input);
+        let in_entries = focused(CategoryDirectEditFocus::Entries);
         match code {
-            _ if is_ctrl_s(key) => {
-                self.apply_category_direct_edit_draft(aglet)?;
-                return Ok(false);
-            }
-            KeyCode::Char('S')
-                if !matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Input)
-                ) =>
-            {
-                self.apply_category_direct_edit_draft(aglet)?;
-                return Ok(false);
-            }
-            KeyCode::BackTab => {
-                self.cycle_category_direct_edit_focus(false);
-                return Ok(false);
-            }
-            KeyCode::Tab => {
-                self.cycle_category_direct_edit_focus(true);
-                return Ok(false);
-            }
-            KeyCode::Right
-                if matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Suggestions)
-                ) =>
-            {
+            _ if is_ctrl_s(key) => self.apply_category_direct_edit_draft(aglet)?,
+            KeyCode::Char('S') if !in_input => self.apply_category_direct_edit_draft(aglet)?,
+            KeyCode::BackTab => self.cycle_category_direct_edit_focus(false),
+            KeyCode::Tab => self.cycle_category_direct_edit_focus(true),
+            KeyCode::Right if focused(CategoryDirectEditFocus::Suggestions) => {
                 self.autocomplete_from_suggestion();
-                return Ok(false);
             }
-            KeyCode::Char('+')
-                if !matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Input)
-                ) =>
-            {
+            KeyCode::Char('+') if !in_input => {
                 self.category_direct_edit_add_blank_row_guarded();
-                return Ok(false);
             }
-            KeyCode::Char('n') | KeyCode::Char('a')
-                if matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Entries)
-                ) =>
-            {
+            KeyCode::Char('n' | 'a') if in_entries => {
                 self.category_direct_edit_add_blank_row_guarded();
-                return Ok(false);
             }
-            KeyCode::Char('x')
-                if matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Entries)
-                ) =>
-            {
-                self.remove_active_category_direct_edit_row();
-                return Ok(false);
-            }
-            KeyCode::Up | KeyCode::Down => {
-                let delta = if matches!(code, KeyCode::Up) { -1 } else { 1 };
-                match self
-                    .active_category_direct_edit_focus()
-                    .unwrap_or(CategoryDirectEditFocus::Input)
-                {
-                    CategoryDirectEditFocus::Entries => {
-                        self.move_category_direct_edit_active_row(delta)
-                    }
-                    CategoryDirectEditFocus::Suggestions => self.move_suggest_cursor(delta),
-                    CategoryDirectEditFocus::Input => {}
-                }
-                return Ok(false);
-            }
-            KeyCode::Char('j') | KeyCode::Char('k')
-                if !matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Input)
-                ) =>
-            {
-                let delta = if matches!(code, KeyCode::Char('k')) {
-                    -1
-                } else {
-                    1
-                };
-                match self
-                    .active_category_direct_edit_focus()
-                    .unwrap_or(CategoryDirectEditFocus::Input)
-                {
-                    CategoryDirectEditFocus::Entries => {
-                        self.move_category_direct_edit_active_row(delta)
-                    }
-                    CategoryDirectEditFocus::Suggestions => self.move_suggest_cursor(delta),
-                    CategoryDirectEditFocus::Input => {}
-                }
-                return Ok(false);
-            }
-            KeyCode::Enter => {
-                let active_text = self
-                    .active_category_direct_edit_input_text()
-                    .unwrap_or("")
-                    .to_string();
-                if active_text.trim().is_empty() {
-                    let row_count = self
-                        .category_direct_edit_state()
-                        .map(|s| s.rows.len())
-                        .unwrap_or(0);
-                    self.remove_active_category_direct_edit_row();
-                    self.status = if row_count <= 1 {
-                        "Empty row kept (must keep one row). Press s/S to save cleared column"
-                            .to_string()
-                    } else {
-                        "Removed empty row".to_string()
-                    };
-                } else if let Some(category_id) = self.exact_current_column_child_match_id() {
-                    let _ = self.resolve_active_category_direct_edit_row(category_id)?;
-                } else if !self.get_current_suggest_matches().is_empty() {
-                    self.assign_selected_suggestion(aglet)?;
-                } else {
-                    self.open_direct_edit_create_confirm_for_active_row();
-                }
-                return Ok(false);
-            }
-            _ => {}
-        }
-
-        match code {
+            KeyCode::Char('x') if in_entries => self.remove_active_category_direct_edit_row(),
+            KeyCode::Up => self.move_category_direct_edit_focused_list(-1),
+            KeyCode::Down => self.move_category_direct_edit_focused_list(1),
+            KeyCode::Char('k') if !in_input => self.move_category_direct_edit_focused_list(-1),
+            KeyCode::Char('j') if !in_input => self.move_category_direct_edit_focused_list(1),
+            KeyCode::Enter => self.submit_category_direct_edit_row(),
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
                 self.status = "Cancelled column edits".to_string();
                 self.clear_input();
                 self.clear_category_direct_edit_session();
             }
-            _ => {
-                if matches!(
-                    self.active_category_direct_edit_focus(),
-                    Some(CategoryDirectEditFocus::Input)
-                ) {
-                    let text_key = key;
-                    if let Some(row) = self.active_category_direct_edit_row_mut() {
-                        row.input.handle_key_event(text_key, false);
-                        row.category_id = None;
-                    }
-                    self.sync_category_direct_edit_input_mirror();
-                    self.update_suggestions();
+            _ if in_input => {
+                if let Some(row) = self.active_category_direct_edit_row_mut() {
+                    row.input.handle_key_event(key, false);
+                    row.category_id = None;
                 }
+                self.sync_category_direct_edit_input_mirror();
+                self.update_suggestions();
             }
+            _ => {}
         }
         Ok(false)
+    }
+
+    /// Enter: an empty row is removed; otherwise the row resolves to the exact
+    /// child name, else the highlighted suggestion, else offers to create it.
+    fn submit_category_direct_edit_row(&mut self) {
+        let typed = self.active_category_direct_edit_input_text().unwrap_or("");
+        if typed.trim().is_empty() {
+            let row_count = self
+                .category_direct_edit_state()
+                .map_or(0, |s| s.rows.len());
+            self.remove_active_category_direct_edit_row();
+            self.status = if row_count <= 1 {
+                "Empty row kept (must keep one row). Press s/S to save cleared column".to_string()
+            } else {
+                "Removed empty row".to_string()
+            };
+            return;
+        }
+        let child_ids = self.get_current_column_child_ids();
+        let exact = exact_category_name_match_in_scope(&child_ids, &self.categories, typed);
+        let matches = self.get_current_suggest_matches();
+        let target = exact.or_else(|| {
+            let state = self.category_direct_edit_state()?;
+            highlighted(&matches, state.suggest_index)
+        });
+        match target {
+            Some(id) => self.resolve_active_category_direct_edit_row(id),
+            None => self.open_direct_edit_create_confirm_for_active_row(),
+        }
     }
 }
