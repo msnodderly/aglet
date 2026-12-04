@@ -2,12 +2,39 @@
 
 use crate::*;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NumericValueAssignment {
-    pub(crate) category_id: CategoryId,
-    pub(crate) category_name: String,
-    pub(crate) value: Decimal,
+/// Declares a clap `ValueEnum` whose variants mirror a core model enum one
+/// for one, plus `into_model` to convert to it.
+macro_rules! model_value_enum {
+    ($name:ident => $model:ident { $($variant:ident),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+        pub(crate) enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub(crate) fn into_model(self) -> $model {
+                match self {
+                    $(Self::$variant => $model::$variant),+
+                }
+            }
+        }
+    };
 }
+
+model_value_enum!(CategoryTypeArg => CategoryValueKind { Tag, Numeric });
+model_value_enum!(DateSourceArg => DateSource { When, Entry, Done });
+model_value_enum!(ConditionMatchModeArg => ConditionMatchMode { Any, All });
+model_value_enum!(CliSummaryFn => SummaryFn { None, Sum, Avg, Min, Max, Count });
+model_value_enum!(CliColumnKind => ColumnKind { Standard, When });
+model_value_enum!(CliDatebookPeriod => DatebookPeriod { Day, Week, Month, Quarter, Year });
+model_value_enum!(CliDatebookInterval => DatebookInterval { Hourly, Daily, Weekly, Monthly });
+model_value_enum!(CliDatebookAnchor => DatebookAnchor {
+    Today,
+    StartOfWeek,
+    StartOfMonth,
+    StartOfQuarter,
+    StartOfYear,
+});
 
 #[derive(Parser, Debug)]
 #[command(name = "aglet")]
@@ -22,21 +49,6 @@ pub(crate) struct Cli {
 
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub(crate) enum CategoryTypeArg {
-    Tag,
-    Numeric,
-}
-
-impl CategoryTypeArg {
-    pub(crate) fn into_model(self) -> CategoryValueKind {
-        match self {
-            Self::Tag => CategoryValueKind::Tag,
-            Self::Numeric => CategoryValueKind::Numeric,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
@@ -158,25 +170,13 @@ pub(crate) enum Command {
         #[arg(long = "not-blocked", conflicts_with = "blocked")]
         not_blocked: bool,
         /// Numeric equality filter (repeat for AND): category value must equal VALUE.
-        #[arg(
-            long = "value-eq",
-            value_names = ["CATEGORY", "VALUE"],
-            num_args = 2
-        )]
+        #[arg(long = "value-eq", value_names = ["CATEGORY", "VALUE"], num_args = 2)]
         value_eq: Vec<String>,
         /// Numeric membership filter (repeat for AND): category value must be in CSV_VALUES.
-        #[arg(
-            long = "value-in",
-            value_names = ["CATEGORY", "CSV_VALUES"],
-            num_args = 2
-        )]
+        #[arg(long = "value-in", value_names = ["CATEGORY", "CSV_VALUES"], num_args = 2)]
         value_in: Vec<String>,
         /// Numeric max filter (repeat for AND): category value must be <= VALUE.
-        #[arg(
-            long = "value-max",
-            value_names = ["CATEGORY", "VALUE"],
-            num_args = 2
-        )]
+        #[arg(long = "value-max", value_names = ["CATEGORY", "VALUE"], num_args = 2)]
         value_max: Vec<String>,
         /// Sort key(s): item, when, or category name. Repeat for multi-key sorting.
         /// Optional suffix `:asc` or `:desc` (default: asc).
@@ -739,7 +739,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Set a summary function on a section column
-    #[command(name = "set-summary")]
     SetSummary {
         /// View name (case-insensitive).
         name: String,
@@ -771,7 +770,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Set or clear the item column label for a view
-    #[command(name = "set-item-label")]
     SetItemLabel {
         /// View name (case-insensitive).
         name: String,
@@ -783,7 +781,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Replace the remove-from-view category set
-    #[command(name = "set-remove-from-view")]
     SetRemoveFromView {
         /// View name (case-insensitive).
         name: String,
@@ -795,7 +792,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Create a datebook (date-interval) view
-    #[command(name = "create-datebook")]
     CreateDatebook {
         /// New view name.
         name: String,
@@ -814,7 +810,6 @@ pub(crate) enum ViewCommand {
     },
 
     /// Shift a datebook view's browse window
-    #[command(name = "datebook-browse")]
     DatebookBrowse {
         /// View name (case-insensitive).
         name: String,
@@ -841,141 +836,6 @@ pub(crate) enum BrowseStepArg {
     Window,
     /// Shift by one bucket interval (one section).
     Bucket,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum DateSourceArg {
-    When,
-    Entry,
-    Done,
-}
-
-impl DateSourceArg {
-    pub(crate) fn into_model(self) -> DateSource {
-        match self {
-            Self::When => DateSource::When,
-            Self::Entry => DateSource::Entry,
-            Self::Done => DateSource::Done,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum ConditionMatchModeArg {
-    Any,
-    All,
-}
-
-impl ConditionMatchModeArg {
-    pub(crate) fn into_model(self) -> ConditionMatchMode {
-        match self {
-            Self::Any => ConditionMatchMode::Any,
-            Self::All => ConditionMatchMode::All,
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy)]
-pub(crate) enum CliSummaryFn {
-    None,
-    Sum,
-    Avg,
-    Min,
-    Max,
-    Count,
-}
-
-impl CliSummaryFn {
-    pub(crate) fn to_model(self) -> SummaryFn {
-        match self {
-            Self::None => SummaryFn::None,
-            Self::Sum => SummaryFn::Sum,
-            Self::Avg => SummaryFn::Avg,
-            Self::Min => SummaryFn::Min,
-            Self::Max => SummaryFn::Max,
-            Self::Count => SummaryFn::Count,
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliColumnKind {
-    Standard,
-    When,
-}
-
-impl CliColumnKind {
-    pub(crate) fn to_model(self) -> ColumnKind {
-        match self {
-            Self::Standard => ColumnKind::Standard,
-            Self::When => ColumnKind::When,
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliDatebookPeriod {
-    Day,
-    Week,
-    Month,
-    Quarter,
-    Year,
-}
-
-impl CliDatebookPeriod {
-    pub(crate) fn into_model(self) -> DatebookPeriod {
-        match self {
-            Self::Day => DatebookPeriod::Day,
-            Self::Week => DatebookPeriod::Week,
-            Self::Month => DatebookPeriod::Month,
-            Self::Quarter => DatebookPeriod::Quarter,
-            Self::Year => DatebookPeriod::Year,
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliDatebookInterval {
-    Hourly,
-    Daily,
-    Weekly,
-    Monthly,
-}
-
-impl CliDatebookInterval {
-    pub(crate) fn into_model(self) -> DatebookInterval {
-        match self {
-            Self::Hourly => DatebookInterval::Hourly,
-            Self::Daily => DatebookInterval::Daily,
-            Self::Weekly => DatebookInterval::Weekly,
-            Self::Monthly => DatebookInterval::Monthly,
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliDatebookAnchor {
-    Today,
-    #[value(name = "start-of-week")]
-    StartOfWeek,
-    #[value(name = "start-of-month")]
-    StartOfMonth,
-    #[value(name = "start-of-quarter")]
-    StartOfQuarter,
-    #[value(name = "start-of-year")]
-    StartOfYear,
-}
-
-impl CliDatebookAnchor {
-    pub(crate) fn into_model(self) -> DatebookAnchor {
-        match self {
-            Self::Today => DatebookAnchor::Today,
-            Self::StartOfWeek => DatebookAnchor::StartOfWeek,
-            Self::StartOfMonth => DatebookAnchor::StartOfMonth,
-            Self::StartOfQuarter => DatebookAnchor::StartOfQuarter,
-            Self::StartOfYear => DatebookAnchor::StartOfYear,
-        }
-    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -1149,7 +1009,6 @@ pub(crate) enum ImportCommand {
 #[derive(Subcommand, Debug)]
 pub(crate) enum LinkCommand {
     /// Create a dependency link: ITEM depends on DEPENDS_ON_ITEM
-    #[command(name = "depends-on")]
     DependsOn {
         /// Item id that depends on another item.
         item_id: String,
@@ -1185,7 +1044,6 @@ pub(crate) enum UnlinkCommand {
     },
 
     /// Remove a dependency link: ITEM no longer depends on DEPENDS_ON_ITEM
-    #[command(name = "depends-on")]
     DependsOn {
         /// Item id that currently depends on another item.
         item_id: String,

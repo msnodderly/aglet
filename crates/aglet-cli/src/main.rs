@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use aglet_core::aglet::{Aglet, SaveOptions};
 use aglet_core::date_rules::{parse_date_value_expr, render_date_condition};
@@ -16,8 +16,8 @@ use aglet_core::model::{
     SummaryFn, View,
 };
 use aglet_core::query::{
-    category_name_map, compare_items_by_sort_keys, evaluate_query, resolve_view, SortDirection,
-    SortField, SortKey,
+    category_name_map, compare_items_by_sort_keys, display_category_ids, evaluate_query,
+    resolve_view, section_column_cell, section_column_header, SortDirection, SortField, SortKey,
 };
 use aglet_core::store::{Store, DEFAULT_VIEW_NAME};
 use aglet_core::workflow::{
@@ -48,8 +48,9 @@ use output::*;
 use resolve::*;
 use view::*;
 
-/// Command result. Any error type converts with `?`; `main` prints its message.
-type CliResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+/// Command error. Any error type converts with `?`; `main` prints its message.
+type CliError = Box<dyn std::error::Error>;
+type CliResult<T = ()> = Result<T, CliError>;
 
 fn main() {
     if let Err(err) = run() {
@@ -71,6 +72,7 @@ fn run() -> CliResult {
     let aglet = Aglet::new(&store, &classifier);
     temporal_reevaluate_before_command(&aglet)?;
 
+    // `aglet item <verb>` shares the top-level command handlers.
     match command {
         Command::Add {
             text,
@@ -78,42 +80,56 @@ fn run() -> CliResult {
             when,
             categories,
             values,
-        } => cmd_add(&aglet, text, note, when, categories, values),
+        }
+        | Command::Item(ItemCommand::Add {
+            text,
+            note,
+            when,
+            categories,
+            values,
+        }) => cmd_add(&aglet, text, note, when, categories, values),
         Command::Edit {
             item_id,
             text,
             note,
             append_note,
-            note_stdin: note_stdin_flag,
+            note_stdin,
             clear_note,
             done,
             when,
             clear_when,
             recurrence,
             clear_recurrence,
-        } => {
-            let note_stdin = if note_stdin_flag {
-                let mut stdin = io::stdin().lock();
-                Some(read_note_from_stdin(&mut stdin)?)
-            } else {
-                None
-            };
-            cmd_edit(
-                &aglet,
-                item_id,
-                text,
-                note,
-                append_note,
-                note_stdin,
-                clear_note,
-                done,
-                when,
-                clear_when,
-                recurrence,
-                clear_recurrence,
-            )
         }
-        Command::Show { item_id } => cmd_show(&store, item_id),
+        | Command::Item(ItemCommand::Edit {
+            item_id,
+            text,
+            note,
+            append_note,
+            note_stdin,
+            clear_note,
+            done,
+            when,
+            clear_when,
+            recurrence,
+            clear_recurrence,
+        }) => cmd_edit(
+            &aglet,
+            item_id,
+            text,
+            note,
+            append_note,
+            note_from_stdin_flag(note_stdin)?,
+            clear_note,
+            done,
+            when,
+            clear_when,
+            recurrence,
+            clear_recurrence,
+        ),
+        Command::Show { item_id } | Command::Item(ItemCommand::Show { item_id }) => {
+            cmd_show(&store, item_id)
+        }
         Command::Claim { item_id } => cmd_claim(&aglet, &store, item_id),
         Command::Ready { sort, format } => cmd_ready(&store, sort, format),
         Command::Release { item_id } => cmd_release(&aglet, &store, item_id),
@@ -131,7 +147,22 @@ fn run() -> CliResult {
             format,
             include_done,
             verbose,
-        } => cmd_list(
+        }
+        | Command::Item(ItemCommand::List {
+            view,
+            category,
+            any_category,
+            exclude_category,
+            blocked,
+            not_blocked,
+            value_eq,
+            value_in,
+            value_max,
+            sort,
+            format,
+            include_done,
+            verbose,
+        }) => cmd_list(
             &store,
             view,
             ListFilters {
@@ -167,7 +198,9 @@ fn run() -> CliResult {
             view,
             include_links,
         } => cmd_export(&store, view, include_links),
-        Command::Delete { item_id } => cmd_delete(&aglet, item_id),
+        Command::Delete { item_id } | Command::Item(ItemCommand::Delete { item_id }) => {
+            cmd_delete(&aglet, item_id)
+        }
         Command::Deleted => cmd_deleted(&store),
         Command::Restore { log_id } => cmd_restore(&store, log_id),
         Command::Category { command } => cmd_category(&aglet, &store, command),
@@ -175,85 +208,6 @@ fn run() -> CliResult {
         Command::Import { command } => cmd_import(&aglet, &store, command),
         Command::Link { command } => cmd_link(&aglet, command),
         Command::Unlink { command } => cmd_unlink(&aglet, command),
-        Command::Item(item_cmd) => match item_cmd {
-            ItemCommand::Add {
-                text,
-                note,
-                when,
-                categories,
-                values,
-            } => cmd_add(&aglet, text, note, when, categories, values),
-            ItemCommand::List {
-                view,
-                category,
-                any_category,
-                exclude_category,
-                blocked,
-                not_blocked,
-                value_eq,
-                value_in,
-                value_max,
-                sort,
-                format,
-                include_done,
-                verbose,
-            } => cmd_list(
-                &store,
-                view,
-                ListFilters {
-                    all_categories: category,
-                    any_categories: any_category,
-                    exclude_categories: exclude_category,
-                    dependency_state_filter: dependency_state_filter_from_flags(
-                        blocked,
-                        not_blocked,
-                    ),
-                    value_eq,
-                    value_in,
-                    value_max,
-                    include_done,
-                },
-                sort,
-                format,
-                table_style_from_verbose(verbose),
-            ),
-            ItemCommand::Show { item_id } => cmd_show(&store, item_id),
-            ItemCommand::Edit {
-                item_id,
-                text,
-                note,
-                append_note,
-                note_stdin: note_stdin_flag,
-                clear_note,
-                done,
-                when,
-                clear_when,
-                recurrence,
-                clear_recurrence,
-            } => {
-                let note_stdin = if note_stdin_flag {
-                    let mut stdin = io::stdin().lock();
-                    Some(read_note_from_stdin(&mut stdin)?)
-                } else {
-                    None
-                };
-                cmd_edit(
-                    &aglet,
-                    item_id,
-                    text,
-                    note,
-                    append_note,
-                    note_stdin,
-                    clear_note,
-                    done,
-                    when,
-                    clear_when,
-                    recurrence,
-                    clear_recurrence,
-                )
-            }
-            ItemCommand::Delete { item_id } => cmd_delete(&aglet, item_id),
-        },
         Command::Tui { .. } => Ok(()),
     }
 }
@@ -266,42 +220,39 @@ fn tui_launch_debug(command: &Option<Command>) -> Option<bool> {
     }
 }
 
-fn resolve_db_path(db_opt: Option<PathBuf>) -> CliResult<PathBuf> {
-    if let Some(path) = db_opt {
-        ensure_db_parent(&path)?;
-        return Ok(path);
-    }
-
-    if let Ok(legacy) = env::var("AGENDA_DB") {
-        if !legacy.is_empty() {
-            let path = PathBuf::from(legacy);
-            ensure_db_parent(&path)?;
-            return Ok(path);
-        }
-    }
-
-    let home = env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    let new_path = PathBuf::from(&home).join(".aglet").join("default.ag");
-    let legacy_path = PathBuf::from(&home).join(".agenda").join("default.ag");
-
-    if !new_path.exists() && legacy_path.exists() {
-        eprintln!(
-            "note: using legacy database at {} (set AGLET_DB or --db to override)",
-            legacy_path.display()
-        );
-        ensure_db_parent(&legacy_path)?;
-        return Ok(legacy_path);
-    }
-
-    ensure_db_parent(&new_path)?;
-    Ok(new_path)
+/// Reads the replacement note from stdin when `--note-stdin` is set.
+fn note_from_stdin_flag(note_stdin: bool) -> CliResult<Option<String>> {
+    note_stdin
+        .then(|| read_note_from_stdin(&mut io::stdin().lock()))
+        .transpose()
 }
 
-fn ensure_db_parent(path: &Path) -> CliResult {
+/// `--db`/`AGLET_DB`, then the legacy `AGENDA_DB`, then `~/.aglet/default.ag`
+/// (or `~/.agenda/default.ag` when only that exists). Creates the parent
+/// directory.
+fn resolve_db_path(db_opt: Option<PathBuf>) -> CliResult<PathBuf> {
+    let legacy_env = env::var("AGENDA_DB").ok().filter(|path| !path.is_empty());
+    let path = match db_opt.or(legacy_env.map(PathBuf::from)) {
+        Some(path) => path,
+        None => {
+            let home = PathBuf::from(env::var("HOME").map_err(|_| "HOME is not set")?);
+            let new_path = home.join(".aglet").join("default.ag");
+            let legacy_path = home.join(".agenda").join("default.ag");
+            if !new_path.exists() && legacy_path.exists() {
+                eprintln!(
+                    "note: using legacy database at {} (set AGLET_DB or --db to override)",
+                    legacy_path.display()
+                );
+                legacy_path
+            } else {
+                new_path
+            }
+        }
+    };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    Ok(())
+    Ok(path)
 }
 
 #[cfg(test)]
