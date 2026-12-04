@@ -17,7 +17,7 @@ pub(crate) enum DeleteTarget {
 }
 
 /// `""` for one, `"s"` otherwise.
-fn plural(count: usize) -> &'static str {
+pub(crate) fn plural(count: usize) -> &'static str {
     if count == 1 {
         ""
     } else {
@@ -128,7 +128,8 @@ impl App {
             let title = self.item_title_for_id(id);
             truncate_board_cell(title.as_deref().unwrap_or(missing), TITLE_WIDTH)
         };
-        let muted = Style::default().fg(MUTED_TEXT_COLOR);
+        let muted =
+            |text: String| Line::from(Span::styled(text, Style::new().fg(MUTED_TEXT_COLOR)));
         let mut lines: Vec<Line<'_>> = Vec::new();
         let (popup_title, border_color, keys_hint) = match &self.mode {
             Mode::DoneBlocksConfirm(confirm) => {
@@ -148,7 +149,7 @@ impl App {
                 }
                 if count > SHOWN_TITLES {
                     let more = format!("  \u{2026} and {} more", count - SHOWN_TITLES);
-                    lines.push(Line::from(Span::styled(more, muted)));
+                    lines.push(muted(more));
                 }
                 ("Confirm Delete", Color::Red, "y:confirm   Esc:cancel")
             }
@@ -161,13 +162,12 @@ impl App {
         };
         if matches!(self.mode, Mode::ConfirmDelete(_)) {
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                "Logged \u{2014} restorable via 'aglet deleted' / 'aglet restore'",
-                muted,
-            )));
+            lines.push(muted(
+                "Logged \u{2014} restorable via 'aglet deleted' / 'aglet restore'".into(),
+            ));
         }
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(keys_hint, muted)));
+        lines.push(muted(keys_hint.into()));
 
         let width = area.width.saturating_sub(4).clamp(20, 66);
         let height = (lines.len() as u16).saturating_add(2);
@@ -175,12 +175,8 @@ impl App {
         frame.render_widget(Clear, popup);
         let block = Block::bordered()
             .title(popup_title)
-            .title_style(Style::default().fg(Color::White))
-            .border_style(
-                Style::default()
-                    .fg(border_color)
-                    .add_modifier(Modifier::BOLD),
-            );
+            .title_style(Style::new().fg(Color::White))
+            .border_style(Style::new().fg(border_color).add_modifier(Modifier::BOLD));
         frame.render_widget(Paragraph::new(lines).block(block), popup);
     }
 

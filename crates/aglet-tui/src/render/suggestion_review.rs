@@ -1,12 +1,17 @@
+use super::input_panel_view::pane_border_style;
 use super::*;
 
-/// Pane border: bold yellow when focused, cyan otherwise.
-fn review_border(focused: bool) -> Style {
-    if focused {
-        fg(Color::Yellow).add_modifier(Modifier::BOLD)
-    } else {
-        fg(Color::Cyan)
-    }
+/// `"provider[:model] NN%"` (`-` without a confidence), shared with the
+/// suggestions in the Edit Item categories pane.
+pub(super) fn suggestion_source_label(suggestion: &ClassificationSuggestion) -> String {
+    let provider = match &suggestion.model {
+        Some(model) => format!("{}:{model}", suggestion.provider_id),
+        None => suggestion.provider_id.clone(),
+    };
+    let confidence = suggestion
+        .confidence
+        .map_or_else(|| "-".to_string(), |value| format!("{:.0}%", value * 100.0));
+    format!("{provider} {confidence}")
 }
 
 /// Pane block titled `" > label "` when focused, `" label "` otherwise.
@@ -14,7 +19,7 @@ fn review_pane(label: &str, focused: bool) -> Block<'static> {
     let marker = if focused { "> " } else { "" };
     Block::bordered()
         .title(format!(" {marker}{label} "))
-        .border_style(review_border(focused))
+        .border_style(pane_border_style(focused))
 }
 
 impl App {
@@ -85,7 +90,7 @@ impl App {
         let Some(item) = state.items.get(state.item_index) else {
             let detail_block = Block::bordered()
                 .title(" Suggestions ")
-                .border_style(review_border(sugg_focused));
+                .border_style(pane_border_style(sugg_focused));
             frame.render_widget(detail_block, detail_area);
             return;
         };
@@ -128,15 +133,6 @@ impl App {
             let is_cursor = sugg_focused && is_selected_suggestion;
             let suggestion = &review.suggestion;
             let category_name = candidate_assignment_label(&suggestion.assignment, &cat_names);
-            let provider_label = suggestion
-                .model
-                .as_ref()
-                .map(|model| format!("{}:{model}", suggestion.provider_id))
-                .unwrap_or_else(|| suggestion.provider_id.clone());
-            let confidence_label = suggestion
-                .confidence
-                .map(|value| format!("{:.0}%", value * 100.0))
-                .unwrap_or_else(|| "-".to_string());
             let rationale = suggestion.rationale.as_deref().unwrap_or("text match");
 
             // Cursor row: selected_row_style (Cyan bg + Black fg)
@@ -175,7 +171,7 @@ impl App {
                 Span::styled(" ", row_style),
                 Span::styled(category_name, name_style),
                 Span::styled(
-                    format!("  [{provider_label} {confidence_label}]"),
+                    format!("  [{}]", suggestion_source_label(suggestion)),
                     meta_style,
                 ),
             ]));

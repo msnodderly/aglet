@@ -1,3 +1,4 @@
+use super::suggestion_review::suggestion_source_label;
 use super::*;
 use input_panel::{InputPanel, InputPanelFocus, InputPanelKind};
 
@@ -11,6 +12,13 @@ pub(super) fn pane_border_style(focused: bool) -> Style {
     } else {
         fg(Color::Cyan)
     }
+}
+
+/// Bordered pane titled `"> label"` when focused, its border from `pane_border_style`.
+pub(super) fn focus_pane(label: &str, focused: bool) -> Block<'static> {
+    Block::bordered()
+        .title(focus_title(label, focused))
+        .border_style(pane_border_style(focused))
 }
 
 /// Terminal cursor for a one-row field drawn as `prefix_len` columns of
@@ -44,6 +52,23 @@ fn text_field_prefix(kind: InputPanelKind, focused: bool) -> String {
         InputPanelKind::AddItem | InputPanelKind::EditItem => "Description:",
     };
     format!("{}{label} ", row_marker(focused))
+}
+
+/// `prefix` (bold yellow when focused) then `buffer` clipped to the rest of `width`.
+fn field_spans(
+    prefix: String,
+    focused: bool,
+    buffer: &text_buffer::TextBuffer,
+    width: u16,
+) -> Vec<Span<'static>> {
+    let style = if focused {
+        fg(Color::Yellow).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let room = (width as usize).saturating_sub(prefix.chars().count());
+    let (visible, _) = clip_text_for_row(buffer.text(), buffer.cursor(), room, focused);
+    vec![Span::styled(prefix, style), Span::raw(visible)]
 }
 
 const WHEN_PREFIX: &str = "  When: ";
@@ -154,10 +179,6 @@ impl App {
         lines
     }
 
-    pub(crate) fn input_panel_edit_details_line_count(&self, panel: &InputPanel) -> usize {
-        self.input_panel_edit_details_lines(panel).len().max(1)
-    }
-
     pub(crate) fn render_input_panel_details_popup(
         &self,
         frame: &mut ratatui::Frame<'_>,
@@ -239,30 +260,11 @@ impl App {
         let Some(regions) = input_panel_popup_regions(area, panel.kind) else {
             return;
         };
-        let focus_style = |focused: bool| {
-            if focused {
-                fg(Color::Yellow).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            }
-        };
-
         // Text field
         let text_focused = panel.focus == InputPanelFocus::Text;
         let text_prefix = text_field_prefix(panel.kind, text_focused);
-        let (visible_value, _) = clip_text_for_row(
-            panel.text.text(),
-            panel.text.cursor(),
-            (regions.text.width as usize).saturating_sub(text_prefix.chars().count()),
-            text_focused,
-        );
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(text_prefix, focus_style(text_focused)),
-                Span::raw(visible_value),
-            ])),
-            regions.text,
-        );
+        let text_spans = field_spans(text_prefix, text_focused, &panel.text, regions.text.width);
+        frame.render_widget(Paragraph::new(Line::from(text_spans)), regions.text);
 
         // Context row: the target label, or the live When parse preview.
         if let Some(context_rect) = regions.context {
@@ -287,20 +289,12 @@ impl App {
         if let Some(when_rect) = regions.when {
             let when_focused = panel.focus == InputPanelFocus::When;
             let when_prefix = format!("{}When: ", row_marker(when_focused));
-            let value = if !when_focused && panel.when_buffer.text().is_empty() {
-                Span::styled("(none — today, tomorrow, every monday, daily, …)", MUTED)
-            } else {
-                Span::raw(
-                    clip_text_for_row(
-                        panel.when_buffer.text(),
-                        panel.when_buffer.cursor(),
-                        (when_rect.width as usize).saturating_sub(when_prefix.chars().count()),
-                        when_focused,
-                    )
-                    .0,
-                )
-            };
-            let mut when_spans = vec![Span::styled(when_prefix, focus_style(when_focused)), value];
+            let buffer = &panel.when_buffer;
+            let mut when_spans = field_spans(when_prefix, when_focused, buffer, when_rect.width);
+            if !when_focused && buffer.text().is_empty() {
+                when_spans[1] =
+                    Span::styled("(none — today, tomorrow, every monday, daily, …)", MUTED);
+            }
             // Show recurrence annotation (↻ rule → next date) when the buffer
             // holds a normalized date. While the user is actively typing new raw
             // text the buffer won't parse as a datetime, so the annotation
@@ -338,11 +332,7 @@ impl App {
             } else {
                 Style::default()
             });
-            note_widget.set_block(
-                Block::bordered()
-                    .title(focus_title("Note", note_focused))
-                    .border_style(pane_border_style(note_focused)),
-            );
+            note_widget.set_block(focus_pane("Note", note_focused));
             frame.render_widget(panel.note.widget(), note_rect);
             let note_scroll =
                 list_scroll_for_selected_line(note_rect, Some(panel.note.line_col().0));
@@ -357,12 +347,7 @@ impl App {
         // Inline categories list (bordered, scrollable)
         if let Some(cat_rect) = regions.categories {
             let cat_focused = panel.focus == InputPanelFocus::Categories;
-            frame.render_widget(
-                Block::bordered()
-                    .title(focus_title("Categories", cat_focused))
-                    .border_style(pane_border_style(cat_focused)),
-                cat_rect,
-            );
+            frame.render_widget(focus_pane("Categories", cat_focused), cat_rect);
             let cat_inner = regions.categories_inner.unwrap_or(cat_rect);
             if panel.category_filter_editing {
                 frame.render_widget(
@@ -500,14 +485,6 @@ impl App {
                 if is_cursor {
                     marker_style = marker_style.add_modifier(Modifier::BOLD);
                 }
-                let provider_label = match &suggestion.model {
-                    Some(model) => format!("{}:{model}", suggestion.provider_id),
-                    None => suggestion.provider_id.clone(),
-                };
-                let confidence_label = suggestion
-                    .confidence
-                    .map(|value| format!("{:.0}%", value * 100.0))
-                    .unwrap_or_else(|| "-".to_string());
                 let rationale = suggestion.rationale.as_deref().unwrap_or("text match");
                 lines.push(Line::from(vec![
                     Span::styled(format!("{} ", decision.marker()), marker_style),
@@ -516,7 +493,7 @@ impl App {
                         on_cursor(fg(Color::White)),
                     ),
                     Span::styled(
-                        format!("  [{provider_label} {confidence_label}] ({rationale})"),
+                        format!("  [{}] ({rationale})", suggestion_source_label(suggestion)),
                         on_cursor(fg(Color::Gray)),
                     ),
                 ]));

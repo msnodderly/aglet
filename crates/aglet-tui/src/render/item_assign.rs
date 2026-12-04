@@ -1,4 +1,4 @@
-use super::input_panel_view::{pane_border_style, text_field_cursor};
+use super::input_panel_view::{focus_pane, text_field_cursor};
 use super::*;
 
 impl App {
@@ -96,12 +96,7 @@ impl App {
         // Category input lives inside the popup (next to the results it
         // filters), not in the global footer (UX audit P2-3).
         let input_active = self.mode == Mode::ItemAssignInput;
-        frame.render_widget(
-            Block::bordered()
-                .title(focus_title("Category", input_active))
-                .border_style(pane_border_style(input_active)),
-            input_area,
-        );
+        frame.render_widget(focus_pane("Category", input_active), input_area);
         if let Some(input_inner) = Self::item_assign_popup_input_inner(area) {
             let input_line = if !input_active && self.input.trimmed().is_empty() {
                 muted_line("(n or / to type — filters categories; Enter resolves or creates)")
@@ -255,26 +250,31 @@ impl App {
                 .collect()
         };
 
-        let mut cat_state =
-            Self::list_state_for(pane, self.item_assign_selected_category_row_index());
-        let cat_count = cat_items.len();
-        frame.render_stateful_widget(
-            List::new(cat_items)
-                .highlight_symbol("> ")
-                .highlight_style(if cat_active {
-                    selected_row_style()
-                } else {
-                    Style::new().bg(Color::DarkGray)
-                })
-                .block(
-                    Block::bordered()
-                        .title(focus_title("Categories", cat_active))
-                        .border_style(pane_border_style(cat_active)),
-                ),
-            pane,
-            &mut cat_state,
-        );
-        Self::render_vertical_scrollbar(frame, pane, cat_count, cat_state.offset());
+        let highlight = if cat_active {
+            selected_row_style()
+        } else {
+            Style::new().bg(Color::DarkGray)
+        };
+        let list = List::new(cat_items)
+            .highlight_symbol("> ")
+            .highlight_style(highlight);
+        let selected = self.item_assign_selected_category_row_index();
+        Self::render_assign_pane(frame, pane, "Categories", cat_active, list, selected);
+    }
+
+    /// One bordered, scrollable pane of the picker, lit when `active`.
+    fn render_assign_pane(
+        frame: &mut ratatui::Frame<'_>,
+        pane: Rect,
+        title: &str,
+        active: bool,
+        list: List<'_>,
+        selected: Option<usize>,
+    ) {
+        let mut state = Self::list_state_for(pane, selected);
+        let count = list.len();
+        frame.render_stateful_widget(list.block(focus_pane(title, active)), pane, &mut state);
+        Self::render_vertical_scrollbar(frame, pane, count, state.offset());
     }
 
     /// Right pane: views and their sections, with pending gain/lose markers.
@@ -330,17 +330,14 @@ impl App {
         // Compute scroll offset so the selected row stays visible.
         let view_selected = (view_active && !self.view_assign_rows.is_empty())
             .then_some(self.item_assign_view_row_index);
-        let mut view_state = Self::list_state_for(pane, view_selected);
-        let view_count = view_items.len();
-        frame.render_stateful_widget(
-            List::new(view_items).block(
-                Block::bordered()
-                    .title(focus_title("View / Section", view_active))
-                    .border_style(pane_border_style(view_active)),
-            ),
+        let list = List::new(view_items);
+        Self::render_assign_pane(
+            frame,
             pane,
-            &mut view_state,
+            "View / Section",
+            view_active,
+            list,
+            view_selected,
         );
-        Self::render_vertical_scrollbar(frame, pane, view_count, view_state.offset());
     }
 }

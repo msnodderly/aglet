@@ -1,3 +1,4 @@
+use super::confirm_delete::plural;
 use crate::*;
 
 impl App {
@@ -101,7 +102,6 @@ impl App {
         }
 
         self.refresh(aglet.store())?;
-        let plural = |count: usize| if count == 1 { "" } else { "s" };
         if remaining == 0 {
             self.classification.suggestion_review = None;
             self.mode = Mode::Normal;
