@@ -606,27 +606,7 @@ impl App {
             Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(area);
         self.render_board_columns(frame, board_area);
         match self.preview_mode {
-            PreviewMode::Summary => {
-                let summary_width = preview_area.width;
-                frame.render_widget(
-                    self.render_preview_summary_panel(summary_width),
-                    preview_area,
-                );
-                let content_len = self
-                    .selected_item()
-                    .map(|item| {
-                        let content_width = summary_width.saturating_sub(2).max(1) as usize;
-                        self.item_details_lines_for_item_wrapped(item, content_width)
-                            .len()
-                    })
-                    .unwrap_or(4);
-                Self::render_vertical_scrollbar(
-                    frame,
-                    preview_area,
-                    content_len,
-                    self.preview_summary_scroll,
-                );
-            }
+            PreviewMode::Summary => self.render_preview_summary_panel(frame, preview_area),
             PreviewMode::Provenance => self.render_preview_provenance_panel(frame, preview_area),
         }
     }
@@ -659,17 +639,14 @@ impl App {
 
     /// Estimate the number of terminal rows each slot needs for layout purposes.
     /// Used to determine which slots fit in the visible viewport.
-    fn estimate_slot_heights(
-        &self,
-        empty_mode: EmptySections,
-        has_any_non_empty: bool,
-    ) -> Vec<u16> {
+    fn estimate_slot_heights(&self) -> Vec<u16> {
         let header_row: u16 = 1; // column header row in Table widget
+        let has_any_non_empty = self.slots.iter().any(|s| !s.items.is_empty());
         self.slots
             .iter()
             .map(|slot| {
                 let is_empty = slot.items.is_empty();
-                match empty_mode {
+                match self.effective_empty_sections() {
                     EmptySections::Hide if is_empty && has_any_non_empty => 0,
                     EmptySections::Collapse if is_empty && has_any_non_empty => 1,
                     _ => {
@@ -697,22 +674,13 @@ impl App {
         viewport_height: u16,
         min_slot_height: u16,
     ) -> Vec<usize> {
-        let min_slot_height = min_slot_height.max(1);
-        let mut remaining = viewport_height;
-        let mut visible = Vec::new();
-        for (i, &h) in heights.iter().enumerate().skip(scroll_offset) {
-            if h == 0 {
-                // Hidden slots don't consume space but are still logically present;
-                // skip them in the visible list.
-                continue;
-            }
-            if remaining < min_slot_height {
-                break;
-            }
-            visible.push(i);
-            remaining = remaining.saturating_sub(min_slot_height);
-        }
-        visible
+        let fitting_slots = (viewport_height / min_slot_height.max(1)) as usize;
+        // Hidden slots don't consume space but are still logically present;
+        // skip them in the visible list.
+        (scroll_offset..heights.len())
+            .filter(|&i| heights[i] != 0)
+            .take(fitting_slots)
+            .collect()
     }
 
     fn min_slot_height(&self) -> u16 {
@@ -725,9 +693,7 @@ impl App {
         if self.slots.is_empty() || self.is_horizontal_section_flow() {
             return;
         }
-        let empty_mode = self.effective_empty_sections();
-        let has_any_non_empty = self.slots.iter().any(|s| !s.items.is_empty());
-        let heights = self.estimate_slot_heights(empty_mode, has_any_non_empty);
+        let heights = self.estimate_slot_heights();
 
         // If the focused slot is hidden (height 0), no scroll adjustment needed.
         if heights.get(self.slot_index).copied().unwrap_or(0) == 0 {
@@ -753,21 +719,15 @@ impl App {
         }
 
         // Focused slot is below the visible window. Walk backward from the
-        // focused slot using min_slot_height (matching the windowing logic) to
-        // find the new scroll offset that keeps the focused slot visible.
-        let mut remaining = viewport_height;
-        let mut new_offset = self.slot_index;
-        for i in (0..=self.slot_index).rev() {
-            if heights[i] == 0 {
-                continue; // hidden slots don't consume space
-            }
-            if min_slot_height > remaining {
-                break;
-            }
-            remaining = remaining.saturating_sub(min_slot_height);
-            new_offset = i;
-        }
-        self.board_scroll_offset = new_offset;
+        // focused slot over as many shown slots as fit (matching the
+        // windowing logic); the earliest one is the new scroll offset.
+        let fitting_slots = (viewport_height / min_slot_height) as usize;
+        self.board_scroll_offset = (0..=self.slot_index)
+            .rev()
+            .filter(|&i| heights[i] != 0)
+            .take(fitting_slots)
+            .last()
+            .unwrap_or(self.slot_index);
     }
 
     pub(crate) fn render_board_columns(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
@@ -787,14 +747,14 @@ impl App {
         let collapse_empty = empty_sections_mode == EmptySections::Collapse && has_any_non_empty;
 
         let mut category_display_names = category_name_map(&self.categories);
-        if let Some(view) = self.current_view() {
-            for (category_id, alias) in &view.category_aliases {
-                let alias = alias.trim();
-                if !alias.is_empty() {
-                    category_display_names.insert(*category_id, alias.to_string());
-                }
-            }
-        }
+        let aliases = self
+            .current_view()
+            .into_iter()
+            .flat_map(|v| &v.category_aliases);
+        category_display_names.extend(aliases.filter_map(|(id, alias)| {
+            let alias = alias.trim();
+            (!alias.is_empty()).then(|| (*id, alias.to_string()))
+        }));
         let today_slot = self.datebook_today_slot_index();
 
         if self.is_horizontal_section_flow() {
@@ -823,7 +783,7 @@ impl App {
         }
 
         // ── Vertical board: windowed slot rendering ──────────────────────
-        let slot_heights = self.estimate_slot_heights(empty_sections_mode, has_any_non_empty);
+        let slot_heights = self.estimate_slot_heights();
         let visible_slots = Self::visible_slot_window(
             &slot_heights,
             self.board_scroll_offset,
@@ -1061,9 +1021,7 @@ impl App {
             if available_for_categories > extra_spacing_budget {
                 synthetic_width = BOARD_CATEGORY_TARGET_WIDTH
                     .min(available_for_categories - extra_spacing_budget);
-                if synthetic_width > 0 {
-                    item_width = item_width.saturating_sub(synthetic_width + extra_spacing_budget);
-                }
+                item_width = item_width.saturating_sub(synthetic_width + extra_spacing_budget);
             }
         }
         let cursor_columns = layout.columns.len() + 1;

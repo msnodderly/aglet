@@ -43,16 +43,18 @@ impl App {
         self.board_add_column.as_ref().map(|s| s.input.text())
     }
 
-    pub(crate) fn category_column_picker_matches(&self) -> Vec<CategoryId> {
-        let child_ids = self.get_current_column_child_ids();
-        let query = self
-            .category_column_picker
+    /// The column picker's filter text, untrimmed.
+    fn column_picker_filter(&self) -> &str {
+        self.category_column_picker
             .as_ref()
-            .map_or("", |s| s.filter.text());
+            .map_or("", |s| s.filter.text())
+    }
+
+    pub(crate) fn category_column_picker_matches(&self) -> Vec<CategoryId> {
         filter_category_ids_by_query(
-            &child_ids,
+            &self.get_current_column_child_ids(),
             &self.categories,
-            query,
+            self.column_picker_filter(),
             self.search_mode,
             true,
             true,
@@ -221,12 +223,10 @@ impl App {
     }
 
     pub(crate) fn get_board_add_column_suggest_matches(&self) -> Vec<CategoryId> {
-        let scope_ids = self.board_add_column_scope_ids();
-        let query = self.board_add_column_input_text().unwrap_or("");
         filter_category_ids_by_query(
-            &scope_ids,
+            &self.board_add_column_scope_ids(),
             &self.categories,
-            query,
+            self.board_add_column_input_text().unwrap_or(""),
             self.search_mode,
             true,
             false,
@@ -354,7 +354,7 @@ impl App {
             self.column_index = Self::section_column_to_board_column_index(section, existing_idx);
             return Ok(());
         }
-        let Some(heading) = self.categories.iter().find(|c| c.id == category_id) else {
+        let Some(heading) = self.category_by_id(category_id) else {
             self.status = "Selected category no longer exists".to_string();
             return Ok(());
         };
@@ -537,9 +537,7 @@ impl App {
             return;
         }
         let (is_numeric, is_exclusive) = self
-            .categories
-            .iter()
-            .find(|c| c.id == meta.parent_id)
+            .category_by_id(meta.parent_id)
             .map_or((false, false), |c| {
                 (c.value_kind == CategoryValueKind::Numeric, c.is_exclusive)
             });
@@ -761,12 +759,7 @@ impl App {
         aglet: &Aglet<'_>,
         focus: Option<CategoryColumnPickerFocus>,
     ) -> TuiResult<()> {
-        let typed = self
-            .category_column_picker
-            .as_ref()
-            .map_or("", |s| s.filter.text())
-            .trim()
-            .to_string();
+        let typed = self.column_picker_filter().trim().to_string();
         if focus == Some(CategoryColumnPickerFocus::List) || typed.is_empty() {
             return self.apply_category_column_picker_selection(aglet);
         }
@@ -779,10 +772,7 @@ impl App {
                 state.selected_ids.clear();
             }
             state.selected_ids.insert(category_id);
-            state.focus = CategoryColumnPickerFocus::FilterInput;
-            state.filter.clear();
         }
-        self.clamp_category_column_picker_list_index();
         self.apply_category_column_picker_selection(aglet)
     }
 
@@ -796,12 +786,7 @@ impl App {
             return;
         }
         self.clamp_category_column_picker_list_index();
-        let typed = self
-            .category_column_picker
-            .as_ref()
-            .map_or("", |s| s.filter.text())
-            .trim()
-            .to_string();
+        let typed = self.column_picker_filter().trim().to_string();
         self.status = if typed.is_empty() {
             "Search existing categories or type a new one. Enter uses an exact match or creates it."
                 .to_string()

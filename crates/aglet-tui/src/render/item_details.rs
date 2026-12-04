@@ -43,12 +43,9 @@ impl App {
             if let Some(vetoed) = self.vetoes_by_item.get(&item.id).filter(|v| !v.is_empty()) {
                 let mut names: Vec<String> = vetoed
                     .iter()
-                    .map(|category_id| {
-                        self.categories
-                            .iter()
-                            .find(|category| category.id == *category_id)
-                            .map(|category| category.name.clone())
-                            .unwrap_or_else(|| category_id.to_string())
+                    .map(|id| {
+                        self.category_by_id(*id)
+                            .map_or_else(|| id.to_string(), |c| c.name.clone())
                     })
                     .collect();
                 names.sort();
@@ -209,7 +206,7 @@ impl App {
         let mut rows: Vec<(String, String)> = ids
             .iter()
             .map(|id| {
-                if let Some(item) = self.all_items.iter().find(|item| item.id == *id) {
+                if let Some(item) = self.item_by_id(*id) {
                     let sort_key = item.text.to_ascii_lowercase();
                     let status = if item.is_done { "done" } else { "open" };
                     (sort_key, format!("{status} | {}", item.text))
@@ -222,9 +219,9 @@ impl App {
         rows.into_iter().map(|(_, label)| label).collect()
     }
 
-    pub(crate) fn render_preview_summary_panel(&self, area_width: u16) -> Paragraph<'_> {
-        let content_width = area_width.saturating_sub(2).max(1) as usize;
-        let lines = match self.selected_item() {
+    pub(crate) fn render_preview_summary_panel(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        let content_width = area.width.saturating_sub(2).max(1) as usize;
+        let lines: Vec<Line<'_>> = match self.selected_item() {
             Some(item) => self.item_details_lines_for_item_wrapped(item, content_width),
             None => SUMMARY_HEADER
                 .into_iter()
@@ -232,9 +229,14 @@ impl App {
                 .map(Line::from)
                 .collect(),
         };
-        Paragraph::new(lines)
-            .block(self.preview_block("Preview: Summary"))
-            .scroll((self.preview_summary_scroll.min(u16::MAX as usize) as u16, 0))
-            .wrap(Wrap { trim: false })
+        let content_len = lines.len();
+        frame.render_widget(
+            Paragraph::new(lines)
+                .block(self.preview_block("Preview: Summary"))
+                .scroll((self.preview_summary_scroll.min(u16::MAX as usize) as u16, 0))
+                .wrap(Wrap { trim: false }),
+            area,
+        );
+        Self::render_vertical_scrollbar(frame, area, content_len, self.preview_summary_scroll);
     }
 }
