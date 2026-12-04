@@ -61,7 +61,7 @@ impl App {
                 let match_count = self.current_slot().map(|s| s.items.len()).unwrap_or(0);
                 format!(
                     "[{section_name}] {match_count} matches ({})",
-                    self.search_mode_label()
+                    self.search_mode.label()
                 )
             }
             Mode::DoneBlocksConfirm(confirm) => {
@@ -183,17 +183,8 @@ impl App {
             Mode::CategoryManager => {
                 if self.category_manager_discard_confirm() {
                     DISCARD_CONFIRM_HINTS
-                } else if self.settings.classification_mode_picker_open {
-                    &[("j/k", "mode"), ("Enter", "apply"), ("Esc", "close")]
                 } else if self.settings.workflow_role_picker.is_some() {
                     WORKFLOW_ROLE_PICKER_HINTS
-                } else if self.workflow_setup_open {
-                    &[
-                        ("j/k", "role"),
-                        ("Enter", "choose"),
-                        ("x", "clear"),
-                        ("Esc", "close"),
-                    ]
                 } else if self.category_manager_details_note_editing() {
                     &[("Tab", "next section"), ("Esc", "stop edit")]
                 } else if self.category_manager_details_also_match_editing() {

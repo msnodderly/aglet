@@ -23,36 +23,30 @@ pub(super) fn next_index_clamped(current: usize, len: usize, delta: i32) -> usiz
     }
 }
 
-pub(super) fn when_bucket_options() -> &'static [WhenBucket] {
-    &[
-        WhenBucket::Overdue,
-        WhenBucket::Today,
-        WhenBucket::Tomorrow,
-        WhenBucket::ThisWeek,
-        WhenBucket::NextWeek,
-        WhenBucket::ThisMonth,
-        WhenBucket::NextMonth,
-        WhenBucket::ThisYear,
-        WhenBucket::Next12Months,
-        WhenBucket::Future,
-        WhenBucket::NoDate,
-    ]
+/// When buckets in display order, with their labels.
+const WHEN_BUCKETS: [(WhenBucket, &str); 11] = [
+    (WhenBucket::Overdue, "Overdue"),
+    (WhenBucket::Today, "Today"),
+    (WhenBucket::Tomorrow, "Tomorrow"),
+    (WhenBucket::ThisWeek, "This Week"),
+    (WhenBucket::NextWeek, "Next Week"),
+    (WhenBucket::ThisMonth, "This Month"),
+    (WhenBucket::NextMonth, "Next Month"),
+    (WhenBucket::ThisYear, "This Year"),
+    (WhenBucket::Next12Months, "Next 12 Months"),
+    (WhenBucket::Future, "Future"),
+    (WhenBucket::NoDate, "No Date"),
+];
+
+pub(super) fn when_bucket_options() -> [WhenBucket; 11] {
+    WHEN_BUCKETS.map(|(bucket, _)| bucket)
 }
 
 pub(super) fn when_bucket_label(bucket: WhenBucket) -> &'static str {
-    match bucket {
-        WhenBucket::Overdue => "Overdue",
-        WhenBucket::Today => "Today",
-        WhenBucket::Tomorrow => "Tomorrow",
-        WhenBucket::ThisWeek => "This Week",
-        WhenBucket::NextWeek => "Next Week",
-        WhenBucket::ThisMonth => "This Month",
-        WhenBucket::NextMonth => "Next Month",
-        WhenBucket::ThisYear => "This Year",
-        WhenBucket::Next12Months => "Next 12 Months",
-        WhenBucket::Future => "Future",
-        WhenBucket::NoDate => "No Date",
-    }
+    WHEN_BUCKETS
+        .iter()
+        .find(|(candidate, _)| *candidate == bucket)
+        .map_or("", |(_, label)| label)
 }
 
 pub(super) fn bucket_target_set_mut(
@@ -128,11 +122,10 @@ pub(super) fn format_category_action(
 ) -> String {
     match action {
         Action::AssignNumeric { target, value } => {
-            let name = category_names
-                .get(target)
-                .cloned()
-                .unwrap_or_else(|| target.to_string());
-            format!("AssignNumeric {name}={value}")
+            format!(
+                "AssignNumeric {}={value}",
+                category_label(category_names, target)
+            )
         }
         Action::SetWhen { value } => format!(
             "SetWhen {}",
@@ -150,7 +143,10 @@ pub(super) fn format_category_action(
 }
 
 /// Display name for a category id, falling back to the id itself.
-fn category_label(category_names: &HashMap<CategoryId, String>, id: &CategoryId) -> String {
+pub(super) fn category_label(
+    category_names: &HashMap<CategoryId, String>,
+    id: &CategoryId,
+) -> String {
     category_names
         .get(id)
         .cloned()
@@ -307,7 +303,6 @@ pub(super) struct BoardColumnLayout {
     pub(super) marker: usize,
     pub(super) note: usize,
     pub(super) item: usize,
-    #[allow(dead_code)]
     pub(super) item_label: String,
     pub(super) columns: Vec<BoardColumnSpec>,
 }
@@ -682,11 +677,7 @@ pub(super) fn focused_cell_style() -> Style {
 }
 
 pub(super) fn build_category_rows(categories: &[Category]) -> Vec<CategoryListRow> {
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> = categories
-        .iter()
-        .map(|category| (category.id, category.parent))
-        .collect();
-
+    let parent_by_id = parent_map(categories);
     categories
         .iter()
         .map(|category| CategoryListRow {
@@ -742,70 +733,75 @@ pub(super) fn build_view_assign_rows(views: &[View]) -> Vec<ViewAssignRow> {
     rows
 }
 
-pub(super) fn category_depth(
+/// Parent of each category, by id.
+fn parent_map(categories: &[Category]) -> HashMap<CategoryId, Option<CategoryId>> {
+    categories.iter().map(|c| (c.id, c.parent)).collect()
+}
+
+/// Ancestors of `category_id`, nearest first. Callers cap the walk with
+/// `take`, which guards against malformed parent cycles.
+fn ancestors(
+    parent_by_id: &HashMap<CategoryId, Option<CategoryId>>,
+    category_id: CategoryId,
+) -> impl Iterator<Item = CategoryId> + '_ {
+    let parent = |id: &CategoryId| parent_by_id.get(id).copied().flatten();
+    std::iter::successors(parent(&category_id), move |id| parent(id))
+}
+
+/// Number of ancestors, counting at most `max_depth + 1`.
+fn category_depth(
     category_id: CategoryId,
     parent_by_id: &HashMap<CategoryId, Option<CategoryId>>,
     max_depth: usize,
 ) -> usize {
-    let mut depth = 0usize;
-    let mut cursor = parent_by_id.get(&category_id).copied().flatten();
-
-    while let Some(parent_id) = cursor {
-        depth += 1;
-        if depth > max_depth {
-            break;
-        }
-        cursor = parent_by_id.get(&parent_id).copied().flatten();
-    }
-
-    depth
+    ancestors(parent_by_id, category_id)
+        .take(max_depth + 1)
+        .count()
 }
 
+/// The `items` whose name matches `query`: case-insensitive substring matches
+/// in input order, or fuzzy matches best first. An empty query keeps them all.
+pub(super) fn filter_by_name<T: Copy>(
+    items: Vec<T>,
+    query: &str,
+    search_mode: SearchMode,
+    name: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let query = query.trim();
+    if query.is_empty() {
+        return items;
+    }
+    if search_mode == SearchMode::Substring {
+        let query = query.to_ascii_lowercase();
+        return items
+            .into_iter()
+            .filter(|item| name(item).to_ascii_lowercase().contains(&query))
+            .collect();
+    }
+    crate::fuzzy::ranked_indices_by_label(&items, query, name)
+        .into_iter()
+        .map(|index| items[index])
+        .collect()
+}
+
+/// The known categories of `scope_ids` whose name matches `query` (see
+/// `filter_by_name`), leaving out `When` when `exclude_when` is set.
 pub(super) fn filter_category_ids_by_query(
     scope_ids: &[CategoryId],
     categories: &[Category],
     query: &str,
     search_mode: SearchMode,
-    empty_query_returns_all: bool,
     exclude_when: bool,
 ) -> Vec<CategoryId> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() && !empty_query_returns_all {
-        return Vec::new();
-    }
-    let query_lower = trimmed.to_ascii_lowercase();
-    let eligible: Vec<CategoryId> = scope_ids
+    let name = |id: &CategoryId| categories.iter().find(|c| c.id == *id).map(|c| &c.name);
+    let eligible = scope_ids
         .iter()
-        .filter(|id| {
-            categories
-                .iter()
-                .find(|c| c.id == **id)
-                .map(|c| {
-                    if exclude_when && c.name.eq_ignore_ascii_case("When") {
-                        return false;
-                    }
-                    trimmed.is_empty()
-                        || search_mode == SearchMode::Fuzzy
-                        || c.name.to_ascii_lowercase().contains(&query_lower)
-                })
-                .unwrap_or(false)
-        })
-        .cloned()
+        .copied()
+        .filter(|id| name(id).is_some_and(|n| !(exclude_when && n.eq_ignore_ascii_case("When"))))
         .collect();
-    if trimmed.is_empty() || search_mode == SearchMode::Substring {
-        return eligible;
-    }
-
-    crate::fuzzy::ranked_indices_by_label(&eligible, trimmed, |id| {
-        categories
-            .iter()
-            .find(|category| category.id == *id)
-            .map(|category| category.name.clone())
-            .unwrap_or_default()
+    filter_by_name(eligible, query, search_mode, |id| {
+        name(id).cloned().unwrap_or_default()
     })
-    .into_iter()
-    .filter_map(|index| eligible.get(index).copied())
-    .collect()
 }
 
 pub(super) fn exact_category_name_match_in_scope(
@@ -830,14 +826,10 @@ pub(super) fn filter_child_categories(
     categories: &[Category],
     query: &str,
 ) -> Vec<CategoryId> {
-    filter_category_ids_by_query(
-        child_ids,
-        categories,
-        query,
-        SearchMode::Substring,
-        false,
-        true,
-    )
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    filter_category_ids_by_query(child_ids, categories, query, SearchMode::Substring, true)
 }
 
 pub(super) fn first_non_reserved_category_index(category_rows: &[CategoryListRow]) -> usize {
@@ -1008,9 +1000,8 @@ pub(super) fn input_panel_popup_regions(
                     height: 1,
                     ..cat_inner
                 }),
-                type_picker: None,
                 help,
-                help2: None,
+                ..Default::default()
             }
         }
     })
@@ -1032,21 +1023,12 @@ pub(super) fn auto_assign_outside_criteria(
         .and_category_ids()
         .chain(criteria.or_category_ids())
         .collect();
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> =
-        categories.iter().map(|c| (c.id, c.parent)).collect();
+    let parent_by_id = parent_map(categories);
     on_insert_assign.iter().any(|&start| {
-        let mut id = start;
-        // Hop guard against malformed parent cycles.
-        for _ in 0..64 {
-            if include_ids.contains(&id) {
-                return false;
-            }
-            match parent_by_id.get(&id).copied().flatten() {
-                Some(parent) => id = parent,
-                None => return true,
-            }
-        }
-        true
+        !std::iter::once(start)
+            .chain(ancestors(&parent_by_id, start))
+            .take(64)
+            .any(|id| include_ids.contains(&id))
     })
 }
 
@@ -1058,22 +1040,13 @@ pub(super) fn category_breadcrumb(
     category_id: CategoryId,
     categories: &[Category],
 ) -> Option<String> {
-    let parent_by_id: HashMap<CategoryId, Option<CategoryId>> =
-        categories.iter().map(|c| (c.id, c.parent)).collect();
+    let parent_by_id = parent_map(categories);
     let name_by_id: HashMap<CategoryId, &str> =
         categories.iter().map(|c| (c.id, c.name.as_str())).collect();
-
-    let mut path: Vec<&str> = Vec::new();
-    let mut current = parent_by_id.get(&category_id).copied().flatten();
-    // Hop guard against malformed parent cycles.
-    for _ in 0..64 {
-        let Some(id) = current else { break };
-        match name_by_id.get(&id) {
-            Some(name) => path.push(name),
-            None => break,
-        }
-        current = parent_by_id.get(&id).copied().flatten();
-    }
+    let mut path: Vec<&str> = ancestors(&parent_by_id, category_id)
+        .take(64)
+        .map_while(|id| name_by_id.get(&id).copied())
+        .collect();
     if path.is_empty() {
         return None;
     }

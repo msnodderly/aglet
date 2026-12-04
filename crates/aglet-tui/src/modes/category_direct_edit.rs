@@ -329,7 +329,6 @@ impl App {
             active_input,
             self.search_mode,
             true,
-            true,
         )
     }
 

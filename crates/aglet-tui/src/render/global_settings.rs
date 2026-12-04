@@ -68,7 +68,7 @@ impl App {
                 "Auto-refresh        ",
                 cycle(self.auto_refresh_mode_label()),
             ),
-            SearchMode => ("Search mode         ", cycle(self.search_mode_label())),
+            SearchMode => ("Search mode         ", cycle(self.search_mode.label())),
             SectionBorders => (
                 "Section borders     ",
                 cycle(self.section_border_mode_label()),

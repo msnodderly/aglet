@@ -78,7 +78,7 @@ impl App {
                 } else {
                     self.section_border_mode.prev()
                 };
-                self.set_section_border_mode(next);
+                self.section_border_mode = next;
                 self.persist_section_border_mode(store)?;
                 self.status = format!("Section borders: {}", self.section_border_mode_label());
             }

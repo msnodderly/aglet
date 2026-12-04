@@ -49,14 +49,7 @@ impl App {
             .category_column_picker
             .as_ref()
             .map_or("", |s| s.filter.text());
-        filter_category_ids_by_query(
-            &child_ids,
-            &self.categories,
-            query,
-            self.search_mode,
-            true,
-            true,
-        )
+        filter_category_ids_by_query(&child_ids, &self.categories, query, self.search_mode, true)
     }
 
     fn clamp_category_column_picker_list_index(&mut self) {
@@ -190,14 +183,7 @@ impl App {
     pub(crate) fn get_board_add_column_suggest_matches(&self) -> Vec<CategoryId> {
         let scope_ids = self.board_add_column_scope_ids();
         let query = self.board_add_column_input_text().unwrap_or("");
-        filter_category_ids_by_query(
-            &scope_ids,
-            &self.categories,
-            query,
-            self.search_mode,
-            true,
-            false,
-        )
+        filter_category_ids_by_query(&scope_ids, &self.categories, query, self.search_mode, false)
     }
 
     fn update_board_add_column_suggestions(&mut self) {

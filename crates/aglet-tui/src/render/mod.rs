@@ -14,8 +14,6 @@ mod global_settings;
 mod input_panel_view;
 mod item_assign;
 mod item_details;
-// Helpers not yet used by any screen are kept for the conversions in progress.
-#[allow(dead_code)]
 mod kit;
 mod link_wizard;
 mod pickers;
