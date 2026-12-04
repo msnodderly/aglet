@@ -8040,7 +8040,7 @@ fn readme_keymap_cheatsheet_matches_keymap_table() {
 
 #[test]
 fn keymap_rows_are_documented_or_footer_only() {
-    for binding in super::NORMAL_KEYMAP {
+    for binding in super::normal_bindings() {
         assert!(
             !binding.desc.is_empty() || binding.hint.is_some(),
             "keymap row with keys {:?} has neither documentation nor a footer hint",
@@ -8059,7 +8059,7 @@ fn keymap_rows_are_documented_or_footer_only() {
 #[test]
 fn keymap_stable_footer_hints_have_no_duplicate_keys() {
     let mut seen = std::collections::HashSet::new();
-    for binding in super::NORMAL_KEYMAP {
+    for binding in super::normal_bindings() {
         if binding.context == super::KeyContext::Always {
             if let Some((key, _)) = binding.hint {
                 assert!(seen.insert(key), "duplicate stable footer hint key: {key}");

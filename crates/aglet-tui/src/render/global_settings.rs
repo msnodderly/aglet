@@ -57,30 +57,24 @@ impl App {
         }
     }
 
-    /// One settings row: the padded label, then the value.
+    /// One settings row: the label padded to 20 columns, then the value.
     fn global_settings_row_text(&self, row: GlobalSettingsRow) -> String {
         use modes::classification::{literal_mode_label, semantic_mode_label};
         use GlobalSettingsRow::*;
         let config = &self.classification.ui.config;
         let cycle = |value: &str| format!("< {value} >");
         let (label, value) = match row {
-            AutoRefresh => (
-                "Auto-refresh        ",
-                cycle(self.auto_refresh_mode_label()),
-            ),
-            SearchMode => ("Search mode         ", cycle(self.search_mode_label())),
-            SectionBorders => (
-                "Section borders     ",
-                cycle(self.section_border_mode_label()),
-            ),
-            NoteGlyphs => ("Note glyphs         ", cycle(self.show_note_glyphs_label())),
+            AutoRefresh => ("Auto-refresh", cycle(self.auto_refresh_mode_label())),
+            SearchMode => ("Search mode", cycle(self.search_mode_label())),
+            SectionBorders => ("Section borders", cycle(self.section_border_mode_label())),
+            NoteGlyphs => ("Note glyphs", cycle(self.show_note_glyphs_label())),
             LiteralClassificationMode => {
                 let value = cycle(literal_mode_label(config.literal_mode));
-                ("Literal classify    ", value)
+                ("Literal classify", value)
             }
             SemanticClassificationMode => {
                 let value = cycle(semantic_mode_label(config.semantic_mode));
-                ("Semantic classify   ", value)
+                ("Semantic classify", value)
             }
             SemanticProvider => {
                 let provider =
@@ -96,24 +90,16 @@ impl App {
                 if let Some(var) = missing_key_var {
                     value.push_str(&format!("   \u{26A0} {var} not set"));
                 }
-                ("Semantic provider   ", value)
+                ("Semantic provider", value)
             }
-            OllamaBaseUrl => ("  Base URL          ", config.ollama.base_url.clone()),
-            OllamaModel => ("  Model             ", config.ollama.model.clone()),
-            OllamaTimeout => (
-                "  Timeout           ",
-                format!("{}s", config.ollama.timeout_secs),
-            ),
-            OpenRouterModel => ("  Model             ", config.openrouter.model.clone()),
-            OpenRouterTimeout => {
-                let value = format!("{}s", config.openrouter.timeout_secs);
-                ("  Timeout           ", value)
-            }
-            OpenAiModel => ("  Model             ", config.openai.model.clone()),
-            OpenAiTimeout => (
-                "  Timeout           ",
-                format!("{}s", config.openai.timeout_secs),
-            ),
+            OllamaBaseUrl => ("  Base URL", config.ollama.base_url.clone()),
+            OllamaModel => ("  Model", config.ollama.model.clone()),
+            OllamaTimeout => ("  Timeout", format!("{}s", config.ollama.timeout_secs)),
+            OpenRouterModel => ("  Model", config.openrouter.model.clone()),
+            OpenRouterTimeout => ("  Timeout", format!("{}s", config.openrouter.timeout_secs)),
+            OpenAiModel => ("  Model", config.openai.model.clone()),
+            OpenAiTimeout => ("  Timeout", format!("{}s", config.openai.timeout_secs)),
+            // The workflow labels are one column wider than the rest.
             WorkflowReady => {
                 let name = self.category_name_or_unset(self.workflow_config.ready_category_id);
                 ("Ready category       ", name.to_string())
@@ -123,7 +109,7 @@ impl App {
                 ("Claim category       ", name.to_string())
             }
         };
-        format!("{label}{value}")
+        format!("{label:<20}{value}")
     }
 
     /// Name of the category with `id`, or `"(unset)"`.

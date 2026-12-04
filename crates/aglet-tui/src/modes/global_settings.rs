@@ -1,5 +1,6 @@
 use aglet_core::classification::SemanticProviderKind;
 
+use crate::input_panel::InputPanel;
 use crate::modes::classification::{
     cycle_value, literal_mode_label, semantic_mode_label, LITERAL_MODES, SEMANTIC_MODES,
 };
@@ -62,23 +63,15 @@ impl App {
         let mut config = self.classification.ui.config.clone();
         match self.global_settings_selected_kind() {
             GlobalSettingsRow::AutoRefresh => {
-                let next = if forward {
-                    self.auto_refresh_interval.next()
-                } else {
-                    self.auto_refresh_interval.prev()
-                };
-                self.set_auto_refresh_interval(next);
+                let cur = self.auto_refresh_interval;
+                self.set_auto_refresh_interval(if forward { cur.next() } else { cur.prev() });
                 self.persist_auto_refresh_interval(store)?;
                 self.status = format!("Auto-refresh interval: {}", self.auto_refresh_mode_label());
             }
             GlobalSettingsRow::SearchMode => self.cycle_search_mode(store, forward)?,
             GlobalSettingsRow::SectionBorders => {
-                let next = if forward {
-                    self.section_border_mode.next()
-                } else {
-                    self.section_border_mode.prev()
-                };
-                self.set_section_border_mode(next);
+                let cur = self.section_border_mode;
+                self.set_section_border_mode(if forward { cur.next() } else { cur.prev() });
                 self.persist_section_border_mode(store)?;
                 self.status = format!("Section borders: {}", self.section_border_mode_label());
             }
@@ -136,10 +129,7 @@ impl App {
             ),
             _ => return,
         };
-        self.input_panel = Some(input_panel::InputPanel::new_name_input(
-            &current_value,
-            label,
-        ));
+        self.input_panel = Some(InputPanel::new_name_input(&current_value, label));
         self.name_input_context = Some(context);
         self.mode = Mode::InputPanel;
         self.status = format!("{label}: edit text and press Enter to save");
@@ -194,16 +184,13 @@ impl App {
                 self.mode = Mode::Normal;
                 self.status = "Closed Global Settings".to_string();
             }
-            KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
-                let delta = if matches!(key.code, KeyCode::Up | KeyCode::Char('k')) {
-                    -1
-                } else {
-                    1
-                };
-                let row_count = self.global_settings_visible_rows().len();
-                let next =
-                    next_index_clamped(self.global_settings_selected_row(), row_count, delta);
-                self.set_global_settings_selected_row(next);
+            // The setter clamps to the last visible row.
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.set_global_settings_selected_row(self.global_settings_selected_row() + 1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                let row = self.global_settings_selected_row().saturating_sub(1);
+                self.set_global_settings_selected_row(row);
             }
             KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
                 self.cycle_global_setting(aglet, true)?;

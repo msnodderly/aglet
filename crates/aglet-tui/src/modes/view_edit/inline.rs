@@ -1,4 +1,12 @@
 use crate::*;
+use ViewEditInlineInput::*;
+
+/// Sets `slot` to `text`, returning whether that changed it.
+fn set_text(slot: &mut String, text: String) -> bool {
+    let changed = *slot != text;
+    *slot = text;
+    changed
+}
 
 impl App {
     pub(crate) fn begin_view_edit_name_input(&mut self) {
@@ -9,7 +17,7 @@ impl App {
                 state.region = ViewEditRegion::Criteria;
             }
             state.pane_focus = ViewEditPaneFocus::Details;
-            state.inline_input = Some(ViewEditInlineInput::ViewName);
+            state.inline_input = Some(ViewName);
             state.inline_buf = text_buffer::TextBuffer::new(current);
             state.discard_confirm = false;
             state.section_delete_confirm = None;
@@ -28,7 +36,7 @@ impl App {
                 .get(&category_id)
                 .cloned()
                 .unwrap_or_default();
-            state.inline_input = Some(ViewEditInlineInput::CategoryAlias { category_id });
+            state.inline_input = Some(CategoryAlias { category_id });
             state.inline_buf = text_buffer::TextBuffer::new(current);
             state.discard_confirm = false;
             state.section_delete_confirm = None;
@@ -51,28 +59,24 @@ impl App {
             return Ok(false);
         };
         let inline = state.inline_input.clone();
-        let editing_filter = matches!(inline, Some(ViewEditInlineInput::SectionsFilter));
+        let editing_filter = matches!(inline, Some(SectionsFilter));
         match code {
             KeyCode::Esc => {
                 state.inline_input = None;
                 if !editing_filter {
                     state.inline_buf.clear();
                 }
-                self.status = if matches!(inline, Some(ViewEditInlineInput::CategoryAlias { .. })) {
-                    Self::view_edit_alias_picker_status()
+                self.status = if matches!(inline, Some(CategoryAlias { .. })) {
+                    Self::VIEW_EDIT_ALIAS_STATUS.to_string()
                 } else {
-                    Self::view_edit_default_status()
+                    Self::VIEW_EDIT_STATUS.to_string()
                 };
             }
-            KeyCode::Tab | KeyCode::BackTab
-                if matches!(inline, Some(ViewEditInlineInput::ViewName)) =>
-            {
+            KeyCode::Tab | KeyCode::BackTab if matches!(inline, Some(ViewName)) => {
                 let text = state.inline_buf.trimmed().to_string();
-                if state.draft.name != text {
-                    state.dirty = true;
-                    state.discard_confirm = false;
+                if set_text(&mut state.draft.name, text) {
+                    state.mark_dirty();
                 }
-                state.draft.name = text;
                 state.inline_input = None;
                 state.inline_buf.clear();
                 state.pane_focus = ViewEditPaneFocus::Details;
@@ -83,34 +87,27 @@ impl App {
                 if code == KeyCode::BackTab {
                     self.cycle_view_edit_pane_focus(false);
                 }
-                self.status = Self::view_edit_default_status();
+                self.status = Self::VIEW_EDIT_STATUS.to_string();
             }
             KeyCode::Enter => {
                 let text = state.inline_buf.trimmed().to_string();
                 state.inline_input = None;
                 state.inline_buf.clear();
-                let default = Self::view_edit_default_status();
+                let default = Self::VIEW_EDIT_STATUS.to_string();
                 let (changed, status) = match inline {
-                    Some(ViewEditInlineInput::SectionsFilter) => {
+                    Some(SectionsFilter) => {
                         let status = Self::view_edit_filter_status(state, default);
                         self.normalize_view_edit_sections_selection_for_filter();
                         self.status = status;
                         return Ok(true);
                     }
-                    Some(ViewEditInlineInput::ViewName) => {
-                        let changed = state.draft.name != text;
-                        state.draft.name = text;
-                        (changed, default)
-                    }
-                    Some(ViewEditInlineInput::SectionTitle {
+                    Some(ViewName) => (set_text(&mut state.draft.name, text), default),
+                    Some(SectionTitle {
                         section_index,
                         is_new,
                     }) => {
-                        let mut changed = false;
-                        if let Some(section) = state.draft.sections.get_mut(section_index) {
-                            changed = section.title != text;
-                            section.title = text;
-                        }
+                        let section = state.draft.sections.get_mut(section_index);
+                        let changed = section.is_some_and(|s| set_text(&mut s.title, text));
                         if is_new {
                             state.pane_focus = ViewEditPaneFocus::Details;
                             state.region = ViewEditRegion::Sections;
@@ -122,12 +119,10 @@ impl App {
                             (changed, default)
                         }
                     }
-                    Some(ViewEditInlineInput::UnmatchedLabel) => {
-                        let changed = state.draft.unmatched_label != text;
-                        state.draft.unmatched_label = text;
-                        (changed, default)
+                    Some(UnmatchedLabel) => {
+                        (set_text(&mut state.draft.unmatched_label, text), default)
                     }
-                    Some(ViewEditInlineInput::CategoryAlias { category_id }) => {
+                    Some(CategoryAlias { category_id }) => {
                         let aliases = &mut state.draft.category_aliases;
                         if text.is_empty() {
                             (
@@ -143,8 +138,7 @@ impl App {
                     None => (false, default),
                 };
                 if changed {
-                    state.dirty = true;
-                    state.discard_confirm = false;
+                    state.mark_dirty();
                 }
                 self.status = status;
             }

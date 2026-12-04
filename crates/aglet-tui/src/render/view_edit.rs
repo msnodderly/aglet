@@ -1,6 +1,8 @@
 use super::*;
 use crate::modes::view_edit::{SettingsField, SETTINGS_COLUMNS};
 use aglet_core::query::ViewSectionResult;
+use std::borrow::Cow;
+use ViewEditInlineInput::{CategoryAlias, SectionTitle, SectionsFilter, UnmatchedLabel, ViewName};
 
 const FOCUSED_BORDER: Color = Color::Cyan;
 const INACTIVE_BORDER: Color = Color::Rgb(60, 70, 90);
@@ -36,6 +38,15 @@ fn criterion_mode_display(mode: CriterionMode) -> (&'static str, &'static str, C
         CriterionMode::And => ("+", "Require", Color::Green),
         CriterionMode::Not => ("-", "Exclude", Color::Red),
         CriterionMode::Or => ("*", "Or", Color::Yellow),
+    }
+}
+
+/// `"shown"` or `"hidden"`.
+fn shown_label(shown: bool) -> &'static str {
+    if shown {
+        "shown"
+    } else {
+        "hidden"
     }
 }
 
@@ -110,6 +121,17 @@ fn field_row(label: &str, value: &str, pad: usize, selected: bool) -> ListItem<'
     .style(row_style(selected))
 }
 
+/// `prefix`, then the text being edited in `buf` with a block cursor.
+fn inline_line(prefix: &str, buf: &text_buffer::TextBuffer, style: Style) -> Line<'static> {
+    Line::from(inline_edit_spans(
+        prefix,
+        buf.text(),
+        buf.cursor(),
+        style,
+        style,
+    ))
+}
+
 /// Field row whose value is being edited inline after `arrow`.
 fn inline_field_row(
     label: &str,
@@ -120,14 +142,7 @@ fn inline_field_row(
     style: Style,
 ) -> ListItem<'static> {
     let prefix = format!("{}{label:<pad$}{arrow}", row_marker(marked));
-    ListItem::new(Line::from(inline_edit_spans(
-        &prefix,
-        buf.text(),
-        buf.cursor(),
-        style,
-        style,
-    )))
-    .style(style)
+    ListItem::new(inline_line(&prefix, buf, style)).style(style)
 }
 
 /// Places the terminal cursor `cursor` columns into text that starts `prefix`
@@ -178,23 +193,28 @@ impl Rows {
         self.items.push(ListItem::new(line.into()));
     }
 
-    fn field(&mut self, label: &str, value: &str, selected: bool) {
-        self.push(field_row(label, value, PAD, selected), selected);
+    fn field(&mut self, pad: usize, label: &str, value: &str, selected: bool) {
+        self.push(field_row(label, value, pad, selected), selected);
+    }
+
+    fn dim(&mut self, text: impl Into<Cow<'static, str>>) {
+        self.text(Span::styled(text, fg(DIM)));
     }
 
     fn rule(&mut self) {
-        self.text(Span::styled(RULE, fg(DIM)));
+        self.dim(RULE);
     }
 
     /// Renders a bordered list scrolled to the selected row, with a scrollbar.
-    /// `highlight` is patched onto the selected row. Returns the scroll offset.
+    /// `highlight` is patched onto the selected row. Returns the scroll offset
+    /// and the selected row.
     fn render(
         self,
         frame: &mut ratatui::Frame<'_>,
         area: Rect,
         block: Block<'static>,
         highlight: Style,
-    ) -> usize {
+    ) -> (usize, Option<usize>) {
         let content_len = self.items.len();
         let mut list_state = App::list_state_for(area, self.selected);
         let list = List::new(self.items)
@@ -202,7 +222,7 @@ impl Rows {
             .highlight_style(highlight);
         frame.render_stateful_widget(list, area, &mut list_state);
         App::render_vertical_scrollbar(frame, area, content_len, list_state.offset());
-        list_state.offset()
+        (list_state.offset(), self.selected)
     }
 }
 
@@ -218,11 +238,7 @@ fn settings_value(state: &ViewEditState, field: SettingsField, compact: bool) ->
             } else {
                 "Board"
             };
-            if state.is_new_view {
-                kind.to_string()
-            } else {
-                format!("{kind} (locked)")
-            }
+            format!("{kind}{}", if state.is_new_view { "" } else { " (locked)" })
         }
         SettingsField::Criteria => String::new(),
         SettingsField::DateInclude => bucket_summary(&draft.criteria.virtual_include, "(all)"),
@@ -245,17 +261,15 @@ fn settings_value(state: &ViewEditState, field: SettingsField, compact: bool) ->
                 format!("{count} configured")
             }
         }
-        SettingsField::ShowUnmatched => match (draft.show_unmatched, compact) {
-            (false, _) => "hidden".to_string(),
-            (true, true) => "shown".to_string(),
-            (true, false) => format!("yes, as \"{}\"", draft.unmatched_label),
-        },
-        SettingsField::HideDependent => if draft.hide_dependent_items {
+        SettingsField::ShowUnmatched if compact || !draft.show_unmatched => {
+            shown_label(draft.show_unmatched).to_string()
+        }
+        SettingsField::ShowUnmatched => format!("yes, as \"{}\"", draft.unmatched_label),
+        SettingsField::HideDependent => String::from(if draft.hide_dependent_items {
             "yes"
         } else {
             "no"
-        }
-        .to_string(),
+        }),
         SettingsField::UnmatchedLabel => format!("\"{}\"", draft.unmatched_label),
     }
 }
@@ -269,7 +283,7 @@ fn settings_field_selected(
     focused: bool,
     compact: bool,
 ) -> bool {
-    let editing_name = matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
+    let editing_name = state.inline_input == Some(ViewName);
     match field {
         SettingsField::Name => {
             focused && state.name_focused || editing_name && (focused || !compact)
@@ -321,15 +335,9 @@ impl App {
             }
             let selected = settings_field_selected(state, field, focused, compact);
             let editing = match field {
-                SettingsField::Name => {
-                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName))
-                }
+                SettingsField::Name => state.inline_input == Some(ViewName),
                 SettingsField::UnmatchedLabel => {
-                    !compact
-                        && matches!(
-                            state.inline_input,
-                            Some(ViewEditInlineInput::UnmatchedLabel)
-                        )
+                    !compact && state.inline_input == Some(UnmatchedLabel)
                 }
                 _ => false,
             };
@@ -349,7 +357,7 @@ impl App {
                 self.push_view_criteria_rows(rows, state, selected, compact, names);
             } else {
                 let value = settings_value(state, field, compact);
-                rows.push(field_row(field.label(), &value, pad, selected), selected);
+                rows.field(pad, field.label(), &value, selected);
             }
             if field == SettingsField::Aliases && !compact {
                 // Configured aliases as display-only sub-rows.
@@ -423,7 +431,7 @@ impl App {
         // ── Identity ──
         let editing_title = matches!(
             state.inline_input,
-            Some(ViewEditInlineInput::SectionTitle { section_index, .. })
+            Some(SectionTitle { section_index, .. })
             if section_index == state.section_index
         );
         if editing_title {
@@ -437,11 +445,11 @@ impl App {
             );
             rows.push(item, sel(0));
         } else {
-            rows.field("Title", &section.title, sel(0));
+            rows.field(PAD, "Title", &section.title, sel(0));
         }
         let criteria = criteria_lines(&section.criteria, names);
         if criteria.is_empty() {
-            rows.field("Filter", "(none)", sel(1));
+            rows.field(PAD, "Filter", "(none)", sel(1));
         } else {
             let mut spans = vec![Span::raw(format!(
                 "{}{:<PAD$}",
@@ -473,11 +481,11 @@ impl App {
                 .collect();
             names.join(", ")
         };
-        rows.field("Columns", &columns, sel(2));
+        rows.field(PAD, "Columns", &columns, sel(2));
         let mode = section
             .board_display_mode_override
             .map_or("(use view default)", display_mode_label);
-        rows.field("Display mode", mode, sel(3));
+        rows.field(PAD, "Display mode", mode, sel(3));
         rows.rule();
 
         // ── Automation / Behavior ──
@@ -489,11 +497,11 @@ impl App {
         ) {
             auto_assign.push_str("  \u{26A0} not in section criteria");
         }
-        rows.field("Auto-assign on add", &auto_assign, sel(4));
+        rows.field(PAD, "Auto-assign on add", &auto_assign, sel(4));
         let auto_unassign = category_set_summary(&section.on_remove_unassign, names);
-        rows.field("Auto-unassign on remove", &auto_unassign, sel(5));
+        rows.field(PAD, "Auto-unassign on remove", &auto_unassign, sel(5));
         let layout = self.view_edit_section_layout_value(section);
-        rows.field("Section layout", &layout, sel(6));
+        rows.field(PAD, "Section layout", &layout, sel(6));
         if sel(6) {
             for help in [
                 "    Behavior:",
@@ -508,9 +516,9 @@ impl App {
         // ── Date range (subset of view's date range) ──
         rows.rule();
         let include = bucket_summary(&section.criteria.virtual_include, "(inherit view)");
-        rows.field("Date range (include)", &include, sel(7));
+        rows.field(PAD, "Date range (include)", &include, sel(7));
         let exclude = bucket_summary(&section.criteria.virtual_exclude, "(none)");
-        rows.field("Date range (exclude)", &exclude, sel(8));
+        rows.field(PAD, "Date range (exclude)", &exclude, sel(8));
         if sel(7) || sel(8) {
             let view_range = bucket_summary(&state.draft.criteria.virtual_include, "any");
             rows.text(Span::styled(
@@ -535,14 +543,10 @@ impl App {
         } else {
             0
         };
-        let (view_settings_area, sections_root_area) = if view_settings_height > 0 {
-            let [settings, rest] =
-                Layout::vertical([Constraint::Length(view_settings_height), Constraint::Min(1)])
-                    .areas(area);
-            (Some(settings), rest)
-        } else {
-            (None, area)
-        };
+        let [settings, sections_root_area] =
+            Layout::vertical([Constraint::Length(view_settings_height), Constraint::Min(1)])
+                .areas(area);
+        let view_settings_area = (view_settings_height > 0).then_some(settings);
 
         let preview_three_column = state.preview_visible
             && sections_root_area.width >= 120
@@ -571,14 +575,8 @@ impl App {
 
         let names = category_name_map(&self.categories);
         let datebook_mode = state.draft.datebook_config.is_some();
-        let resolve = || {
-            resolve_view(
-                &state.draft,
-                &self.all_items,
-                &self.categories,
-                jiff::Zoned::now().date(),
-            )
-        };
+        let today = jiff::Zoned::now().date();
+        let resolve = || resolve_view(&state.draft, &self.all_items, &self.categories, today);
 
         if let Some(settings_area) = view_settings_area {
             let focused = state.pane_focus == ViewEditPaneFocus::Details
@@ -594,8 +592,7 @@ impl App {
                     self.push_settings_rows(&mut rows, state, fields, focused, true, &names);
                     frame.render_widget(List::new(rows.items), *column);
                 }
-                let editing_name =
-                    matches!(state.inline_input, Some(ViewEditInlineInput::ViewName));
+                let editing_name = state.inline_input == Some(ViewName);
                 if editing_name && focused {
                     let text_start = columns[0].x + 2 + SETTINGS_PAD as u16 + 2;
                     let cursor_x = text_start + state.inline_buf.cursor() as u16;
@@ -607,10 +604,8 @@ impl App {
 
         // ── Details pane (row-based, view or selected section) ──────────────
         {
-            let show_view_details = view_settings_area.is_none()
-                && (state.region != ViewEditRegion::Sections
-                    || state.sections_view_row_selected
-                    || state.draft.sections.get(state.section_index).is_none());
+            let show_view_details =
+                view_settings_area.is_none() && Self::view_edit_showing_view_details(state);
             let focused = state.pane_focus == ViewEditPaneFocus::Details
                 && (view_settings_area.is_none() || state.region == ViewEditRegion::Sections);
             let mut rows = Rows::default();
@@ -623,30 +618,22 @@ impl App {
                     let count = resolved_item_count(section);
                     let selected =
                         focused && idx == state.section_index.min(resolved.sections.len() - 1);
-                    let line = format!(
-                        "{}{:<24}{} item{}",
-                        row_marker(selected),
-                        section.title,
-                        count,
-                        if count == 1 { "" } else { "s" }
-                    );
-                    rows.row(line, selected);
+                    let value = format!("{count} item{}", if count == 1 { "" } else { "s" });
+                    rows.field(24, &section.title, &value, selected);
                 }
             } else {
                 let section = state.draft.sections.get(state.section_index);
                 // Context banner: full-width colored bar distinguishing view vs section.
-                let banner = if show_view_details {
-                    Span::styled(
-                        format!(" VIEW: {} ", state.draft.name),
-                        Style::new().fg(Color::Black).bg(Color::Cyan),
-                    )
+                let (banner, color) = if show_view_details {
+                    (format!(" VIEW: {} ", state.draft.name), Color::Cyan)
                 } else {
-                    Span::styled(
-                        format!(" SECTION: {} ", section.map_or("?", |s| s.title.as_str())),
-                        Style::new().fg(Color::Black).bg(Color::Green),
-                    )
+                    let title = section.map_or("?", |s| s.title.as_str());
+                    (format!(" SECTION: {title} "), Color::Green)
                 };
-                rows.text(banner);
+                rows.text(Span::styled(
+                    banner,
+                    Style::new().fg(Color::Black).bg(color),
+                ));
                 if show_view_details {
                     let fields = SETTINGS_COLUMNS.concat();
                     self.push_settings_rows(&mut rows, state, &fields, focused, false, &names);
@@ -662,9 +649,8 @@ impl App {
             } else {
                 "DETAILS"
             };
-            let selected_line = rows.selected;
             let block = pane_block(title, focused);
-            let offset = rows.render(frame, details_area, block, Style::default());
+            let (offset, selected_line) = rows.render(frame, details_area, block, Style::default());
             // Position the terminal cursor on the active inline text input.
             if let (Some(_), Some(line)) = (&state.inline_input, selected_line) {
                 let cursor = state.inline_buf.cursor();
@@ -675,15 +661,10 @@ impl App {
         // ── Sections region ──────────────────────────────────────────────────
         {
             let inline_editing_section = match state.inline_input {
-                Some(ViewEditInlineInput::SectionTitle { section_index, .. }) => {
-                    Some(section_index)
-                }
+                Some(SectionTitle { section_index, .. }) => Some(section_index),
                 _ => None,
             };
-            let filter_editing = matches!(
-                state.inline_input,
-                Some(ViewEditInlineInput::SectionsFilter)
-            );
+            let filter_editing = state.inline_input == Some(SectionsFilter);
             let dirty_marker = if state.dirty { " *" } else { "" };
             let view_label = if datebook_mode {
                 "DATEBOOK RULES".to_string()
@@ -693,14 +674,7 @@ impl App {
             let filter = &state.sections_filter_buf;
             let title = if filter_editing {
                 let prefix = format!(" {view_label}{dirty_marker}  /");
-                let (text, cursor) = (filter.text(), filter.cursor());
-                Line::from(inline_edit_spans(
-                    &prefix,
-                    text,
-                    cursor,
-                    Style::default(),
-                    Style::default(),
-                ))
+                inline_line(&prefix, filter, Style::default())
             } else if !filter.trimmed().is_empty() {
                 Line::from(format!(" {view_label}{dirty_marker}  /{} ", filter.text()))
             } else {
@@ -729,15 +703,11 @@ impl App {
                     let selected = pane_focused
                         && state.region == ViewEditRegion::Datebook
                         && state.datebook_field_index == idx;
-                    let line = format!("{}{:<18}{}", row_marker(selected), label, value);
-                    rows.row(line, selected);
+                    rows.field(18, label, value, selected);
                 }
                 rows.text("");
-                rows.text(Span::styled("  Generated from item dates.", fg(DIM)));
-                rows.text(Span::styled(
-                    "  No manual section add/delete/reorder.",
-                    fg(DIM),
-                ));
+                rows.dim("  Generated from item dates.");
+                rows.dim("  No manual section add/delete/reorder.");
             } else if state.draft.sections.is_empty() {
                 rows.text("  (no sections — n:add)");
             } else if visible.is_empty() {
@@ -759,14 +729,7 @@ impl App {
                     };
                     let prefix = format!(" {cursor} {}. ", i + 1);
                     let line = if inline_editing_section == Some(i) {
-                        let buf = &state.inline_buf;
-                        Line::from(inline_edit_spans(
-                            &prefix,
-                            buf.text(),
-                            buf.cursor(),
-                            style,
-                            style,
-                        ))
+                        inline_line(&prefix, &state.inline_buf, style)
                     } else {
                         Line::from(format!("{prefix}{}", state.draft.sections[i].title))
                     };
@@ -774,9 +737,9 @@ impl App {
                 }
             }
 
-            let selected_line = rows.selected;
             let block = titled_block(title, border(pane_focused));
-            let offset = rows.render(frame, sections_area, block, Style::default());
+            let (offset, selected_line) =
+                rows.render(frame, sections_area, block, Style::default());
             // Position cursor for section title inline editing: " ▸ N. text".
             if let (Some(section_idx), Some(line)) = (inline_editing_section, selected_line) {
                 let prefix = 1 + 1 + 1 + format!("{}.", section_idx + 1).len() + 1;
@@ -797,7 +760,8 @@ impl App {
             let focused = state.pane_focus == ViewEditPaneFocus::Preview;
             let resolved = resolve();
             let mut rows = Rows::default();
-            rows.text(format!("  Matches: {}", state.preview_count));
+            let matches = evaluate_query(&state.draft.criteria, &self.all_items, today).len();
+            rows.text(format!("  Matches: {matches}"));
             rows.text(format!(
                 "  Sections: {} configured",
                 state.draft.sections.len()
@@ -819,24 +783,15 @@ impl App {
                     } else {
                         item.text.clone()
                     };
-                    rows.text(Span::styled(format!("    {truncated}"), fg(DIM)));
+                    rows.dim(format!("    {truncated}"));
                 }
                 if count > sample_limit {
-                    let more = format!("    ({} more)", count - sample_limit);
-                    rows.text(Span::styled(more, fg(DIM)));
+                    rows.dim(format!("    ({} more)", count - sample_limit));
                 }
             }
             let unmatched_count = resolved.unmatched.as_ref().map_or(0, Vec::len);
-            let unmatched = if state.draft.show_unmatched {
-                "shown"
-            } else {
-                "hidden"
-            };
-            let dependent = if state.draft.hide_dependent_items {
-                "hidden"
-            } else {
-                "shown"
-            };
+            let unmatched = shown_label(state.draft.show_unmatched);
+            let dependent = shown_label(!state.draft.hide_dependent_items);
             rows.text("");
             rows.text(format!("  Unmatched: {unmatched} ({unmatched_count})"));
             rows.text(format!("  Dependent items: {dependent}"));
@@ -854,24 +809,21 @@ impl App {
                     self.render_view_edit_category_picker(frame, overlay_area, state, *target);
                 }
                 ViewEditOverlay::BucketPicker { target } => {
-                    let selected_set = match target {
-                        BucketEditTarget::ViewVirtualInclude => {
-                            Some(&state.draft.criteria.virtual_include)
-                        }
-                        BucketEditTarget::ViewVirtualExclude => {
-                            Some(&state.draft.criteria.virtual_exclude)
-                        }
-                        BucketEditTarget::SectionVirtualInclude => state
-                            .draft
-                            .sections
-                            .get(state.section_index)
-                            .map(|s| &s.criteria.virtual_include),
-                        BucketEditTarget::SectionVirtualExclude => state
-                            .draft
-                            .sections
-                            .get(state.section_index)
-                            .map(|s| &s.criteria.virtual_exclude),
+                    let (scope, criteria) = if target.is_section() {
+                        let section = state.draft.sections.get(state.section_index);
+                        ("Section", section.map(|s| &s.criteria))
+                    } else {
+                        ("View", Some(&state.draft.criteria))
                     };
+                    let include = matches!(
+                        target,
+                        BucketEditTarget::ViewVirtualInclude
+                            | BucketEditTarget::SectionVirtualInclude
+                    );
+                    let selected_set = criteria.map(|criteria| match include {
+                        true => &criteria.virtual_include,
+                        false => &criteria.virtual_exclude,
+                    });
                     let items: Vec<ListItem<'_>> = Self::view_edit_bucket_options(state, *target)
                         .into_iter()
                         .enumerate()
@@ -883,12 +835,8 @@ impl App {
                                 .style(row_style(i == state.picker_index))
                         })
                         .collect();
-                    let title = match target {
-                        BucketEditTarget::ViewVirtualInclude => " View date range — include ",
-                        BucketEditTarget::ViewVirtualExclude => " View date range — exclude ",
-                        BucketEditTarget::SectionVirtualInclude => " Section date range — include ",
-                        BucketEditTarget::SectionVirtualExclude => " Section date range — exclude ",
-                    };
+                    let kind = if include { "include" } else { "exclude" };
+                    let title = format!(" {scope} date range — {kind} ");
                     let block = titled_block(title, Color::Yellow)
                         .title_bottom(" Space:toggle  C:clear  Esc:close ");
                     let mut list_state =
@@ -1029,20 +977,12 @@ impl App {
                 } else if is_alias_picker {
                     let editing = matches!(
                         state.inline_input,
-                        Some(ViewEditInlineInput::CategoryAlias { category_id })
+                        Some(CategoryAlias { category_id })
                         if category_id == row.id
                     );
+                    let prefix = format!("{indent}{}  alias: ", row.name);
                     let line = if editing {
-                        let prefix = format!("{indent}{}  alias: ", row.name);
-                        let buf = &state.inline_buf;
-                        let spans = inline_edit_spans(
-                            &prefix,
-                            buf.text(),
-                            buf.cursor(),
-                            selected_style,
-                            selected_style,
-                        );
-                        Line::from(spans)
+                        inline_line(&prefix, &state.inline_buf, selected_style)
                     } else {
                         let alias = state
                             .draft
@@ -1050,7 +990,7 @@ impl App {
                             .get(&row.id)
                             .filter(|alias| !alias.trim().is_empty())
                             .map_or("(none)", String::as_str);
-                        Line::from(format!("{indent}{}  alias: {alias}", row.name))
+                        Line::from(format!("{prefix}{alias}"))
                     };
                     ListItem::new(line).style(selected_style)
                 } else {
@@ -1105,8 +1045,7 @@ impl App {
         );
 
         // Position cursor for alias inline editing inside the overlay.
-        if let (true, Some(ViewEditInlineInput::CategoryAlias { category_id })) =
-            (is_alias_picker, &state.inline_input)
+        if let (true, Some(CategoryAlias { category_id })) = (is_alias_picker, &state.inline_input)
         {
             if let Some(row) = self.category_rows.iter().find(|r| r.id == *category_id) {
                 let prefix = 2 * row.depth + row.name.len() + "  alias: ".len();

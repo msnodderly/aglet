@@ -1,15 +1,8 @@
 //! The keyboard-shortcut overlay opened with `?`. Its only state is the
 //! scroll offset, carried in `Mode::HelpPanel { scroll }`.
 
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use crate::*;
 use ratatui::Frame;
-
-use crate::keymap;
-use crate::App;
 
 /// Apply a key to the panel. Returns true when the panel should close.
 pub(crate) fn handle_key(scroll: &mut usize, key: KeyEvent) -> bool {
@@ -52,7 +45,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
     // One block of lines per help section (header + entries); blocks are
     // packed into one or two columns below.
     let blocks: Vec<Vec<Line<'static>>> = keymap::help_sections()
-        .map(|(section, entries)| {
+        .map(|(title, _, entries)| {
             // Per-section key gutter: aligned within the section, and one
             // long key label cannot push every description off-panel.
             let gutter = entries
@@ -61,7 +54,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
                 .max()
                 .unwrap_or(10)
                 .saturating_add(2);
-            let mut block_lines = vec![Line::from(Span::styled(section.help_label(), header))];
+            let mut block_lines = vec![Line::from(Span::styled(title, header))];
             for binding in entries {
                 // Pad by character count, not byte length — unicode arrows in key
                 // labels must not break the description column.

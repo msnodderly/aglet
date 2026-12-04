@@ -6,62 +6,7 @@
 //! documentation should happen here, in one place (UX audit P2-2).
 
 use crate::App;
-use HelpSection::*;
 use KeyContext::*;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum HelpSection {
-    CurrentItem,
-    Selection,
-    Navigation,
-    Search,
-    Columns,
-    Views,
-    Datebook,
-    Global,
-}
-
-impl HelpSection {
-    pub(crate) const ALL: [HelpSection; 8] = [
-        HelpSection::CurrentItem,
-        HelpSection::Selection,
-        HelpSection::Navigation,
-        HelpSection::Search,
-        HelpSection::Columns,
-        HelpSection::Views,
-        HelpSection::Datebook,
-        HelpSection::Global,
-    ];
-
-    /// Section header as rendered in the help panel.
-    pub(crate) fn help_label(self) -> &'static str {
-        match self {
-            HelpSection::CurrentItem => "CURRENT ITEM",
-            HelpSection::Selection => "SELECTION",
-            HelpSection::Navigation => "NAVIGATION",
-            HelpSection::Search => "SEARCH",
-            HelpSection::Columns => "COLUMNS",
-            HelpSection::Views => "VIEWS",
-            HelpSection::Datebook => "DATEBOOK VIEWS",
-            HelpSection::Global => "GLOBAL",
-        }
-    }
-
-    /// "Area" column value in the README cheat sheet.
-    #[cfg(test)]
-    pub(crate) fn readme_label(self) -> &'static str {
-        match self {
-            HelpSection::CurrentItem => "Items",
-            HelpSection::Selection => "Selection",
-            HelpSection::Navigation => "Navigation",
-            HelpSection::Search => "Search",
-            HelpSection::Columns => "Columns",
-            HelpSection::Views => "Views",
-            HelpSection::Datebook => "Datebook",
-            HelpSection::Global => "Global",
-        }
-    }
-}
 
 /// Footer-visibility gate for a binding. `Always` entries are stable hints;
 /// the rest appear only while their state is active, so conditional hints
@@ -87,30 +32,26 @@ pub(crate) struct KeyBinding {
     pub(crate) hint: Option<(&'static str, &'static str)>,
     /// Footer visibility gate. Does not affect help panel / README rows.
     pub(crate) context: KeyContext,
-    pub(crate) section: HelpSection,
 }
 
-const fn doc(section: HelpSection, keys: &'static str, desc: &'static str) -> KeyBinding {
+const fn doc(keys: &'static str, desc: &'static str) -> KeyBinding {
     KeyBinding {
         keys,
         desc,
         hint: None,
         context: KeyContext::Always,
-        section,
     }
 }
 
 const fn doc_hint(
-    section: HelpSection,
     keys: &'static str,
     desc: &'static str,
     hint: (&'static str, &'static str),
 ) -> KeyBinding {
-    doc_hint_when(section, keys, desc, hint, KeyContext::Always)
+    doc_hint_when(keys, desc, hint, KeyContext::Always)
 }
 
 const fn doc_hint_when(
-    section: HelpSection,
     keys: &'static str,
     desc: &'static str,
     hint: (&'static str, &'static str),
@@ -121,173 +62,142 @@ const fn doc_hint_when(
         desc,
         hint: Some(hint),
         context,
-        section,
     }
 }
 
 /// Footer-only row: contributes a contextual hint but no help/README line
 /// (used where one help row documents several footer hints).
-const fn hint_only(
-    section: HelpSection,
-    hint: (&'static str, &'static str),
-    context: KeyContext,
-) -> KeyBinding {
-    doc_hint_when(section, "", "", hint, context)
+const fn hint_only(hint: (&'static str, &'static str), context: KeyContext) -> KeyBinding {
+    doc_hint_when("", "", hint, context)
 }
 
-/// Normal-mode (board) keymap: powers the help panel, the Normal-mode footer
-/// hint row (entries with hints, ≤10 stable + contextual), and the README
-/// cheat sheet. Table order is footer order.
-pub(crate) static NORMAL_KEYMAP: &[KeyBinding] = &[
-    // ── Current item ──
+/// Normal-mode (board) keymap by help section, as `(help panel header,
+/// README "Area" label, bindings)`. Powers the help panel, the Normal-mode
+/// footer hint row (entries with hints, ≤10 stable + contextual), and the
+/// README cheat sheet. Table order is footer order.
+static NORMAL_KEYMAP: [(&str, &str, &[KeyBinding]); 8] = [
+    ("CURRENT ITEM", "Items", CURRENT_ITEM),
+    ("SELECTION", "Selection", SELECTION),
+    ("NAVIGATION", "Navigation", NAVIGATION),
+    ("SEARCH", "Search", SEARCH),
+    ("COLUMNS", "Columns", COLUMNS),
+    ("VIEWS", "Views", VIEWS),
+    ("DATEBOOK VIEWS", "Datebook", DATEBOOK),
+    ("GLOBAL", "Global", GLOBAL),
+];
+
+const CURRENT_ITEM: &[KeyBinding] = &[
+    doc_hint("n", "Add a new item to the focused section", ("n", "new")),
     doc_hint(
-        CurrentItem,
-        "n",
-        "Add a new item to the focused section",
-        ("n", "new"),
-    ),
-    doc_hint(
-        CurrentItem,
         "e / Enter",
         "Edit selected item; Enter adds when empty",
         ("e", "edit"),
     ),
     doc_hint(
-        CurrentItem,
         "a",
         "Assign categories to current item or selection",
         ("a", "assign"),
     ),
+    doc_hint("d / D", "Toggle done on selected item(s)", ("d", "done")),
     doc_hint(
-        CurrentItem,
-        "d / D",
-        "Toggle done on selected item(s)",
-        ("d", "done"),
-    ),
-    doc_hint(
-        CurrentItem,
         "r / x",
         "Remove from view / delete selected item(s)",
         ("x", "delete"),
     ),
-    doc(
-        CurrentItem,
-        "b / B",
-        "Open dependency link wizard (blocked-by / blocks)",
-    ),
-    doc(CurrentItem, "=", "Classify selected item(s) now"),
+    doc("b / B", "Open dependency link wizard (blocked-by / blocks)"),
+    doc("=", "Classify selected item(s) now"),
     doc_hint(
-        CurrentItem,
         "p / i/o",
         "Toggle preview sidebar / cycle preview mode",
         ("p", "preview"),
     ),
-    // ── Selection ──
-    doc(Selection, "Space", "Toggle selection on current item"),
+];
+
+const SELECTION: &[KeyBinding] = &[
+    doc("Space", "Toggle selection on current item"),
+    doc("a/d/x/=", "Batch assign, done, delete, or classify"),
+    doc("b / B", "Link selected items with a dependency"),
+    doc("Esc", "Clear selection"),
+];
+
+const NAVIGATION: &[KeyBinding] = &[
     doc(
-        Selection,
-        "a/d/x/=",
-        "Batch assign, done, delete, or classify",
-    ),
-    doc(Selection, "b / B", "Link selected items with a dependency"),
-    doc(Selection, "Esc", "Clear selection"),
-    // ── Navigation ──
-    doc(
-        Navigation,
         "\u{2191}/k \u{2193}/j",
         "Move items; scroll preview when focused",
     ),
+    doc("\u{2190}/h \u{2192}/l", "Move between sections or columns"),
+    doc("Tab/S-Tab", "Next / previous section; J/K jump section"),
     doc(
-        Navigation,
-        "\u{2190}/h \u{2192}/l",
-        "Move between sections or columns",
-    ),
-    doc(
-        Navigation,
-        "Tab/S-Tab",
-        "Next / previous section; J/K jump section",
-    ),
-    doc(
-        Navigation,
         "[/] or S-\u{2191}/S-\u{2193}",
         "Move item to previous / next section",
     ),
-    doc(Navigation, "m / z", "Cycle lane layout / card size"),
-    // ── Search ──
+    doc("m / z", "Cycle lane layout / card size"),
+];
+
+const SEARCH: &[KeyBinding] = &[
     doc_hint(
-        Search,
         "/ / g/",
         "Search focused section / all sections",
         ("/", "search"),
     ),
     doc_hint_when(
-        Search,
         "Esc",
         "Clear active section filter",
         ("Esc", "clear search"),
         SectionFilterActive,
     ),
-    // ── Columns ──
-    doc(Columns, "Enter", "Edit column value (on a column cell)"),
-    doc(Columns, "+/-", "Add / remove board column"),
-    doc(Columns, "H/L", "Move board column left / right"),
+];
+
+const COLUMNS: &[KeyBinding] = &[
+    doc("Enter", "Edit column value (on a column cell)"),
+    doc("+/-", "Add / remove board column"),
+    doc("H/L", "Move board column left / right"),
     doc_hint_when(
-        Columns,
         "f",
         "Cycle numeric column format",
         ("f", "col fmt"),
         NumericColumnFocused,
     ),
     doc_hint_when(
-        Columns,
         "F",
         "Cycle numeric column summary (Sum/Avg/Min/Max)",
         ("F", "col summary"),
         NumericColumnFocused,
     ),
-    doc(Columns, "s/S or </>", "Sort section by column (asc / desc)"),
-    // ── Views ──
-    doc_hint(
-        Views,
-        "v/V/F8 ,/. ga",
-        "Views, previous/next view, All Items",
-        ("v", "views"),
-    ),
-    // ── Datebook ──
+    doc("s/S or </>", "Sort section by column (asc / desc)"),
+];
+
+const VIEWS: &[KeyBinding] = &[doc_hint(
+    "v/V/F8 ,/. ga",
+    "Views, previous/next view, All Items",
+    ("v", "views"),
+)];
+
+const DATEBOOK: &[KeyBinding] = &[
     doc(
-        Datebook,
         "{/} (/) 0",
         "Step previous / next bucket; (/) step window; 0 today",
     ),
-    hint_only(Datebook, ("{/}", "bucket"), DatebookView),
-    hint_only(Datebook, ("(/)", "window"), DatebookView),
-    hint_only(Datebook, ("0", "today"), DatebookView),
-    // ── Global ──
+    hint_only(("{/}", "bucket"), DatebookView),
+    hint_only(("(/)", "window"), DatebookView),
+    hint_only(("0", "today"), DatebookView),
+];
+
+const GLOBAL: &[KeyBinding] = &[
     doc_hint(
-        Global,
         "C",
         "Review pending classification suggestions",
         ("C", "review"),
     ),
-    doc(Global, "g s / F10", "Open Global Settings"),
-    doc(Global, "c / F9", "Open the category manager"),
-    doc(Global, "u", "Toggle hide-dependent-items filter"),
-    doc(
-        Global,
-        "Ctrl-G",
-        "Open $EDITOR for text/note (in item editor)",
-    ),
-    doc(Global, "Ctrl-L", "Reload data from disk"),
-    doc_hint_when(Global, "Ctrl-Z", "Undo", ("Ctrl-Z", "undo"), UndoAvailable),
-    doc_hint_when(
-        Global,
-        "C-S-Z",
-        "Redo",
-        ("Ctrl-Shift-Z", "redo"),
-        RedoAvailable,
-    ),
-    doc(Global, "?", "Toggle this help panel"),
-    doc_hint(Global, "q", "Quit", ("q", "quit")),
+    doc("g s / F10", "Open Global Settings"),
+    doc("c / F9", "Open the category manager"),
+    doc("u", "Toggle hide-dependent-items filter"),
+    doc("Ctrl-G", "Open $EDITOR for text/note (in item editor)"),
+    doc("Ctrl-L", "Reload data from disk"),
+    doc_hint_when("Ctrl-Z", "Undo", ("Ctrl-Z", "undo"), UndoAvailable),
+    doc_hint_when("C-S-Z", "Redo", ("Ctrl-Shift-Z", "redo"), RedoAvailable),
+    doc("?", "Toggle this help panel"),
+    doc_hint("q", "Quit", ("q", "quit")),
 ];
 
 /// Normal-mode footer hints while a multi-selection is active (replaces the
@@ -400,23 +310,31 @@ pub(crate) static CATEGORY_MANAGER_TREE_HINTS: &[(&str, &str)] = &[
     ("Esc", "close"),
 ];
 
-/// Help sections in order with their documented (non-empty `desc`)
-/// bindings; sections with none are skipped. Feeds the help panel and README.
-pub(crate) fn help_sections() -> impl Iterator<Item = (HelpSection, Vec<&'static KeyBinding>)> {
-    HelpSection::ALL.into_iter().filter_map(|section| {
-        let entries: Vec<_> = NORMAL_KEYMAP
-            .iter()
-            .filter(|b| b.section == section && !b.desc.is_empty())
-            .collect();
-        (!entries.is_empty()).then_some((section, entries))
-    })
+/// Every Normal-mode binding, in table (footer) order.
+pub(crate) fn normal_bindings() -> impl Iterator<Item = &'static KeyBinding> {
+    NORMAL_KEYMAP.iter().flat_map(|&(_, _, bindings)| bindings)
 }
+
+/// Help sections in order as `(help header, README label, documented
+/// bindings)`, keeping only bindings with a non-empty `desc`; sections with
+/// none are skipped. Feeds the help panel and README.
+pub(crate) fn help_sections() -> impl Iterator<Item = HelpSection> {
+    NORMAL_KEYMAP
+        .iter()
+        .filter_map(|&(header, area, bindings)| {
+            let entries: Vec<_> = bindings.iter().filter(|b| !b.desc.is_empty()).collect();
+            (!entries.is_empty()).then_some((header, area, entries))
+        })
+}
+
+/// A help section: help panel header, README "Area" label, and bindings.
+pub(crate) type HelpSection = (&'static str, &'static str, Vec<&'static KeyBinding>);
 
 /// Number of content lines the help panel renders in single-column layout
 /// (section headers + entries + blank separators) — the upper bound for
 /// scroll clamping in `handle_help_panel_key`.
 pub(crate) fn help_panel_content_line_count() -> usize {
-    let blocks: Vec<usize> = help_sections().map(|(_, e)| e.len() + 1).collect();
+    let blocks: Vec<usize> = help_sections().map(|(_, _, e)| e.len() + 1).collect();
     blocks.iter().sum::<usize>() + blocks.len().saturating_sub(1)
 }
 
@@ -449,8 +367,7 @@ impl App {
         if self.selected_count() > 0 {
             return NORMAL_SELECTION_HINTS.to_vec();
         }
-        NORMAL_KEYMAP
-            .iter()
+        normal_bindings()
             .filter(|binding| self.key_context_active(binding.context))
             .filter_map(|binding| binding.hint)
             .collect()
@@ -462,14 +379,10 @@ impl App {
 #[cfg(test)]
 pub(crate) fn readme_cheatsheet_markdown() -> String {
     let mut out = String::from("| Area | Keys | Action |\n| --- | --- | --- |\n");
-    for (section, entries) in help_sections() {
+    for (_, area, entries) in help_sections() {
         for binding in entries {
-            out.push_str(&format!(
-                "| {} | `{}` | {} |\n",
-                section.readme_label(),
-                binding.keys,
-                binding.desc
-            ));
+            let (keys, desc) = (binding.keys, binding.desc);
+            out.push_str(&format!("| {area} | `{keys}` | {desc} |\n"));
         }
     }
     out

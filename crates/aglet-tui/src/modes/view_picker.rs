@@ -3,19 +3,9 @@
 //! Screens opened from here (rename, clone, the view editor) carry the row
 //! back so the palette reopens where it was.
 
-use aglet_core::aglet::Aglet;
-use aglet_core::model::View;
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, List, ListItem};
-use ratatui::Frame;
-
 use crate::input_panel::InputPanel;
-use crate::state::board::NameInputContext;
-use crate::ui_support::{next_index_clamped, selected_row_style};
-use crate::{App, Mode, TuiResult};
+use crate::*;
+use ratatui::Frame;
 
 fn is_immutable_view(view: &View) -> bool {
     aglet_core::store::is_system_view_name(&view.name)
@@ -168,12 +158,9 @@ impl App {
                 }
                 match aglet.store().delete_view(view.id) {
                     Ok(()) => {
-                        match self.view_index.cmp(&deleted_index) {
-                            std::cmp::Ordering::Greater => self.view_index -= 1,
-                            std::cmp::Ordering::Equal => {
-                                self.view_index = deleted_index.saturating_sub(1);
-                            }
-                            std::cmp::Ordering::Less => {}
+                        // Keep the active view, or the one before a deleted active view.
+                        if self.view_index >= deleted_index {
+                            self.view_index = self.view_index.saturating_sub(1);
                         }
                         self.refresh(aglet.store())?;
                         self.mode = Mode::ViewPicker {

@@ -3,30 +3,6 @@ use crate::*;
 impl App {
     pub(crate) const DEFAULT_VIEW_EDIT_SECTION_TITLE: &'static str = "New section";
 
-    pub(crate) fn cycle_view_board_display_mode(mode: BoardDisplayMode) -> BoardDisplayMode {
-        match mode {
-            BoardDisplayMode::SingleLine => BoardDisplayMode::MultiLine,
-            BoardDisplayMode::MultiLine => BoardDisplayMode::SingleLine,
-        }
-    }
-
-    pub(crate) fn cycle_view_section_flow(flow: SectionFlow) -> SectionFlow {
-        match flow {
-            SectionFlow::Vertical => SectionFlow::Horizontal,
-            SectionFlow::Horizontal => SectionFlow::Vertical,
-        }
-    }
-
-    pub(crate) fn cycle_section_board_display_mode_override(
-        current: Option<BoardDisplayMode>,
-    ) -> Option<BoardDisplayMode> {
-        match current {
-            None => Some(BoardDisplayMode::SingleLine),
-            Some(BoardDisplayMode::SingleLine) => Some(BoardDisplayMode::MultiLine),
-            Some(BoardDisplayMode::MultiLine) => None,
-        }
-    }
-
     pub(crate) fn view_edit_default_section(title: &str) -> Section {
         Section {
             title: title.to_string(),
@@ -40,33 +16,21 @@ impl App {
         }
     }
 
-    pub(crate) fn view_edit_default_status() -> String {
-        "View editor".to_string()
-    }
-
-    pub(crate) fn view_edit_alias_picker_status() -> String {
-        "Aliases: j/k select  A/Enter:edit alias  Esc:done".to_string()
-    }
+    pub(crate) const VIEW_EDIT_STATUS: &'static str = "View editor";
+    pub(crate) const VIEW_EDIT_ALIAS_STATUS: &'static str =
+        "Aliases: j/k select  A/Enter:edit alias  Esc:done";
 
     pub(crate) fn set_view_edit_dirty(&mut self) {
         if let Some(state) = &mut self.view_edit_state {
-            state.dirty = true;
-            state.discard_confirm = false;
-            state.section_delete_confirm = None;
+            state.mark_dirty();
         }
     }
 
-    fn open_view_edit_with_mode(
-        &mut self,
-        view: View,
-        is_new_view: bool,
-        return_picker_index: usize,
-    ) {
-        let preview_count = self.preview_count_for_query(&view.criteria);
+    pub(crate) fn open_view_edit(&mut self, view: View, return_picker_index: usize) {
         self.view_edit_state = Some(ViewEditState {
             return_picker_index,
             draft: view,
-            is_new_view,
+            is_new_view: false,
             region: ViewEditRegion::Criteria,
             pane_focus: ViewEditPaneFocus::Details,
             criteria_index: 0,
@@ -78,8 +42,6 @@ impl App {
             inline_input: None,
             inline_buf: text_buffer::TextBuffer::empty(),
             picker_index: 0,
-            overlay_filter_buf: text_buffer::TextBuffer::empty(),
-            preview_count,
             preview_visible: true,
             preview_scroll: 0,
             sections_filter_buf: text_buffer::TextBuffer::empty(),
@@ -91,11 +53,7 @@ impl App {
             view_type_focused: false,
         });
         self.mode = Mode::ViewEdit;
-        self.status = Self::view_edit_default_status();
-    }
-
-    pub(crate) fn open_view_edit(&mut self, view: View, return_picker_index: usize) {
-        self.open_view_edit_with_mode(view, false, return_picker_index);
+        self.status = Self::VIEW_EDIT_STATUS.to_string();
     }
 
     /// Closes the editor without saving and returns to the view picker row it
@@ -120,8 +78,9 @@ impl App {
         view: View,
         return_picker_index: usize,
     ) {
-        self.open_view_edit_with_mode(view, true, return_picker_index);
+        self.open_view_edit(view, return_picker_index);
         if let Some(state) = &mut self.view_edit_state {
+            state.is_new_view = true;
             state.sections_view_row_selected = true;
             state.inline_input = Some(ViewEditInlineInput::ViewName);
             state.inline_buf = text_buffer::TextBuffer::new(String::new());
@@ -181,20 +140,8 @@ impl App {
                 state.pane_focus = ViewEditPaneFocus::Sections;
             }
             state.preview_scroll = 0;
-            self.status = if state.preview_visible {
-                "Preview pane shown".to_string()
-            } else {
-                "Preview pane hidden".to_string()
-            };
-        }
-    }
-
-    pub(crate) fn refresh_view_edit_preview(&mut self) {
-        if let Some(state) = &self.view_edit_state {
-            let count = self.preview_count_for_query(&state.draft.criteria);
-            if let Some(state) = &mut self.view_edit_state {
-                state.preview_count = count;
-            }
+            let shown = state.preview_visible;
+            self.status = format!("Preview pane {}", if shown { "shown" } else { "hidden" });
         }
     }
 
@@ -202,9 +149,8 @@ impl App {
         if let Some(state) = &mut self.view_edit_state {
             state.overlay = None;
             state.picker_index = 0;
-            state.overlay_filter_buf.clear();
         }
-        self.status = Self::view_edit_default_status();
+        self.status = Self::VIEW_EDIT_STATUS.to_string();
     }
 
     pub(crate) fn handle_view_edit_key(
@@ -217,31 +163,26 @@ impl App {
             self.handle_view_edit_inline_key(key)?;
         } else if state.is_some_and(|s| s.overlay.is_some()) {
             self.handle_view_edit_overlay_key(key)?;
-        } else if state.is_some_and(|s| s.section_delete_confirm.is_some()) {
+        } else if let Some(deleting) = state
+            .filter(|s| s.discard_confirm || s.section_delete_confirm.is_some())
+            .map(|s| s.section_delete_confirm.is_some())
+        {
+            // The section-delete and save-before-close confirmations.
             match key.code {
-                KeyCode::Char('y') => self.confirm_view_edit_section_delete(),
-                KeyCode::Esc => {
-                    if let Some(state) = &mut self.view_edit_state {
-                        state.section_delete_confirm = None;
-                    }
-                    self.status = Self::view_edit_default_status();
-                }
-                _ => {}
-            }
-        } else if state.is_some_and(|s| s.discard_confirm) {
-            match key.code {
+                KeyCode::Char('y') if deleting => self.confirm_view_edit_section_delete(),
                 KeyCode::Char('y') => {
                     self.handle_view_edit_save(aglet)?;
                 }
-                KeyCode::Char('n') => self.close_view_edit(
+                KeyCode::Char('n') if !deleting => self.close_view_edit(
                     "View creation canceled; unsaved draft discarded",
                     "View edit canceled; unsaved changes discarded",
                 ),
                 KeyCode::Esc => {
                     if let Some(state) = &mut self.view_edit_state {
+                        state.section_delete_confirm = None;
                         state.discard_confirm = false;
                     }
-                    self.status = Self::view_edit_default_status();
+                    self.status = Self::VIEW_EDIT_STATUS.to_string();
                 }
                 _ => {}
             }
@@ -324,41 +265,29 @@ impl App {
             self.status = "View edit failed: no draft".to_string();
             return Ok(false);
         };
-        let view_name = draft.name.clone();
+        let view_name = &draft.name;
         let save_result = if is_new_view {
             aglet.store().create_view(&draft)
         } else {
             aglet.store().update_view(&draft)
         };
-        match save_result {
-            Ok(()) => {
-                self.refresh(aglet.store())?;
-                self.set_view_selection_by_name(&view_name);
-                self.reset_section_filters();
-                self.view_edit_state = None;
-                self.mode = if is_new_view {
-                    Mode::Normal
-                } else {
-                    // Saving selected the edited view; the picker follows it.
-                    Mode::ViewPicker {
-                        index: self.view_index,
-                    }
-                };
-                self.status = if is_new_view {
-                    format!("Created and switched to view \"{view_name}\"")
-                } else {
-                    format!("Saved view \"{view_name}\"")
-                };
-            }
-            Err(err) => {
-                self.status = format!("View save failed: {err}");
-            }
+        if let Err(err) = save_result {
+            self.status = format!("View save failed: {err}");
+            return Ok(true);
+        }
+        self.refresh(aglet.store())?;
+        self.set_view_selection_by_name(view_name);
+        self.reset_section_filters();
+        self.view_edit_state = None;
+        if is_new_view {
+            self.mode = Mode::Normal;
+            self.status = format!("Created and switched to view \"{view_name}\"");
+        } else {
+            // Saving selected the edited view; the picker follows it.
+            let index = self.view_index;
+            self.mode = Mode::ViewPicker { index };
+            self.status = format!("Saved view \"{view_name}\"");
         }
         Ok(true)
-    }
-
-    pub(crate) fn preview_count_for_query(&self, query: &Query) -> usize {
-        let reference_date = jiff::Zoned::now().date();
-        evaluate_query(query, &self.all_items, reference_date).len()
     }
 }
