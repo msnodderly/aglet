@@ -16,8 +16,8 @@ use aglet_core::model::{
     SummaryFn, View,
 };
 use aglet_core::query::{
-    category_name_map, compare_items_by_sort_keys, evaluate_query, resolve_view, SortDirection,
-    SortField, SortKey,
+    category_name_map, compare_items_by_sort_keys, display_category_ids, evaluate_query,
+    resolve_view, section_column_cell, section_column_header, SortDirection, SortField, SortKey,
 };
 use aglet_core::store::{Store, DEFAULT_VIEW_NAME};
 use aglet_core::workflow::{
