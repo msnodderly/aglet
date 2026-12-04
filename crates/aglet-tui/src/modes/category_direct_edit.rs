@@ -16,7 +16,6 @@ impl App {
     fn clear_category_direct_edit_session(&mut self) {
         self.category_direct_edit = None;
         self.category_suggest = None;
-        self.category_direct_edit_create_confirm = None; // legacy field; direct-edit now uses state.create_confirm_name
     }
 
     pub(crate) fn active_category_direct_edit_row(&self) -> Option<&CategoryDirectEditRow> {

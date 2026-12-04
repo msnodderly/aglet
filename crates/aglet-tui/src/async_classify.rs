@@ -16,14 +16,15 @@ pub(crate) struct ClassifyResult {
 }
 
 /// Manages a background thread for running expensive classification providers.
+/// `default()` spawns the thread.
 pub(crate) struct ClassificationWorker {
     job_tx: mpsc::Sender<BackgroundClassificationJob>,
     result_rx: mpsc::Receiver<ClassifyResult>,
     _handle: thread::JoinHandle<()>,
 }
 
-impl ClassificationWorker {
-    pub fn spawn() -> Self {
+impl Default for ClassificationWorker {
+    fn default() -> Self {
         let (job_tx, job_rx) = mpsc::channel::<BackgroundClassificationJob>();
         let (result_tx, result_rx) = mpsc::channel::<ClassifyResult>();
 
@@ -42,7 +43,9 @@ impl ClassificationWorker {
             _handle: handle,
         }
     }
+}
 
+impl ClassificationWorker {
     pub fn submit(&self, job: BackgroundClassificationJob) -> bool {
         self.job_tx.send(job).is_ok()
     }
@@ -66,57 +69,37 @@ fn run_classification_job(job: &BackgroundClassificationJob) -> ClassifyResult {
     );
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
 
-    match result {
-        Ok(Ok((candidates, debug_summaries))) => {
-            append_debug_log(
-                job.debug,
-                &format!(
-                    "background_classification: success item_id={} candidates={} debug_summaries={:?}",
-                    job.item_id,
-                    candidates.len(),
-                    debug_summaries
-                ),
-            );
-            ClassifyResult {
-                item_id: job.item_id,
-                item_revision_hash: job.item_revision_hash.clone(),
-                candidates,
-                debug_summaries,
-                error: None,
-            }
-        }
-        Ok(Err(e)) => {
-            append_debug_log(
-                job.debug,
-                &format!(
-                    "background_classification: error item_id={} error={e}",
-                    job.item_id
-                ),
-            );
-            ClassifyResult {
-                item_id: job.item_id,
-                item_revision_hash: job.item_revision_hash.clone(),
-                candidates: vec![],
-                debug_summaries: vec![],
-                error: Some(e.to_string()),
-            }
-        }
-        Err(_panic) => {
-            append_debug_log(
-                job.debug,
-                &format!(
-                    "background_classification: panic item_id={} error=classification provider panicked",
-                    job.item_id
-                ),
-            );
-            ClassifyResult {
-                item_id: job.item_id,
-                item_revision_hash: job.item_revision_hash.clone(),
-                candidates: vec![],
-                debug_summaries: vec![],
-                error: Some("classification provider panicked".to_string()),
-            }
-        }
+    let id = job.item_id;
+    let (log, candidates, debug_summaries, error) = match result {
+        Ok(Ok((candidates, debug_summaries))) => (
+            format!(
+                "background_classification: success item_id={id} candidates={} debug_summaries={debug_summaries:?}",
+                candidates.len()
+            ),
+            candidates,
+            debug_summaries,
+            None,
+        ),
+        Ok(Err(e)) => (
+            format!("background_classification: error item_id={id} error={e}"),
+            vec![],
+            vec![],
+            Some(e.to_string()),
+        ),
+        Err(_panic) => (
+            format!("background_classification: panic item_id={id} error=classification provider panicked"),
+            vec![],
+            vec![],
+            Some("classification provider panicked".to_string()),
+        ),
+    };
+    append_debug_log(job.debug, &log);
+    ClassifyResult {
+        item_id: job.item_id,
+        item_revision_hash: job.item_revision_hash.clone(),
+        candidates,
+        debug_summaries,
+        error,
     }
 }
 

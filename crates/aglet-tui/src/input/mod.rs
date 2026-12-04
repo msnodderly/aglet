@@ -8,8 +8,7 @@ pub(crate) fn is_ctrl_s(key: KeyEvent) -> bool {
 
 impl App {
     pub(crate) fn handle_key_event(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<bool> {
-        self.clear_expired_transient_status();
-        self.clear_transient_status_on_key(key);
+        self.transient.status = None;
         if self.mode == Mode::Normal {
             return self.handle_normal_key_event(key, aglet);
         }

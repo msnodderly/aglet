@@ -25,13 +25,11 @@ impl App {
     const LAST_VIEW_NAME_SETTING_KEY: &'static str = "tui.last_view_name";
 
     pub(crate) fn active_transient_status_text(&self) -> Option<&str> {
-        self.transient.status.as_ref().and_then(|transient| {
-            if Instant::now() < transient.expires_at {
-                Some(transient.message.as_str())
-            } else {
-                None
-            }
-        })
+        self.transient
+            .status
+            .as_ref()
+            .filter(|transient| Instant::now() < transient.expires_at)
+            .map(|transient| transient.message.as_str())
     }
 
     pub(crate) fn clear_expired_transient_status(&mut self) -> bool {
@@ -46,26 +44,9 @@ impl App {
         expired
     }
 
-    pub(crate) fn clear_transient_status_on_key(&mut self, _key: KeyEvent) {
-        if self.transient.status.is_some() {
-            self.transient.status = None;
-        }
-    }
-
-    fn should_auto_refresh_now(&self) -> bool {
-        let Some(interval) = self.auto_refresh_interval.as_duration() else {
-            return false;
-        };
-        self.mode == Mode::Normal && self.auto_refresh_last_tick.elapsed() >= interval
-    }
-
     fn current_minute_key() -> (i16, i8, i8, i8, i8) {
         let now = jiff::Zoned::now().datetime();
         (now.year(), now.month(), now.day(), now.hour(), now.minute())
-    }
-
-    fn mark_temporal_refresh_now(&mut self) {
-        self.last_temporal_refresh_minute = Some(Self::current_minute_key());
     }
 
     fn maybe_run_temporal_reevaluation(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
@@ -102,41 +83,6 @@ impl App {
         self.section_border_mode = mode;
     }
 
-    pub(crate) fn load_auto_refresh_interval(&mut self, store: &Store) -> TuiResult<()> {
-        let persisted = store.get_app_setting(Self::AUTO_REFRESH_SETTING_KEY)?;
-        self.auto_refresh_interval = persisted
-            .as_deref()
-            .and_then(AutoRefreshInterval::from_persisted_value)
-            .unwrap_or(AutoRefreshInterval::Off);
-        self.auto_refresh_last_tick = Instant::now();
-        Ok(())
-    }
-
-    pub(crate) fn load_section_border_mode(&mut self, store: &Store) -> TuiResult<()> {
-        let persisted = store.get_app_setting(Self::SECTION_BORDER_MODE_SETTING_KEY)?;
-        self.section_border_mode = persisted
-            .as_deref()
-            .and_then(SectionBorderMode::from_persisted_value)
-            .unwrap_or(SectionBorderMode::Full);
-        Ok(())
-    }
-
-    pub(crate) fn persist_auto_refresh_interval(&self, store: &Store) -> TuiResult<()> {
-        store.set_app_setting(
-            Self::AUTO_REFRESH_SETTING_KEY,
-            self.auto_refresh_interval.persisted_value(),
-        )?;
-        Ok(())
-    }
-
-    pub(crate) fn persist_section_border_mode(&self, store: &Store) -> TuiResult<()> {
-        store.set_app_setting(
-            Self::SECTION_BORDER_MODE_SETTING_KEY,
-            self.section_border_mode.persisted_value(),
-        )?;
-        Ok(())
-    }
-
     pub(crate) fn show_note_glyphs_label(&self) -> &'static str {
         if self.show_note_glyphs {
             "on"
@@ -161,47 +107,69 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn load_auto_refresh_interval(&mut self, store: &Store) -> TuiResult<()> {
+        self.auto_refresh_interval = store
+            .get_app_setting(Self::AUTO_REFRESH_SETTING_KEY)?
+            .and_then(|value| AutoRefreshInterval::from_label(&value))
+            .unwrap_or(AutoRefreshInterval::Off);
+        self.auto_refresh_last_tick = Instant::now();
+        Ok(())
+    }
+
+    pub(crate) fn load_section_border_mode(&mut self, store: &Store) -> TuiResult<()> {
+        self.section_border_mode = store
+            .get_app_setting(Self::SECTION_BORDER_MODE_SETTING_KEY)?
+            .and_then(|value| SectionBorderMode::from_label(&value))
+            .unwrap_or(SectionBorderMode::Full);
+        Ok(())
+    }
+
+    pub(crate) fn load_search_mode(&mut self, store: &Store) -> TuiResult<()> {
+        self.search_mode = store
+            .get_app_setting(Self::SEARCH_MODE_SETTING_KEY)?
+            .and_then(|value| SearchMode::from_label(&value))
+            .unwrap_or(SearchMode::Substring);
+        Ok(())
+    }
+
     pub(crate) fn load_show_note_glyphs(&mut self, store: &Store) -> TuiResult<()> {
         let persisted = store.get_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY)?;
         self.show_note_glyphs = persisted.as_deref() == Some("on");
         Ok(())
     }
 
-    pub(crate) fn persist_show_note_glyphs(&self, store: &Store) -> TuiResult<()> {
-        store.set_app_setting(
-            Self::SHOW_NOTE_GLYPHS_SETTING_KEY,
-            if self.show_note_glyphs { "on" } else { "off" },
-        )?;
-        Ok(())
+    /// Loads every persisted display setting: auto-refresh, borders, glyphs, search.
+    fn load_display_settings(&mut self, store: &Store) -> TuiResult<()> {
+        self.load_auto_refresh_interval(store)?;
+        self.load_section_border_mode(store)?;
+        self.load_show_note_glyphs(store)?;
+        self.load_search_mode(store)
     }
 
-    pub(crate) fn load_search_mode(&mut self, store: &Store) -> TuiResult<()> {
-        let persisted = store.get_app_setting(Self::SEARCH_MODE_SETTING_KEY)?;
-        self.search_mode = persisted
-            .as_deref()
-            .and_then(SearchMode::from_persisted_value)
-            .unwrap_or(SearchMode::Substring);
-        Ok(())
+    pub(crate) fn persist_auto_refresh_interval(&self, store: &Store) -> TuiResult<()> {
+        let value = self.auto_refresh_interval.label();
+        Ok(store.set_app_setting(Self::AUTO_REFRESH_SETTING_KEY, value)?)
+    }
+
+    pub(crate) fn persist_section_border_mode(&self, store: &Store) -> TuiResult<()> {
+        let value = self.section_border_mode.label();
+        Ok(store.set_app_setting(Self::SECTION_BORDER_MODE_SETTING_KEY, value)?)
+    }
+
+    pub(crate) fn persist_show_note_glyphs(&self, store: &Store) -> TuiResult<()> {
+        let value = self.show_note_glyphs_label();
+        Ok(store.set_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY, value)?)
     }
 
     pub(crate) fn persist_search_mode(&self, store: &Store) -> TuiResult<()> {
-        store.set_app_setting(
-            Self::SEARCH_MODE_SETTING_KEY,
-            self.search_mode.persisted_value(),
-        )?;
-        Ok(())
+        let value = self.search_mode.label();
+        Ok(store.set_app_setting(Self::SEARCH_MODE_SETTING_KEY, value)?)
     }
 
     pub(crate) fn load_last_view_name(&mut self, store: &Store) -> TuiResult<()> {
         let persisted = store.get_app_setting(Self::LAST_VIEW_NAME_SETTING_KEY)?;
-        if let Some(view_name) = persisted {
-            if let Some(index) = self
-                .views
-                .iter()
-                .position(|view| view.name.eq_ignore_ascii_case(&view_name))
-            {
-                self.set_active_view_index(index);
-            }
+        if let Some(index) = persisted.and_then(|name| self.view_index_by_name(&name)) {
+            self.set_active_view_index(index);
         }
         Ok(())
     }
@@ -213,12 +181,16 @@ impl App {
         Ok(())
     }
 
+    /// Index of the view named `name`, compared case-insensitively.
+    fn view_index_by_name(&self, name: &str) -> Option<usize> {
+        self.views
+            .iter()
+            .position(|view| view.name.eq_ignore_ascii_case(name))
+    }
+
     pub(crate) fn open_global_settings(&mut self, store: &Store) -> TuiResult<()> {
         self.refresh(store)?;
-        self.load_auto_refresh_interval(store)?;
-        self.load_section_border_mode(store)?;
-        self.load_show_note_glyphs(store)?;
-        self.load_search_mode(store)?;
+        self.load_display_settings(store)?;
         self.settings.global_settings = Some(GlobalSettingsState::default());
         self.mode = Mode::GlobalSettings;
         self.status =
@@ -227,13 +199,18 @@ impl App {
     }
 
     pub(crate) fn maybe_run_auto_refresh(&mut self, aglet: &Aglet<'_>) -> TuiResult<bool> {
-        if self.should_auto_refresh_now() {
+        let due = self
+            .auto_refresh_interval
+            .as_duration()
+            .is_some_and(|interval| {
+                self.mode == Mode::Normal && self.auto_refresh_last_tick.elapsed() >= interval
+            });
+        if due {
             self.maybe_run_temporal_reevaluation(aglet)?;
             self.refresh(aglet.store())?;
             self.auto_refresh_last_tick = Instant::now();
-            return Ok(true);
         }
-        Ok(false)
+        Ok(due)
     }
 
     pub(crate) fn effective_section_flow(&self) -> SectionFlow {
@@ -276,12 +253,9 @@ impl App {
         self.refresh(aglet.store())?;
         self.load_last_view_name(aglet.store())?;
         self.refresh(aglet.store())?; // re-resolve slots for the restored view
-        self.load_auto_refresh_interval(aglet.store())?;
-        self.load_section_border_mode(aglet.store())?;
-        self.load_show_note_glyphs(aglet.store())?;
-        self.load_search_mode(aglet.store())?;
+        self.load_display_settings(aglet.store())?;
         self.auto_refresh_last_tick = Instant::now();
-        self.mark_temporal_refresh_now();
+        self.last_temporal_refresh_minute = Some(Self::current_minute_key());
         let mut needs_redraw = true;
 
         loop {

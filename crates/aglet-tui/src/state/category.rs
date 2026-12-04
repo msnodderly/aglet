@@ -273,7 +273,6 @@ pub(crate) struct OllamaModelPickerState {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum WorkflowRolePickerOrigin {
-    CategoryManager,
     GlobalSettings,
 }
 
