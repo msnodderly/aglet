@@ -5,11 +5,11 @@ use rust_decimal::Decimal;
 
 use crate::date_rules::{item_matches_date_condition, EvaluationContext};
 use crate::error::{AgletError, Result};
-use crate::matcher::Classifier;
+use crate::matcher::{Classifier, ImplicitMatch};
 use crate::model::{
     Action, Assignment, AssignmentActionKind, AssignmentEvent, AssignmentEventKind,
-    AssignmentExplanation, AssignmentSource, Category, CategoryId, Condition, ConditionMatchMode,
-    Item, ItemId, Query, TextMatchSource,
+    AssignmentExplanation, AssignmentSource, Category, CategoryId, CategoryValueKind, Condition,
+    ConditionMatchMode, Item, ItemId, Query,
 };
 use crate::store::Store;
 
@@ -87,7 +87,6 @@ struct PassResult {
 struct HierarchyPassInput<'a> {
     classifier: &'a dyn Classifier,
     item: &'a Item,
-    item_id: ItemId,
     item_text: &'a str,
     categories: &'a [Category],
     categories_by_id: &'a HashMap<CategoryId, &'a Category>,
@@ -101,18 +100,13 @@ struct HierarchyPassInput<'a> {
     options: ProcessOptions,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct InsertResult {
-    inserted: bool,
-    new_to_store: bool,
-}
-
-#[derive(Debug, Clone)]
-struct AssignmentTemplate {
+/// A rule- or action-made assignment, as [`assign_derived`] writes it.
+struct DerivedAssignment {
     sticky: bool,
-    origin: Option<String>,
     explanation: AssignmentExplanation,
-    numeric_value: Option<rust_decimal::Decimal>,
+    numeric_value: Option<Decimal>,
+    /// Event summary, used when the assignment is new to the store.
+    summary: String,
 }
 
 /// An assignment decision made outside the engine (by the user or a
@@ -186,26 +180,6 @@ impl ActionFiring {
     }
 }
 
-#[derive(Debug, Clone)]
-struct MatchReason {
-    explanation: AssignmentExplanation,
-    origin: String,
-}
-
-impl MatchReason {
-    /// The origin string is derived from the explanation — one provenance
-    /// source, two stored fields.
-    fn from_explanation(explanation: AssignmentExplanation) -> Self {
-        let origin = explanation
-            .origin()
-            .expect("engine match explanations always derive an origin");
-        Self {
-            explanation,
-            origin,
-        }
-    }
-}
-
 /// Process one item through fixed-point category evaluation.
 ///
 /// The engine performs repeated hierarchy passes until a pass yields no new
@@ -242,12 +216,33 @@ pub fn evaluate_all_items(
     evaluate_all_items_with_options(store, classifier, category_id, ProcessOptions::default())
 }
 
+/// Re-run every item through the engine, failing fast like
+/// [`evaluate_all_items`].
 pub fn reevaluate_all_items_with_options(
     store: &Store,
     classifier: &dyn Classifier,
     options: ProcessOptions,
 ) -> Result<EvaluateAllItemsResult> {
-    evaluate_items_internal(store, classifier, options)
+    let mut result = EvaluateAllItemsResult::default();
+    for item in store.list_items()? {
+        let process_result =
+            process_item_with_options(store, classifier, item.id, options.clone())?;
+        result.processed_items += 1;
+        result.total_new_assignments += process_result.new_assignments.len();
+        result.total_removed_assignments += process_result.removed_assignments.len();
+        result.total_deferred_removals += process_result.deferred_removals.len();
+        if !process_result.new_assignments.is_empty()
+            || !process_result.removed_assignments.is_empty()
+            || !process_result.deferred_removals.is_empty()
+        {
+            result.affected_items += 1;
+        }
+        let specials = process_result.deferred_specials.into_iter();
+        result
+            .deferred_specials
+            .extend(specials.map(|special| (item.id, special)));
+    }
+    Ok(result)
 }
 
 pub fn evaluate_all_items_with_options(
@@ -258,41 +253,7 @@ pub fn evaluate_all_items_with_options(
 ) -> Result<EvaluateAllItemsResult> {
     // Validate the target category exists before beginning retroactive work.
     store.get_category(category_id)?;
-
-    evaluate_items_internal(store, classifier, options)
-}
-
-fn evaluate_items_internal(
-    store: &Store,
-    classifier: &dyn Classifier,
-    options: ProcessOptions,
-) -> Result<EvaluateAllItemsResult> {
-    let mut result = EvaluateAllItemsResult::default();
-    let items = store.list_items()?;
-
-    for item in items {
-        let mut process_result =
-            process_item_with_options(store, classifier, item.id, options.clone())?;
-
-        result.processed_items += 1;
-        result.total_new_assignments += process_result.new_assignments.len();
-        result.total_removed_assignments += process_result.removed_assignments.len();
-        result.total_deferred_removals += process_result.deferred_removals.len();
-        result.deferred_specials.extend(
-            std::mem::take(&mut process_result.deferred_specials)
-                .into_iter()
-                .map(|special| (item.id, special)),
-        );
-
-        if !process_result.new_assignments.is_empty()
-            || !process_result.removed_assignments.is_empty()
-            || !process_result.deferred_removals.is_empty()
-        {
-            result.affected_items += 1;
-        }
-    }
-
-    Ok(result)
+    reevaluate_all_items_with_options(store, classifier, options)
 }
 
 fn process_item_inner(
@@ -310,20 +271,27 @@ fn process_item_inner(
         .collect();
     let match_text = item_match_text(&item);
 
+    // Live (non-sticky) rule and subsumption assignments are re-derived on
+    // every run; everything else is kept as-is.
     let original_assignments = item.assignments.clone();
-    let mut assignments = retained_assignments(&original_assignments);
-    let mut seen_pairs: HashSet<(ItemId, CategoryId)> = assignments
-        .keys()
-        .copied()
-        .map(|category_id| (item_id, category_id))
+    let mut assignments: HashMap<CategoryId, Assignment> = original_assignments
+        .iter()
+        .filter(|(_, assignment)| {
+            assignment.sticky
+                || !matches!(
+                    assignment.source(),
+                    AssignmentSource::AutoMatch | AssignmentSource::Subsumption
+                )
+        })
+        .map(|(&category_id, assignment)| (category_id, assignment.clone()))
         .collect();
-
+    // Categories already decided this run; the engine never re-assigns them.
+    let mut seen: HashSet<CategoryId> = assignments.keys().copied().collect();
     rebuild_live_subsumption_assignments(
-        item_id,
         &categories_by_id,
         &original_assignments,
         &mut assignments,
-        &mut seen_pairs,
+        &mut seen,
     );
 
     let mut result = ProcessItemResult::default();
@@ -339,7 +307,7 @@ fn process_item_inner(
         &original_assignments,
         &mut vetoes,
         &mut assignments,
-        &mut seen_pairs,
+        &mut seen,
         &mut firing,
         &mut result,
     )?;
@@ -353,7 +321,6 @@ fn process_item_inner(
     let pass_input = HierarchyPassInput {
         classifier,
         item: &item,
-        item_id,
         item_text: &match_text,
         categories: &categories,
         categories_by_id: &categories_by_id,
@@ -362,60 +329,73 @@ fn process_item_inner(
         options,
     };
 
-    for pass in 1..=MAX_PASSES {
-        let pass_result =
-            run_hierarchy_pass(&pass_input, &mut assignments, &mut seen_pairs, &mut firing)?;
-
-        let changed = pass_result.changed;
-
-        result.new_assignments.extend(pass_result.new_assignments);
-        result
-            .assignment_events
-            .extend(pass_result.assignment_events);
-        result
-            .deferred_removals
-            .extend(pass_result.deferred_removals);
-        result
-            .deferred_specials
-            .extend(pass_result.deferred_specials);
-
-        if !changed {
-            apply_deferred_removals_to_assignments(&result.deferred_removals, &mut assignments);
-            drop_live_subsumption_assignments(&mut assignments);
-            let mut final_seen_pairs: HashSet<(ItemId, CategoryId)> = assignments
-                .keys()
-                .copied()
-                .map(|category_id| (item_id, category_id))
-                .collect();
-            rebuild_live_subsumption_assignments(
-                item_id,
-                &categories_by_id,
-                &original_assignments,
-                &mut assignments,
-                &mut final_seen_pairs,
-            );
-            sync_assignments(
-                store,
-                item_id,
-                &original_assignments,
-                &assignments,
-                &mut result,
-            )?;
-            return Ok(result);
+    for _ in 0..MAX_PASSES {
+        let pass = run_hierarchy_pass(&pass_input, &mut assignments, &mut seen, &mut firing)?;
+        result.new_assignments.extend(pass.new_assignments);
+        result.assignment_events.extend(pass.assignment_events);
+        result.deferred_removals.extend(pass.deferred_removals);
+        result.deferred_specials.extend(pass.deferred_specials);
+        if pass.changed {
+            continue;
         }
 
-        if pass == MAX_PASSES {
-            return Err(pass_cap_error(item_id));
+        for removal in &result.deferred_removals {
+            assignments.remove(&removal.target);
         }
+        assignments.retain(|_, assignment| {
+            assignment.source() != AssignmentSource::Subsumption || assignment.sticky
+        });
+        let mut final_seen: HashSet<CategoryId> = assignments.keys().copied().collect();
+        rebuild_live_subsumption_assignments(
+            &categories_by_id,
+            &original_assignments,
+            &mut assignments,
+            &mut final_seen,
+        );
+        sync_assignments(
+            store,
+            item_id,
+            &original_assignments,
+            &assignments,
+            &mut result,
+        )?;
+        return Ok(result);
     }
 
-    unreachable!("fixed-point loop should always return from within MAX_PASSES");
+    Err(AgletError::InvalidOperation {
+        message: format!(
+            "rule processing exceeded {MAX_PASSES} passes for item {item_id}; possible cycle"
+        ),
+    })
 }
 
 fn item_match_text(item: &crate::model::Item) -> String {
     match item.note.as_deref() {
         Some(note) if !note.trim().is_empty() => format!("{} {}", item.text, note),
         _ => item.text.clone(),
+    }
+}
+
+fn category_name(
+    category_id: CategoryId,
+    categories_by_id: &HashMap<CategoryId, &Category>,
+) -> String {
+    categories_by_id
+        .get(&category_id)
+        .map(|category| category.name.clone())
+        .unwrap_or_else(|| category_id.to_string())
+}
+
+fn assigned_event(
+    category_id: CategoryId,
+    categories_by_id: &HashMap<CategoryId, &Category>,
+    summary: String,
+) -> AssignmentEvent {
+    AssignmentEvent {
+        kind: AssignmentEventKind::Assigned,
+        category_id,
+        category_name: category_name(category_id, categories_by_id),
+        summary,
     }
 }
 
@@ -431,7 +411,7 @@ fn apply_assignment_intents(
     original_assignments: &HashMap<CategoryId, Assignment>,
     vetoes: &mut HashSet<CategoryId>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
     firing: &mut ActionFiring,
     result: &mut ProcessItemResult,
 ) -> Result<()> {
@@ -446,7 +426,7 @@ fn apply_assignment_intents(
 
         let already_assigned = assignments.contains_key(&category_id);
         if already_assigned && !intent.upgrade_existing {
-            seen_pairs.insert((item_id, category_id));
+            seen.insert(category_id);
             continue;
         }
 
@@ -456,7 +436,7 @@ fn apply_assignment_intents(
             {
                 continue;
             }
-            enforce_mutual_exclusion(category_id, categories_by_id, assignments)?;
+            enforce_mutual_exclusion(category_id, categories_by_id, assignments);
         }
 
         let assignment = Assignment {
@@ -469,36 +449,26 @@ fn apply_assignment_intents(
             explanation: intent.explanation.clone(),
             numeric_value: intent.numeric_value,
         };
-        let new_to_store = !original_assignments.contains_key(&category_id);
         if already_assigned {
             // Provenance/value upgrade of an existing assignment: sync only
             // diffs key sets, so write the changed row directly.
             store.assign_item(item_id, category_id, &assignment)?;
         }
         assignments.insert(category_id, assignment);
-        seen_pairs.insert((item_id, category_id));
+        seen.insert(category_id);
         assign_subsumption_ancestors(
-            item_id,
             category_id,
             categories_by_id,
             original_assignments,
             assignments,
-            seen_pairs,
+            seen,
         );
 
-        if new_to_store {
+        if !original_assignments.contains_key(&category_id) {
             result.new_assignments.insert(category_id);
             let summary = intent.explanation.summary();
-            let category_name = categories_by_id
-                .get(&category_id)
-                .map(|category| category.name.clone())
-                .unwrap_or_else(|| category_id.to_string());
-            result.assignment_events.push(AssignmentEvent {
-                kind: AssignmentEventKind::Assigned,
-                category_id,
-                category_name,
-                summary,
-            });
+            let event = assigned_event(category_id, categories_by_id, summary);
+            result.assignment_events.push(event);
             firing.enqueue(category_id);
         }
     }
@@ -508,200 +478,157 @@ fn apply_assignment_intents(
 fn run_hierarchy_pass(
     input: &HierarchyPassInput<'_>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
     firing: &mut ActionFiring,
 ) -> Result<PassResult> {
-    let mut pass_result = PassResult::default();
+    let mut pass = PassResult::default();
 
     // Fire actions for assignment events seeded before this pass (external
     // writes on the first pass, or events left over from a previous pass).
-    fire_queued_actions(
-        &ActionContext::from_pass_input(input),
-        assignments,
-        seen_pairs,
-        firing,
-        &mut pass_result,
-    )?;
+    fire_queued_actions(input, assignments, seen, firing, &mut pass);
 
     for category in input.categories {
-        if input.vetoes.contains(&category.id) {
-            continue;
-        }
-        let Some(reason) = evaluate_category_match(
-            category,
-            input.item,
-            input.item_text,
-            assignments,
-            input.classifier,
-            input.categories_by_id,
-            &input.options,
-        ) else {
+        let Some(explanation) = evaluate_category_match(category, input, assignments) else {
             continue;
         };
-
-        if !can_assign(input.item_id, category.id, assignments, seen_pairs) {
-            continue;
-        }
-        if has_blocking_exclusive_sibling(category.id, input.categories_by_id, assignments) {
-            continue;
-        }
-
-        enforce_mutual_exclusion(category.id, input.categories_by_id, assignments)?;
-
-        let assigned = assign_if_unassigned(
-            input.item_id,
+        let derived = DerivedAssignment {
+            sticky: false,
+            summary: explanation.summary(),
+            explanation,
+            numeric_value: None,
+        };
+        if assign_derived(
+            input,
             category.id,
-            AssignmentTemplate {
-                sticky: false,
-                origin: Some(reason.origin.clone()),
-                explanation: reason.explanation.clone(),
-                numeric_value: None,
-            },
-            input.original_assignments,
+            derived,
             assignments,
-            seen_pairs,
-        );
-
-        if !assigned.inserted {
-            continue;
-        }
-        pass_result.changed = true;
-        assign_subsumption_ancestors(
-            input.item_id,
-            category.id,
-            input.categories_by_id,
-            input.original_assignments,
-            assignments,
-            seen_pairs,
-        );
-        if assigned.new_to_store {
-            pass_result.new_assignments.insert(category.id);
-            pass_result.assignment_events.push(AssignmentEvent {
-                kind: AssignmentEventKind::Assigned,
-                category_id: category.id,
-                category_name: category.name.clone(),
-                summary: reason.explanation.summary(),
-            });
-            firing.enqueue(category.id);
-            fire_queued_actions(
-                &ActionContext::from_pass_input(input),
-                assignments,
-                seen_pairs,
-                firing,
-                &mut pass_result,
-            )?;
+            seen,
+            firing,
+            &mut pass,
+        ) {
+            fire_queued_actions(input, assignments, seen, firing, &mut pass);
         }
     }
 
-    Ok(pass_result)
+    Ok(pass)
+}
+
+/// Write a rule- or action-made assignment unless the category is vetoed,
+/// already decided this run, or blocked by an exclusive sibling. An
+/// assignment new to the store is an assignment event: it is recorded and
+/// its category's actions are queued. Returns whether that happened.
+fn assign_derived(
+    input: &HierarchyPassInput<'_>,
+    category_id: CategoryId,
+    derived: DerivedAssignment,
+    assignments: &mut HashMap<CategoryId, Assignment>,
+    seen: &mut HashSet<CategoryId>,
+    firing: &mut ActionFiring,
+    pass: &mut PassResult,
+) -> bool {
+    if input.vetoes.contains(&category_id)
+        || !can_assign(category_id, assignments, seen)
+        || has_blocking_exclusive_sibling(category_id, input.categories_by_id, assignments)
+    {
+        return false;
+    }
+    enforce_mutual_exclusion(category_id, input.categories_by_id, assignments);
+
+    // A category the item had before this run keeps its stored row.
+    let original = input.original_assignments.get(&category_id);
+    let new_to_store = original.is_none();
+    let assignment = original.cloned().unwrap_or_else(|| Assignment {
+        assigned_at: Timestamp::now(),
+        sticky: derived.sticky,
+        origin: derived.explanation.origin(),
+        explanation: derived.explanation,
+        numeric_value: derived.numeric_value,
+    });
+    assignments.insert(category_id, assignment);
+    seen.insert(category_id);
+    pass.changed = true;
+    assign_subsumption_ancestors(
+        category_id,
+        input.categories_by_id,
+        input.original_assignments,
+        assignments,
+        seen,
+    );
+    if new_to_store {
+        pass.new_assignments.insert(category_id);
+        let event = assigned_event(category_id, input.categories_by_id, derived.summary);
+        pass.assignment_events.push(event);
+        firing.enqueue(category_id);
+    }
+    new_to_store
 }
 
 fn evaluate_category_match(
     category: &Category,
-    item: &Item,
-    item_text: &str,
+    input: &HierarchyPassInput<'_>,
     assignments: &HashMap<CategoryId, Assignment>,
-    classifier: &dyn Classifier,
-    categories_by_id: &HashMap<CategoryId, &Category>,
-    options: &ProcessOptions,
-) -> Option<MatchReason> {
-    let implicit_enabled = options.enable_implicit_string && category.enable_implicit_string;
-    let implicit_match = if implicit_enabled {
-        classifier.classify(
-            item_text,
-            &category.name,
-            category.match_category_name,
-            &category.also_match,
-        )
-    } else {
-        None
+) -> Option<AssignmentExplanation> {
+    let implicit_enabled = input.options.enable_implicit_string && category.enable_implicit_string;
+    let implicit_match = implicit_enabled
+        .then(|| {
+            input.classifier.classify(
+                input.item_text,
+                &category.name,
+                category.match_category_name,
+                &category.also_match,
+            )
+        })
+        .flatten();
+    let text_match = |matched: ImplicitMatch| AssignmentExplanation::ImplicitMatch {
+        matched_term: matched.matched_term,
+        matched_source: matched.source,
+        owner_category_name: category.name.clone(),
     };
+    let holds = |condition: &Condition| {
+        condition_matches(
+            condition,
+            input.item,
+            assignments,
+            &input.options.evaluation_context,
+        )
+    };
+    let render = |condition: &Condition| render_condition_rule(condition, input.categories_by_id);
 
     // `condition_match_mode` governs how all of a category's matching signals
     // combine, the implicit text condition included: Any ORs the text match
     // with each explicit condition; All requires text (when enabled) AND every
     // explicit condition — Agenda's "combine text and assignment conditions"
     // setting.
-    if category.condition_match_mode == ConditionMatchMode::Any {
-        if let Some(matched) = implicit_match {
-            let matched_source = match matched.source {
-                crate::matcher::ImplicitMatchSource::CategoryName => TextMatchSource::CategoryName,
-                crate::matcher::ImplicitMatchSource::AlsoMatch => TextMatchSource::AlsoMatch,
-            };
-            return Some(MatchReason::from_explanation(
-                AssignmentExplanation::ImplicitMatch {
-                    matched_term: matched.matched_term,
-                    matched_source,
-                    owner_category_name: category.name.clone(),
-                },
-            ));
-        }
-    }
-
     match category.condition_match_mode {
         ConditionMatchMode::Any => {
-            for (condition_index, condition) in category.conditions.iter().enumerate() {
-                match condition {
-                    Condition::Profile { criteria } => {
-                        if profile_matches(criteria, assignments) {
-                            return Some(MatchReason::from_explanation(
-                                AssignmentExplanation::ProfileCondition {
-                                    owner_category_name: category.name.clone(),
-                                    condition_index,
-                                    rendered_rule: render_condition_rule(
-                                        condition,
-                                        categories_by_id,
-                                    ),
-                                },
-                            ));
-                        }
-                    }
-                    Condition::Date { source, matcher } => {
-                        if item_matches_date_condition(
-                            item,
-                            *source,
-                            matcher,
-                            &options.evaluation_context,
-                        ) {
-                            return Some(MatchReason::from_explanation(
-                                AssignmentExplanation::DateCondition {
-                                    owner_category_name: category.name.clone(),
-                                    condition_index,
-                                    rendered_rule: render_condition_rule(
-                                        condition,
-                                        categories_by_id,
-                                    ),
-                                },
-                            ));
-                        }
-                    }
-                    Condition::Numeric {
-                        category_id,
-                        min,
-                        max,
-                        outside,
-                    } => {
-                        if numeric_condition_matches(
-                            *category_id,
-                            *min,
-                            *max,
-                            *outside,
-                            assignments,
-                        ) {
-                            return Some(MatchReason::from_explanation(
-                                AssignmentExplanation::NumericCondition {
-                                    owner_category_name: category.name.clone(),
-                                    condition_index,
-                                    rendered_rule: render_condition_rule(
-                                        condition,
-                                        categories_by_id,
-                                    ),
-                                },
-                            ));
-                        }
-                    }
-                    Condition::ImplicitString => {}
-                }
+            if let Some(matched) = implicit_match {
+                return Some(text_match(matched));
+            }
+            let (condition_index, condition) = category
+                .conditions
+                .iter()
+                .enumerate()
+                .find(|(_, condition)| holds(condition))?;
+            let owner_category_name = category.name.clone();
+            let rendered_rule = render(condition);
+            match condition {
+                Condition::Profile { .. } => Some(AssignmentExplanation::ProfileCondition {
+                    owner_category_name,
+                    condition_index,
+                    rendered_rule,
+                }),
+                Condition::Date { .. } => Some(AssignmentExplanation::DateCondition {
+                    owner_category_name,
+                    condition_index,
+                    rendered_rule,
+                }),
+                Condition::Numeric { .. } => Some(AssignmentExplanation::NumericCondition {
+                    owner_category_name,
+                    condition_index,
+                    rendered_rule,
+                }),
+                // Never holds, so `find` above cannot return it.
+                Condition::ImplicitString => None,
             }
         }
         ConditionMatchMode::All => {
@@ -710,83 +637,45 @@ fn evaluate_category_match(
                 .iter()
                 .filter(|condition| !matches!(condition, Condition::ImplicitString))
                 .collect();
-
+            let mut rendered_rules = Vec::new();
             if implicit_enabled {
                 // Text is a required conjunct in this run.
                 let matched = implicit_match?;
                 if explicit_conditions.is_empty() {
                     // Conjunction of one: a plain text match.
-                    let matched_source = match matched.source {
-                        crate::matcher::ImplicitMatchSource::CategoryName => {
-                            TextMatchSource::CategoryName
-                        }
-                        crate::matcher::ImplicitMatchSource::AlsoMatch => {
-                            TextMatchSource::AlsoMatch
-                        }
-                    };
-                    return Some(MatchReason::from_explanation(
-                        AssignmentExplanation::ImplicitMatch {
-                            matched_term: matched.matched_term,
-                            matched_source,
-                            owner_category_name: category.name.clone(),
-                        },
-                    ));
+                    return Some(text_match(matched));
                 }
-                if explicit_conditions.iter().all(|condition| {
-                    condition_matches(condition, item, assignments, categories_by_id, options)
-                }) {
-                    let mut rendered_rules = vec![format!("text ~ \"{}\"", matched.matched_term)];
-                    rendered_rules.extend(
-                        explicit_conditions
-                            .iter()
-                            .map(|condition| render_condition_rule(condition, categories_by_id)),
-                    );
-                    return Some(MatchReason::from_explanation(
-                        AssignmentExplanation::ConditionGroup {
-                            owner_category_name: category.name.clone(),
-                            match_mode: ConditionMatchMode::All,
-                            rendered_rules,
-                        },
-                    ));
-                }
+                rendered_rules.push(format!("text ~ \"{}\"", matched.matched_term));
+            }
+            if explicit_conditions.is_empty()
+                || !explicit_conditions.iter().all(|condition| holds(condition))
+            {
                 return None;
             }
-
-            if !explicit_conditions.is_empty()
-                && explicit_conditions.iter().all(|condition| {
-                    condition_matches(condition, item, assignments, categories_by_id, options)
-                })
-            {
-                let rendered_rules = explicit_conditions
+            rendered_rules.extend(
+                explicit_conditions
                     .iter()
-                    .map(|condition| render_condition_rule(condition, categories_by_id))
-                    .collect();
-                return Some(MatchReason {
-                    origin: format!("match:conditions:all:{}", category.name),
-                    explanation: AssignmentExplanation::ConditionGroup {
-                        owner_category_name: category.name.clone(),
-                        match_mode: ConditionMatchMode::All,
-                        rendered_rules,
-                    },
-                });
-            }
+                    .map(|condition| render(condition)),
+            );
+            Some(AssignmentExplanation::ConditionGroup {
+                owner_category_name: category.name.clone(),
+                match_mode: ConditionMatchMode::All,
+                rendered_rules,
+            })
         }
     }
-
-    None
 }
 
 fn condition_matches(
     condition: &Condition,
     item: &Item,
     assignments: &HashMap<CategoryId, Assignment>,
-    _categories_by_id: &HashMap<CategoryId, &Category>,
-    options: &ProcessOptions,
+    evaluation_context: &EvaluationContext,
 ) -> bool {
     match condition {
         Condition::Profile { criteria } => profile_matches(criteria, assignments),
         Condition::Date { source, matcher } => {
-            item_matches_date_condition(item, *source, matcher, &options.evaluation_context)
+            item_matches_date_condition(item, *source, matcher, evaluation_context)
         }
         Condition::Numeric {
             category_id,
@@ -804,8 +693,8 @@ fn condition_matches(
 /// bare "assigned" form (no bounds, not `outside`).
 fn numeric_condition_matches(
     category_id: CategoryId,
-    min: Option<rust_decimal::Decimal>,
-    max: Option<rust_decimal::Decimal>,
+    min: Option<Decimal>,
+    max: Option<Decimal>,
     outside: bool,
     assignments: &HashMap<CategoryId, Assignment>,
 ) -> bool {
@@ -827,44 +716,14 @@ fn render_condition_rule(
     condition: &Condition,
     categories_by_id: &HashMap<CategoryId, &Category>,
 ) -> String {
-    condition.render(&|category_id| {
-        categories_by_id
-            .get(&category_id)
-            .map(|candidate| candidate.name.clone())
-            .unwrap_or_else(|| category_id.to_string())
-    })
+    condition.render(&|category_id| category_name(category_id, categories_by_id))
 }
 
 fn profile_matches(criteria: &Query, assignments: &HashMap<CategoryId, Assignment>) -> bool {
-    criteria
-        .and_category_ids()
-        .all(|category_id| assignments.contains_key(&category_id))
-        && criteria
-            .not_category_ids()
-            .all(|category_id| !assignments.contains_key(&category_id))
-        && {
-            let or_ids: Vec<_> = criteria.or_category_ids().collect();
-            or_ids.is_empty() || or_ids.iter().any(|id| assignments.contains_key(id))
-        }
-}
-
-/// Immutable context shared by every action firing in one processing run.
-struct ActionContext<'a> {
-    item_id: ItemId,
-    categories_by_id: &'a HashMap<CategoryId, &'a Category>,
-    original_assignments: &'a HashMap<CategoryId, Assignment>,
-    vetoes: &'a HashSet<CategoryId>,
-}
-
-impl<'a> ActionContext<'a> {
-    fn from_pass_input(input: &'a HierarchyPassInput<'a>) -> Self {
-        Self {
-            item_id: input.item_id,
-            categories_by_id: input.categories_by_id,
-            original_assignments: input.original_assignments,
-            vetoes: input.vetoes,
-        }
-    }
+    let assigned = |category_id: CategoryId| assignments.contains_key(&category_id);
+    criteria.and_category_ids().all(assigned)
+        && !criteria.not_category_ids().any(assigned)
+        && (criteria.or_category_ids().next().is_none() || criteria.or_category_ids().any(assigned))
 }
 
 /// Drain the assignment-event queue, firing each queued category's actions.
@@ -874,268 +733,121 @@ impl<'a> ActionContext<'a> {
 /// one drain. The `fired` set guarantees each category's actions run at most
 /// once per processing run.
 fn fire_queued_actions(
-    ctx: &ActionContext<'_>,
+    input: &HierarchyPassInput<'_>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
     firing: &mut ActionFiring,
-    pass_result: &mut PassResult,
-) -> Result<()> {
-    let ActionContext {
-        item_id,
-        categories_by_id,
-        original_assignments,
-        vetoes,
-    } = *ctx;
+    pass: &mut PassResult,
+) {
     while let Some(category_id) = firing.queue.pop() {
         if !firing.fired.insert(category_id) {
             continue;
         }
-        let Some(category) = categories_by_id.get(&category_id).copied() else {
+        let Some(category) = input.categories_by_id.get(&category_id).copied() else {
             continue;
         };
 
         for action in &category.actions {
+            let mut assign_targets: Vec<(CategoryId, Option<Decimal>)> = Vec::new();
+            let mut special = None;
             match action {
                 Action::Assign { targets } => {
-                    for target_id in targets {
-                        if vetoes.contains(target_id) {
-                            continue;
-                        }
-                        if !can_assign(item_id, *target_id, assignments, seen_pairs) {
-                            continue;
-                        }
-                        if has_blocking_exclusive_sibling(*target_id, categories_by_id, assignments)
-                        {
-                            continue;
-                        }
-                        enforce_mutual_exclusion(*target_id, categories_by_id, assignments)?;
-
-                        let explanation = AssignmentExplanation::Action {
-                            trigger_category_name: category.name.clone(),
-                            kind: AssignmentActionKind::Assign,
-                        };
-                        let assigned = assign_if_unassigned(
-                            item_id,
-                            *target_id,
-                            AssignmentTemplate {
-                                sticky: true,
-                                origin: explanation.origin(),
-                                explanation,
-                                numeric_value: None,
-                            },
-                            original_assignments,
-                            assignments,
-                            seen_pairs,
-                        );
-                        if assigned.inserted {
-                            pass_result.changed = true;
-                            assign_subsumption_ancestors(
-                                item_id,
-                                *target_id,
-                                categories_by_id,
-                                original_assignments,
-                                assignments,
-                                seen_pairs,
-                            );
-                            if assigned.new_to_store {
-                                pass_result.new_assignments.insert(*target_id);
-                                let target_name = categories_by_id
-                                    .get(target_id)
-                                    .map(|category| category.name.clone())
-                                    .unwrap_or_else(|| target_id.to_string());
-                                pass_result.assignment_events.push(AssignmentEvent {
-                                    kind: AssignmentEventKind::Assigned,
-                                    category_id: *target_id,
-                                    category_name: target_name,
-                                    summary: format!("Assigned by action on {}", category.name),
-                                });
-                                firing.enqueue(*target_id);
-                            }
-                        }
-                    }
+                    assign_targets.extend(targets.iter().map(|target| (*target, None)));
                 }
                 Action::Remove { targets } => {
-                    for target_id in targets {
-                        pass_result.deferred_removals.push(DeferredRemoval {
-                            target: *target_id,
+                    pass.deferred_removals
+                        .extend(targets.iter().map(|target| DeferredRemoval {
+                            target: *target,
                             triggered_by: category.id,
-                        });
-                    }
+                        }));
                 }
                 Action::AssignNumeric { target, value } => {
-                    if vetoes.contains(target) {
-                        continue;
-                    }
                     // Only meaningful for numeric targets; skip quietly if the
                     // target category changed kind after the action was authored.
-                    let target_is_numeric = categories_by_id.get(target).is_some_and(|target| {
-                        target.value_kind == crate::model::CategoryValueKind::Numeric
-                    });
-                    if !target_is_numeric {
-                        continue;
-                    }
-                    if !can_assign(item_id, *target, assignments, seen_pairs) {
-                        continue;
-                    }
-                    if has_blocking_exclusive_sibling(*target, categories_by_id, assignments) {
-                        continue;
-                    }
-                    enforce_mutual_exclusion(*target, categories_by_id, assignments)?;
-
-                    let explanation = AssignmentExplanation::Action {
-                        trigger_category_name: category.name.clone(),
-                        kind: AssignmentActionKind::Assign,
-                    };
-                    let assigned = assign_if_unassigned(
-                        item_id,
-                        *target,
-                        AssignmentTemplate {
-                            sticky: true,
-                            origin: explanation.origin(),
-                            explanation,
-                            numeric_value: Some(*value),
-                        },
-                        original_assignments,
-                        assignments,
-                        seen_pairs,
-                    );
-                    if assigned.inserted {
-                        pass_result.changed = true;
-                        assign_subsumption_ancestors(
-                            item_id,
-                            *target,
-                            categories_by_id,
-                            original_assignments,
-                            assignments,
-                            seen_pairs,
-                        );
-                        if assigned.new_to_store {
-                            pass_result.new_assignments.insert(*target);
-                            let target_name = categories_by_id
-                                .get(target)
-                                .map(|category| category.name.clone())
-                                .unwrap_or_else(|| target.to_string());
-                            pass_result.assignment_events.push(AssignmentEvent {
-                                kind: AssignmentEventKind::Assigned,
-                                category_id: *target,
-                                category_name: target_name,
-                                summary: format!(
-                                    "Assigned with value {value} by action on {}",
-                                    category.name
-                                ),
-                            });
-                            firing.enqueue(*target);
-                        }
+                    if input
+                        .categories_by_id
+                        .get(target)
+                        .is_some_and(|target| target.value_kind == CategoryValueKind::Numeric)
+                    {
+                        assign_targets.push((*target, Some(*value)));
                     }
                 }
                 Action::SetWhen { value } => {
-                    pass_result.deferred_specials.push(DeferredSpecial {
-                        triggered_by: category.id,
-                        kind: SpecialActionKind::SetWhen(value.clone()),
-                    });
+                    special = Some(SpecialActionKind::SetWhen(value.clone()));
                 }
-                Action::MarkDone => {
-                    pass_result.deferred_specials.push(DeferredSpecial {
-                        triggered_by: category.id,
-                        kind: SpecialActionKind::MarkDone,
-                    });
-                }
+                Action::MarkDone => special = Some(SpecialActionKind::MarkDone),
+                // Guardrail: the flag is checked at fire time, so revoking
+                // it disarms existing Delete actions immediately.
                 Action::Delete => {
-                    // Guardrail: the flag is checked at fire time, so revoking
-                    // it disarms existing Delete actions immediately.
-                    if category.allow_delete_action {
-                        pass_result.deferred_specials.push(DeferredSpecial {
-                            triggered_by: category.id,
-                            kind: SpecialActionKind::Delete,
-                        });
-                    }
+                    special = category
+                        .allow_delete_action
+                        .then_some(SpecialActionKind::Delete);
                 }
+            }
+            pass.deferred_specials
+                .extend(special.map(|kind| DeferredSpecial {
+                    triggered_by: category.id,
+                    kind,
+                }));
+
+            for (target_id, numeric_value) in assign_targets {
+                let summary = match numeric_value {
+                    Some(value) => {
+                        format!("Assigned with value {value} by action on {}", category.name)
+                    }
+                    None => format!("Assigned by action on {}", category.name),
+                };
+                let derived = DerivedAssignment {
+                    sticky: true,
+                    explanation: AssignmentExplanation::Action {
+                        trigger_category_name: category.name.clone(),
+                        kind: AssignmentActionKind::Assign,
+                    },
+                    numeric_value,
+                    summary,
+                };
+                assign_derived(input, target_id, derived, assignments, seen, firing, pass);
             }
         }
     }
-
-    Ok(())
 }
 
+/// Whether `category_id` is still open this run; an assigned category is
+/// marked as decided.
 fn can_assign(
-    item_id: ItemId,
     category_id: CategoryId,
     assignments: &HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
 ) -> bool {
-    let pair = (item_id, category_id);
-
     if assignments.contains_key(&category_id) {
-        seen_pairs.insert(pair);
+        seen.insert(category_id);
         return false;
     }
-
-    !seen_pairs.contains(&pair)
+    !seen.contains(&category_id)
 }
 
-fn assign_if_unassigned(
-    item_id: ItemId,
+/// The parent of `category_id`, when that parent is exclusive.
+fn exclusive_parent<'a>(
     category_id: CategoryId,
-    template: AssignmentTemplate,
-    original_assignments: &HashMap<CategoryId, Assignment>,
-    assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
-) -> InsertResult {
-    if !can_assign(item_id, category_id, assignments, seen_pairs) {
-        return InsertResult {
-            inserted: false,
-            new_to_store: false,
-        };
-    }
-
-    let pair = (item_id, category_id);
-    let new_to_store = !original_assignments.contains_key(&category_id);
-    let assignment = original_assignments
-        .get(&category_id)
-        .cloned()
-        .unwrap_or_else(|| Assignment {
-            assigned_at: Timestamp::now(),
-            sticky: template.sticky,
-            origin: template.origin,
-            explanation: template.explanation,
-            numeric_value: template.numeric_value,
-        });
-    assignments.insert(category_id, assignment);
-    seen_pairs.insert(pair);
-
-    InsertResult {
-        inserted: true,
-        new_to_store,
-    }
+    categories_by_id: &HashMap<CategoryId, &'a Category>,
+) -> Option<&'a Category> {
+    let parent_id = categories_by_id.get(&category_id)?.parent?;
+    categories_by_id
+        .get(&parent_id)
+        .copied()
+        .filter(|parent| parent.is_exclusive)
 }
 
 fn enforce_mutual_exclusion(
     category_id: CategoryId,
     categories_by_id: &HashMap<CategoryId, &Category>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-) -> Result<()> {
-    let Some(category) = categories_by_id.get(&category_id) else {
-        return Ok(());
-    };
-    let Some(parent_id) = category.parent else {
-        return Ok(());
-    };
-    let Some(parent) = categories_by_id.get(&parent_id) else {
-        return Ok(());
-    };
-    if !parent.is_exclusive {
-        return Ok(());
-    }
-
-    for sibling_id in &parent.children {
-        if *sibling_id == category_id {
-            continue;
+) {
+    if let Some(parent) = exclusive_parent(category_id, categories_by_id) {
+        for sibling_id in parent.children.iter().filter(|id| **id != category_id) {
+            assignments.remove(sibling_id);
         }
-
-        assignments.remove(sibling_id);
     }
-
-    Ok(())
 }
 
 fn has_blocking_exclusive_sibling(
@@ -1143,19 +855,9 @@ fn has_blocking_exclusive_sibling(
     categories_by_id: &HashMap<CategoryId, &Category>,
     assignments: &HashMap<CategoryId, Assignment>,
 ) -> bool {
-    let Some(category) = categories_by_id.get(&category_id) else {
+    let Some(parent) = exclusive_parent(category_id, categories_by_id) else {
         return false;
     };
-    let Some(parent_id) = category.parent else {
-        return false;
-    };
-    let Some(parent) = categories_by_id.get(&parent_id) else {
-        return false;
-    };
-    if !parent.is_exclusive {
-        return false;
-    }
-
     let current_index = parent
         .children
         .iter()
@@ -1167,26 +869,22 @@ fn has_blocking_exclusive_sibling(
         .iter()
         .enumerate()
         .any(|(sibling_index, sibling_id)| {
-            if *sibling_id == category_id {
-                return false;
-            }
-            let Some(assignment) = assignments.get(sibling_id) else {
-                return false;
-            };
-            matches!(
-                assignment.source(),
-                AssignmentSource::Manual | AssignmentSource::SuggestionAccepted
-            ) || sibling_index < current_index
+            *sibling_id != category_id
+                && assignments.get(sibling_id).is_some_and(|assignment| {
+                    matches!(
+                        assignment.source(),
+                        AssignmentSource::Manual | AssignmentSource::SuggestionAccepted
+                    ) || sibling_index < current_index
+                })
         })
 }
 
 fn assign_subsumption_ancestors(
-    item_id: ItemId,
     category_id: CategoryId,
     categories_by_id: &HashMap<CategoryId, &Category>,
     original_assignments: &HashMap<CategoryId, Assignment>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
 ) {
     let Some(category) = categories_by_id.get(&category_id) else {
         return;
@@ -1200,34 +898,25 @@ fn assign_subsumption_ancestors(
             break;
         }
 
-        let pair = (item_id, ancestor_id);
-        if let std::collections::hash_map::Entry::Vacant(entry) = assignments.entry(ancestor_id) {
-            if !seen_pairs.contains(&pair) {
-                let parent_name = categories_by_id
-                    .get(&ancestor_id)
-                    .map(|category| category.name.clone())
-                    .unwrap_or_else(|| ancestor_id.to_string());
-                let assignment = original_assignments
-                    .get(&ancestor_id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let explanation = AssignmentExplanation::Subsumption {
-                            parent_category_name: parent_name,
-                            via_child_category_name: category.name.clone(),
-                        };
-                        Assignment {
-                            assigned_at: Timestamp::now(),
-                            sticky: false,
-                            origin: explanation.origin(),
-                            explanation,
-                            numeric_value: None,
-                        }
-                    });
-                entry.insert(assignment);
-                seen_pairs.insert(pair);
-            }
-        } else {
-            seen_pairs.insert(pair);
+        let newly_seen = seen.insert(ancestor_id);
+        if newly_seen && !assignments.contains_key(&ancestor_id) {
+            let assignment = original_assignments
+                .get(&ancestor_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    let explanation = AssignmentExplanation::Subsumption {
+                        parent_category_name: category_name(ancestor_id, categories_by_id),
+                        via_child_category_name: category.name.clone(),
+                    };
+                    Assignment {
+                        assigned_at: Timestamp::now(),
+                        sticky: false,
+                        origin: explanation.origin(),
+                        explanation,
+                        numeric_value: None,
+                    }
+                });
+            assignments.insert(ancestor_id, assignment);
         }
 
         current_parent = categories_by_id
@@ -1236,49 +925,11 @@ fn assign_subsumption_ancestors(
     }
 }
 
-fn apply_deferred_removals_to_assignments(
-    deferred_removals: &[DeferredRemoval],
-    assignments: &mut HashMap<CategoryId, Assignment>,
-) {
-    let mut removed_targets = HashSet::new();
-
-    for removal in deferred_removals {
-        if removed_targets.insert(removal.target) {
-            assignments.remove(&removal.target);
-        }
-    }
-}
-
-fn drop_live_subsumption_assignments(assignments: &mut HashMap<CategoryId, Assignment>) {
-    assignments.retain(|_, assignment| {
-        assignment.source() != AssignmentSource::Subsumption || assignment.sticky
-    });
-}
-
-fn retained_assignments(
-    original_assignments: &HashMap<CategoryId, Assignment>,
-) -> HashMap<CategoryId, Assignment> {
-    original_assignments
-        .iter()
-        .filter(|(_, assignment)| !is_live_derived_assignment(assignment))
-        .map(|(&category_id, assignment)| (category_id, assignment.clone()))
-        .collect()
-}
-
-fn is_live_derived_assignment(assignment: &Assignment) -> bool {
-    !assignment.sticky
-        && matches!(
-            assignment.source(),
-            AssignmentSource::AutoMatch | AssignmentSource::Subsumption
-        )
-}
-
 fn rebuild_live_subsumption_assignments(
-    item_id: ItemId,
     categories_by_id: &HashMap<CategoryId, &Category>,
     original_assignments: &HashMap<CategoryId, Assignment>,
     assignments: &mut HashMap<CategoryId, Assignment>,
-    seen_pairs: &mut HashSet<(ItemId, CategoryId)>,
+    seen: &mut HashSet<CategoryId>,
 ) {
     let direct_assignment_ids: Vec<CategoryId> = assignments
         .iter()
@@ -1288,12 +939,11 @@ fn rebuild_live_subsumption_assignments(
 
     for category_id in direct_assignment_ids {
         assign_subsumption_ancestors(
-            item_id,
             category_id,
             categories_by_id,
             original_assignments,
             assignments,
-            seen_pairs,
+            seen,
         );
     }
 }
@@ -1329,20 +979,10 @@ fn sync_assignments(
     }
 
     for category_id in desired_ids.difference(&original_ids) {
-        if let Some(assignment) = desired_assignments.get(category_id) {
-            store.assign_item(item_id, *category_id, assignment)?;
-        }
+        store.assign_item(item_id, *category_id, &desired_assignments[category_id])?;
     }
 
     Ok(())
-}
-
-fn pass_cap_error(item_id: ItemId) -> AgletError {
-    AgletError::InvalidOperation {
-        message: format!(
-            "rule processing exceeded {MAX_PASSES} passes for item {item_id}; possible cycle"
-        ),
-    }
 }
 
 fn run_in_savepoint<T, F>(store: &Store, f: F) -> Result<T>
@@ -2152,7 +1792,6 @@ mod tests {
         let pass_input = HierarchyPassInput {
             classifier: &classifier,
             item: &item,
-            item_id: item.id,
             item_text: &item.text,
             categories: &categories,
             categories_by_id: &categories_by_id,

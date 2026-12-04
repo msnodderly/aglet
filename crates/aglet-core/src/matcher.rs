@@ -11,11 +11,9 @@ pub trait Classifier: Send + Sync {
     ) -> Option<ImplicitMatch>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImplicitMatchSource {
-    CategoryName,
-    AlsoMatch,
-}
+/// Which term an implicit match hit: the same type the stored
+/// `AssignmentExplanation::ImplicitMatch` records.
+pub use crate::model::TextMatchSource as ImplicitMatchSource;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImplicitMatch {
