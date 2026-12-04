@@ -45,7 +45,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
     // One block of lines per help section (header + entries); blocks are
     // packed into one or two columns below.
     let blocks: Vec<Vec<Line<'static>>> = keymap::help_sections()
-        .map(|(section, entries)| {
+        .map(|(title, _, entries)| {
             // Per-section key gutter: aligned within the section, and one
             // long key label cannot push every description off-panel.
             let gutter = entries
@@ -54,7 +54,7 @@ pub(crate) fn render(frame: &mut Frame<'_>, area: Rect, scroll: usize) {
                 .max()
                 .unwrap_or(10)
                 .saturating_add(2);
-            let mut block_lines = vec![Line::from(Span::styled(section.help_label(), header))];
+            let mut block_lines = vec![Line::from(Span::styled(title, header))];
             for binding in entries {
                 // Pad by character count, not byte length — unicode arrows in key
                 // labels must not break the description column.
