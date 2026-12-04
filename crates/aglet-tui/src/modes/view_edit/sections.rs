@@ -6,68 +6,31 @@ const SECTION_FIELD_KEYS: [char; 6] = ['e', 'f', 'c', 'm', 'a', 'r'];
 const SECTION_FIELD_COUNT: usize = 9;
 
 impl App {
-    pub(crate) fn toggle_view_edit_section_show_children(&mut self, section_index: usize) {
-        if let Some(state) = &mut self.view_edit_state {
-            if let Some(section) = state.draft.sections.get_mut(section_index) {
-                section.show_children = !section.show_children;
-                state.dirty = true;
-                state.discard_confirm = false;
-            }
-        }
-    }
-
     pub(crate) fn view_edit_section_layout_value(&self, section: &Section) -> String {
         if !section.show_children {
             "Flat (single section)".to_string()
-        } else if self
-            .view_edit_section_split_unavailable_reason(section)
-            .is_some()
-        {
-            "Split by direct child category (inactive)".to_string()
-        } else {
+        } else if self.view_edit_section_can_split(section) {
             "Split by direct child category".to_string()
+        } else {
+            "Split by direct child category (inactive)".to_string()
         }
     }
 
-    pub(crate) fn view_edit_section_split_unavailable_reason(
-        &self,
-        section: &Section,
-    ) -> Option<String> {
-        if !section.criteria.virtual_include.is_empty()
-            || !section.criteria.virtual_exclude.is_empty()
-            || section.criteria.text_search.is_some()
-        {
-            return Some("Split unavailable: remove date/text filters.".to_string());
-        }
-
-        let and_ids: Vec<CategoryId> = section.criteria.and_category_ids().collect();
-        if and_ids.len() != 1 {
-            return Some("Split unavailable: requires exactly one Include category.".to_string());
-        }
-
-        if section.criteria.not_category_ids().count() > 0
-            || section.criteria.or_category_ids().count() > 0
-        {
-            return Some("Split unavailable: remove Exclude/Match-any criteria.".to_string());
-        }
-
-        let parent_id = and_ids[0];
-        let Some(parent) = self
-            .categories
-            .iter()
-            .find(|category| category.id == parent_id)
-        else {
-            return Some("Split unavailable: selected category no longer exists.".to_string());
-        };
-
-        if parent.children.is_empty() {
-            return Some(format!(
-                "Split unavailable: \"{}\" has no child categories.",
-                parent.name
-            ));
-        }
-
-        None
+    /// Whether a section can split into child lanes: no date/text filters, no
+    /// Exclude/Or criteria, and exactly one Include category that has children.
+    fn view_edit_section_can_split(&self, section: &Section) -> bool {
+        let criteria = &section.criteria;
+        let and_ids: Vec<CategoryId> = criteria.and_category_ids().collect();
+        criteria.virtual_include.is_empty()
+            && criteria.virtual_exclude.is_empty()
+            && criteria.text_search.is_none()
+            && criteria.not_category_ids().count() == 0
+            && criteria.or_category_ids().count() == 0
+            && and_ids.len() == 1
+            && self
+                .categories
+                .iter()
+                .any(|category| category.id == and_ids[0] && !category.children.is_empty())
     }
 
     fn begin_view_edit_section_title_input(&mut self, section_index: usize, is_new: bool) {
@@ -100,10 +63,7 @@ impl App {
             idx,
             Self::view_edit_default_section(Self::DEFAULT_VIEW_EDIT_SECTION_TITLE),
         );
-        state.section_index = idx;
-        state.sections_view_row_selected = false;
-        state.section_details_field_index = 0;
-        self.set_view_edit_dirty();
+        state.mark_dirty();
         self.begin_view_edit_section_title_input(idx, true);
     }
 
@@ -134,10 +94,9 @@ impl App {
                 state.sections_view_row_selected = true;
                 state.section_details_field_index = 0;
             }
-            state.dirty = true;
-            state.discard_confirm = false;
+            state.mark_dirty();
         }
-        self.status = Self::view_edit_default_status();
+        self.status = Self::VIEW_EDIT_STATUS.to_string();
     }
 
     pub(crate) fn handle_view_edit_section_details_key(
@@ -159,8 +118,10 @@ impl App {
             }
             KeyCode::Char(' ') | KeyCode::Enter => match current {
                 6 => {
-                    let section_index = state.section_index;
-                    self.toggle_view_edit_section_show_children(section_index);
+                    if let Some(section) = state.draft.sections.get_mut(state.section_index) {
+                        section.show_children = !section.show_children;
+                        state.mark_dirty();
+                    }
                 }
                 7 => self.open_view_edit_bucket_picker(BucketEditTarget::SectionVirtualInclude),
                 8 => self.open_view_edit_bucket_picker(BucketEditTarget::SectionVirtualExclude),
@@ -280,8 +241,7 @@ impl App {
                     if idx < len && target < len {
                         state.draft.sections.swap(idx, target);
                         state.section_index = target;
-                        state.dirty = true;
-                        state.discard_confirm = false;
+                        state.mark_dirty();
                     }
                 }
             }
@@ -324,12 +284,14 @@ impl App {
             KeyCode::Char('m') | KeyCode::Char('M') => {
                 if let Some(state) = &mut self.view_edit_state {
                     if let Some(section) = state.draft.sections.get_mut(idx) {
-                        section.board_display_mode_override =
-                            Self::cycle_section_board_display_mode_override(
-                                section.board_display_mode_override,
-                            );
-                        state.dirty = true;
-                        state.discard_confirm = false;
+                        use BoardDisplayMode::{MultiLine, SingleLine};
+                        let mode = &mut section.board_display_mode_override;
+                        *mode = match *mode {
+                            None => Some(SingleLine),
+                            Some(SingleLine) => Some(MultiLine),
+                            Some(MultiLine) => None,
+                        };
+                        state.mark_dirty();
                     }
                 }
             }

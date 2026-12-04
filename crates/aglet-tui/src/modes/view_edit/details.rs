@@ -134,7 +134,7 @@ impl App {
                 target: CategoryEditTarget::SectionColumns,
             })
         );
-        let rows: Vec<usize> = (0..self.category_rows.len())
+        (0..self.category_rows.len())
             .filter(|&i| {
                 !is_column_picker
                     || self
@@ -142,11 +142,7 @@ impl App {
                         .iter()
                         .any(|c| c.id == self.category_rows[i].id)
             })
-            .collect();
-        match Self::view_edit_filter_query(&state.overlay_filter_buf) {
-            Some(filter) => self.filter_category_row_indices_by_query(rows, &filter),
-            None => rows,
-        }
+            .collect()
     }
 
     pub(crate) fn clear_view_edit_section_filter(&mut self) {
@@ -264,11 +260,17 @@ impl App {
             DateInclude => self.open_view_edit_bucket_picker(BucketEditTarget::ViewVirtualInclude),
             DateExclude => self.open_view_edit_bucket_picker(BucketEditTarget::ViewVirtualExclude),
             DisplayMode => self.edit_view_edit_draft(|view| {
-                view.board_display_mode =
-                    Self::cycle_view_board_display_mode(view.board_display_mode)
+                view.board_display_mode = match view.board_display_mode {
+                    BoardDisplayMode::SingleLine => BoardDisplayMode::MultiLine,
+                    BoardDisplayMode::MultiLine => BoardDisplayMode::SingleLine,
+                }
             }),
             SectionFlow => self.edit_view_edit_draft(|view| {
-                view.section_flow = Self::cycle_view_section_flow(view.section_flow)
+                use crate::SectionFlow::{Horizontal, Vertical};
+                view.section_flow = match view.section_flow {
+                    Vertical => Horizontal,
+                    Horizontal => Vertical,
+                }
             }),
             EmptySections => {
                 self.edit_view_edit_draft(|view| view.empty_sections = view.empty_sections.next())
@@ -292,8 +294,7 @@ impl App {
     fn edit_view_edit_draft(&mut self, edit: impl FnOnce(&mut View)) {
         if let Some(state) = &mut self.view_edit_state {
             edit(&mut state.draft);
-            state.dirty = true;
-            state.discard_confirm = false;
+            state.mark_dirty();
         }
     }
 
@@ -352,8 +353,7 @@ impl App {
                 state.draft.datebook_config = Some(DatebookConfig::default());
                 self.status = "View type set to Datebook".to_string();
             }
-            state.dirty = true;
-            state.discard_confirm = false;
+            state.mark_dirty();
         }
         self.refresh_view_edit_preview();
     }
@@ -385,8 +385,7 @@ impl App {
             CriterionMode::Not => CriterionMode::Or,
             CriterionMode::Or => CriterionMode::And,
         };
-        state.dirty = true;
-        state.discard_confirm = false;
+        state.mark_dirty();
         true
     }
 
@@ -403,9 +402,6 @@ impl App {
 
     pub(crate) fn handle_view_edit_datebook_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
         let Some(state) = &mut self.view_edit_state else {
-            if matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R')) {
-                self.begin_view_edit_name_input();
-            }
             return Ok(true);
         };
         match key.code {
@@ -429,8 +425,7 @@ impl App {
                     while !config.is_valid() {
                         config.interval = config.interval.next();
                     }
-                    state.dirty = true;
-                    state.discard_confirm = false;
+                    state.mark_dirty();
                 }
                 self.refresh_view_edit_preview();
             }
@@ -463,7 +458,7 @@ impl App {
             state.unmatched_field_index = Aliases.unmatched_index().unwrap_or_default();
         }
         self.open_view_edit_category_picker(CategoryEditTarget::ViewAliases);
-        self.status = Self::view_edit_alias_picker_status();
+        self.status = Self::VIEW_EDIT_ALIAS_STATUS.to_string();
     }
 
     pub(crate) fn handle_view_edit_preview_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
