@@ -25,6 +25,34 @@ pub(crate) fn plural(count: usize) -> &'static str {
     }
 }
 
+/// "match" / "matches".
+pub(crate) fn plural_es(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "es"
+    }
+}
+
+/// Status after a change to several items: what changed, then how many were
+/// already that way, and why any failed.
+pub(crate) fn batch_status(
+    what: String,
+    unchanged: usize,
+    failed: usize,
+    first_error: Option<String>,
+) -> String {
+    let mut status = what;
+    if unchanged > 0 {
+        status.push_str(&format!(". {unchanged} unchanged"));
+    }
+    if failed > 0 {
+        let error = first_error.unwrap_or_else(|| "unknown error".to_string());
+        status.push_str(&format!(". {failed} failed: {error}"));
+    }
+    status
+}
+
 impl App {
     pub(crate) fn handle_confirm_delete_key(
         &mut self,
@@ -66,13 +94,12 @@ impl App {
                 self.refresh(aglet.store())?;
                 self.mode = Mode::Normal;
                 let deleted = item_ids.len() - errors.len();
-                self.status = match errors.first() {
-                    None => format!("Deleted {deleted} selected items"),
-                    Some(err) => format!(
-                        "Deleted {deleted} selected items (failed={}) first_error={err}",
-                        errors.len()
-                    ),
-                };
+                self.status = batch_status(
+                    format!("Deleted {deleted} item{}", plural(deleted)),
+                    0,
+                    errors.len(),
+                    errors.into_iter().next(),
+                );
             }
             (KeyCode::Esc, target) => {
                 self.mode = Mode::Normal;

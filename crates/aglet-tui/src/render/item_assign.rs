@@ -52,7 +52,7 @@ impl App {
         // Header — changes based on which pane is active.
         let header = match self.item_assign_pane {
             ItemAssignPane::Categories =>
-                "Edit item categories  (Tab/S-Tab: switch pane  Space: toggle  n or /: type  Enter: apply+close  Esc: close)",
+                "Edit item categories  (type a name  Space: toggle  Enter: apply+close  Tab: views  Esc: close)",
             ItemAssignPane::ViewSection =>
                 "Assign to view/section  (Tab/S-Tab: switch pane  Space: assign  Enter: apply+close  r: remove from view  j/k: navigate  Esc: close)",
         };
@@ -99,7 +99,7 @@ impl App {
         frame.render_widget(focus_pane("Category", input_active), input_area);
         if let Some(input_inner) = Self::item_assign_popup_input_inner(area) {
             let input_line = if !input_active && self.input.trimmed().is_empty() {
-                muted_line("(n or / to type — filters categories; Enter resolves or creates)")
+                muted_line("(type a name to find or create a category)")
             } else {
                 let (visible, _) = clip_text_for_row(
                     self.input.text(),

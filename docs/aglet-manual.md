@@ -450,7 +450,7 @@ Set a value
     aglet category set-value <item> Cost 450.00
 
 In the TUI, put the highlight on the numeric column cell and press
-`Enter`, or edit it inline in the item editor's category list.
+`Enter`, or press `a` on the item and type `cost 450`.
 Setting a value for the first time is the usual way to assign a numeric
 category to an item.
 

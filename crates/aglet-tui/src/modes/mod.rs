@@ -8,6 +8,7 @@ pub(crate) mod global_settings;
 pub(crate) mod help_panel;
 mod input_panel;
 mod item_assign;
+pub(crate) mod item_pane;
 mod link_wizard;
 mod suggestion_review;
 pub(crate) mod view_edit;

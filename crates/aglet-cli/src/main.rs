@@ -31,6 +31,15 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use uuid::Uuid;
 
+/// Replaces the standard macros in this crate; see `output::print_out`.
+macro_rules! print {
+    ($($arg:tt)*) => { $crate::output::print_out(format_args!($($arg)*)) };
+}
+macro_rules! println {
+    () => { print!("\n") };
+    ($($arg:tt)*) => { print!("{}\n", format_args!($($arg)*)) };
+}
+
 mod args;
 mod category;
 mod import;

@@ -389,3 +389,22 @@ fn edit_unknown_item_fails_with_nonzero_exit() {
         run.stderr
     );
 }
+
+/// `aglet add ... | awk '/^created /{print $2; exit}'` closes the pipe early.
+#[test]
+fn a_reader_that_stops_early_does_not_cause_a_panic() {
+    let env = AgletEnv::new();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("aglet"))
+        .args(["--db".as_ref(), env.db_path().as_os_str()])
+        .args(["add", "Paint the porch"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn aglet");
+    drop(child.stdout.take());
+    let output = child.wait_with_output().expect("wait");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    assert!(env.run(["list"]).stdout.contains("Paint the porch"));
+}

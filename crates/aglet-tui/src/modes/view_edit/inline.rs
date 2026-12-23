@@ -107,7 +107,8 @@ impl App {
                         is_new,
                     }) => {
                         let section = state.draft.sections.get_mut(section_index);
-                        let changed = section.is_some_and(|s| set_text(&mut s.title, text));
+                        let changed = !text.is_empty()
+                            && section.is_some_and(|s| set_text(&mut s.title, text));
                         if is_new {
                             state.pane_focus = ViewEditPaneFocus::Details;
                             state.region = ViewEditRegion::Sections;

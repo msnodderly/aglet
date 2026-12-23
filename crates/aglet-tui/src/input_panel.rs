@@ -1,20 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
-use aglet_core::classification::ClassificationSuggestion;
-use aglet_core::model::{CategoryId, CategoryValueKind, ItemId, RecurrenceRule};
+use aglet_core::model::{CategoryId, CategoryValueKind, RecurrenceRule};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rust_decimal::Decimal;
 
 use crate::text_buffer::TextBuffer;
-use crate::{App, SuggestionDecision};
+use crate::App;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum InputPanelKind {
     /// New item in the current section context.
     #[default]
     AddItem,
-    /// Edit an existing item.
-    EditItem,
     /// Single text field for naming (views, categories).
     NameInput,
     /// Single text field for editing When datetime text.
@@ -26,9 +22,9 @@ pub(crate) enum InputPanelKind {
 }
 
 impl InputPanelKind {
-    /// Add/Edit Item: the full editors with When, Note, and Categories fields.
-    pub(crate) fn is_item_editor(self) -> bool {
-        matches!(self, Self::AddItem | Self::EditItem)
+    /// Add Item: the full form with When, Note, and Categories fields.
+    pub(crate) fn is_item_form(self) -> bool {
+        self == Self::AddItem
     }
 }
 
@@ -66,7 +62,7 @@ pub(crate) enum InputPanelAction {
     Unhandled,
 }
 
-/// Unified input panel for add-item, edit-item, and name-input flows.
+/// Input panel for the add-item form and single-field name/value input.
 #[derive(Clone, Default)]
 pub(crate) struct InputPanel {
     pub(crate) kind: InputPanelKind,
@@ -75,46 +71,34 @@ pub(crate) struct InputPanel {
     /// Categories currently assigned/selected in the panel (draft state).
     pub(crate) categories: HashSet<CategoryId>,
     pub(crate) focus: InputPanelFocus,
-    /// `Some` when editing an existing item, `None` when adding.
-    pub(crate) item_id: Option<ItemId>,
     /// Descriptive context shown in a static panel row (section + auto-assign preview).
     pub(crate) preview_context: String,
     /// Cursor position within the category list.
     pub(crate) category_cursor: usize,
-    /// Inline filter text for narrowing the categories list in add/edit panels.
+    /// Inline filter text for narrowing the categories list.
     pub(crate) category_filter: TextBuffer,
     /// Whether category filter input is actively focused for typing.
     pub(crate) category_filter_editing: bool,
     /// Editing buffers for assigned numeric categories.
     /// Created when a numeric category is toggled on; removed when toggled off.
     pub(crate) numeric_buffers: HashMap<CategoryId, TextBuffer>,
-    /// Original numeric values for change detection (populated when opening EditItem).
-    pub(crate) numeric_originals: HashMap<CategoryId, Option<Decimal>>,
     /// Parent category for CategoryCreate (None = root).
     pub(crate) parent_id: Option<CategoryId>,
     /// Display name for the parent (cached for rendering).
     pub(crate) parent_label: String,
     /// Value kind selection for CategoryCreate.
     pub(crate) value_kind: CategoryValueKind,
-    /// Pending classification suggestions for the item (edit panel only).
-    /// Each entry pairs a suggestion with a three-state decision.
-    pub(crate) pending_suggestions: Vec<(ClassificationSuggestion, SuggestionDecision)>,
-    /// When-date editor buffer (AddItem/EditItem only).
+    /// When-date editor buffer (AddItem only).
     pub(crate) when_buffer: TextBuffer,
     /// Parsed recurrence rule from the When field (set by recalculate_input_panel_when).
     pub(crate) parsed_recurrence_rule: Option<RecurrenceRule>,
-    /// Scroll offset for the EditItem details popup.
-    pub(crate) details_scroll: usize,
-    /// Whether the EditItem details popup is currently open.
-    pub(crate) details_popup_open: bool,
-    /// Whether a discard-confirm prompt is active (AddItem/EditItem only).
+    /// Whether a discard-confirm prompt is active (AddItem only).
     pub(crate) discard_confirm: bool,
     // --- Original values for dirty tracking ---
     original_text: String,
     original_note: String,
     original_categories: HashSet<CategoryId>,
     pub(crate) original_when: String,
-    pub(crate) original_recurrence_rule: Option<RecurrenceRule>,
 }
 
 impl InputPanel {
@@ -138,32 +122,6 @@ impl InputPanel {
             categories: on_insert_assign.clone(),
             preview_context: format_section_context(section_title, auto_assign_names),
             original_categories: on_insert_assign.clone(),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn new_edit_item(
-        item_id: ItemId,
-        text: String,
-        note: String,
-        when_value: String,
-        categories: HashSet<CategoryId>,
-        numeric_buffers: HashMap<CategoryId, TextBuffer>,
-        numeric_originals: HashMap<CategoryId, Option<Decimal>>,
-    ) -> Self {
-        Self {
-            kind: InputPanelKind::EditItem,
-            text: TextBuffer::new(text.clone()),
-            note: TextBuffer::new(note.clone()),
-            original_categories: categories.clone(),
-            categories,
-            item_id: Some(item_id),
-            numeric_buffers,
-            numeric_originals,
-            when_buffer: TextBuffer::new(when_value.clone()),
-            original_text: text,
-            original_note: note,
-            original_when: when_value,
             ..Self::default()
         }
     }
@@ -212,58 +170,17 @@ impl InputPanel {
         }
     }
 
-    /// Whether saving would write a recurrence rule the item did not have.
-    fn recurrence_changed(&self) -> bool {
-        self.parsed_recurrence_rule.is_some()
-            && self.parsed_recurrence_rule != self.original_recurrence_rule
-    }
-
     /// Returns true if closing the panel without saving would lose an edit.
     pub(crate) fn is_dirty(&self) -> bool {
         self.text.text() != self.original_text
             || self.note.text() != self.original_note
             || self.when_changed()
-            || self.recurrence_changed()
-            || self
-                .pending_suggestions
-                .iter()
-                .any(|(_, decision)| *decision != SuggestionDecision::Pending)
+            || self.parsed_recurrence_rule.is_some()
             || self.categories != self.original_categories
-            || self.numeric_buffers.iter().any(|(cat_id, buf)| {
-                let current: Option<Decimal> = buf.text().trim().parse().ok();
-                current != self.numeric_originals.get(cat_id).copied().flatten()
-            })
-    }
-
-    /// Category additions/removals relative to the panel's original state
-    /// (Edit Item inline checklist diff, applied on save).
-    pub(crate) fn category_changes(&self) -> (Vec<CategoryId>, Vec<CategoryId>) {
-        let added = self
-            .categories
-            .difference(&self.original_categories)
-            .copied()
-            .collect();
-        let removed = self
-            .original_categories
-            .difference(&self.categories)
-            .copied()
-            .collect();
-        (added, removed)
-    }
-
-    /// Numeric value edits among assigned numeric categories: `(id, value)`
-    /// for buffers whose parsed value differs from the original. Empty or
-    /// unparseable buffers are skipped (no change).
-    pub(crate) fn numeric_value_changes(&self) -> Vec<(CategoryId, Decimal)> {
-        self.numeric_buffers
-            .iter()
-            .filter(|(cat_id, _)| self.categories.contains(cat_id))
-            .filter_map(|(cat_id, buf)| {
-                let parsed: Decimal = buf.trimmed().replace(',', "").parse().ok()?;
-                let original = self.numeric_originals.get(cat_id).copied().flatten();
-                (Some(parsed) != original).then_some((*cat_id, parsed))
-            })
-            .collect()
+            || self
+                .numeric_buffers
+                .values()
+                .any(|buffer| !buffer.trimmed().is_empty())
     }
 
     /// Toggles `category_id` in the panel's category set.
@@ -304,7 +221,7 @@ impl InputPanel {
                 Save
             }
             // Single-value editors: Enter from text field saves directly.
-            // The When field is handled separately so Enter can recalculate in place.
+            // The caller handles Enter in the When field: it parses, then saves.
             KeyCode::Enter if self.focus == Text => Save,
             _ if in_text_field => {
                 let multiline = self.focus == Note;
@@ -344,9 +261,8 @@ impl InputPanel {
             {
                 Handled
             }
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                if self.focus == TypePicker =>
-            {
+            KeyCode::Enter if self.focus == TypePicker => Save,
+            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right if self.focus == TypePicker => {
                 ToggleType
             }
             _ => Unhandled,
@@ -368,7 +284,7 @@ impl InputPanel {
     pub(crate) fn cycle_focus_forward(&mut self) {
         self.focus = match (self.focus, self.kind) {
             (InputPanelFocus::Text, InputPanelKind::CategoryCreate) => InputPanelFocus::TypePicker,
-            (InputPanelFocus::Text, kind) if kind.is_item_editor() => InputPanelFocus::When,
+            (InputPanelFocus::Text, kind) if kind.is_item_form() => InputPanelFocus::When,
             (InputPanelFocus::When, _) => InputPanelFocus::Note,
             (InputPanelFocus::Note, _) => InputPanelFocus::Categories,
             // Single-field panels stay on Text; Categories/TypePicker wrap to Text.
@@ -379,7 +295,7 @@ impl InputPanel {
     pub(crate) fn cycle_focus_backward(&mut self) {
         self.focus = match (self.focus, self.kind) {
             (InputPanelFocus::Text, InputPanelKind::CategoryCreate) => InputPanelFocus::TypePicker,
-            (InputPanelFocus::Text, kind) if kind.is_item_editor() => InputPanelFocus::Categories,
+            (InputPanelFocus::Text, kind) if kind.is_item_form() => InputPanelFocus::Categories,
             (InputPanelFocus::Note, _) => InputPanelFocus::When,
             (InputPanelFocus::Categories, _) => InputPanelFocus::Note,
             // Single-field panels stay on Text; When/TypePicker go back to Text.
@@ -708,7 +624,6 @@ mod tests {
         assert!(p.text.is_empty());
         assert!(p.note.is_empty());
         assert!(p.categories.is_empty());
-        assert!(p.item_id.is_none());
         assert_eq!(p.preview_context, "Adding to \"Open\"");
     }
 
@@ -734,112 +649,6 @@ mod tests {
             p.preview_context,
             "Adding to \"Backlog\" — will assign: Alpha, Beta, Gamma +2 more"
         );
-    }
-
-    #[test]
-    fn new_edit_item_prefills_fields() {
-        let id = ItemId::new_v4();
-        let mut cats = HashSet::new();
-        cats.insert(CategoryId::new_v4());
-        let p = InputPanel::new_edit_item(
-            id,
-            "My item".into(),
-            "My note".into(),
-            String::new(),
-            cats.clone(),
-            HashMap::new(),
-            HashMap::new(),
-        );
-        assert_eq!(p.kind, InputPanelKind::EditItem);
-        assert_eq!(p.text.text(), "My item");
-        assert_eq!(p.note.text(), "My note");
-        assert_eq!(p.categories, cats);
-        assert_eq!(p.item_id, Some(id));
-        assert_eq!(p.details_scroll, 0);
-        assert!(!p.details_popup_open);
-    }
-
-    #[test]
-    fn edit_item_tab_cycle_matches_add_item() {
-        let mut p = InputPanel::new_edit_item(
-            ItemId::new_v4(),
-            "My item".into(),
-            "My note".into(),
-            String::new(),
-            HashSet::new(),
-            HashMap::new(),
-            HashMap::new(),
-        );
-
-        // UX audit P2-7: Edit Item uses the same inline-categories focus
-        // cycle as Add Item (no separate Actions pane).
-        assert_eq!(p.focus, InputPanelFocus::Text);
-        p.handle_key(KeyCode::Tab, false);
-        assert_eq!(p.focus, InputPanelFocus::When);
-        p.handle_key(KeyCode::Tab, false);
-        assert_eq!(p.focus, InputPanelFocus::Note);
-        p.handle_key(KeyCode::Tab, false);
-        assert_eq!(p.focus, InputPanelFocus::Categories);
-        p.handle_key(KeyCode::Tab, false);
-        assert_eq!(p.focus, InputPanelFocus::Text);
-    }
-
-    #[test]
-    fn edit_item_backtab_returns_from_categories_to_note() {
-        let mut p = InputPanel::new_edit_item(
-            ItemId::new_v4(),
-            "My item".into(),
-            "My note".into(),
-            String::new(),
-            HashSet::new(),
-            HashMap::new(),
-            HashMap::new(),
-        );
-        p.focus = InputPanelFocus::Categories;
-        p.handle_key(KeyCode::BackTab, false);
-        assert_eq!(p.focus, InputPanelFocus::Note);
-    }
-
-    #[test]
-    fn edit_item_cycle_is_stable_with_pending_suggestions() {
-        let mut p = InputPanel::new_edit_item(
-            ItemId::new_v4(),
-            "My item".into(),
-            "My note".into(),
-            String::new(),
-            HashSet::new(),
-            HashMap::new(),
-            HashMap::new(),
-        );
-        p.pending_suggestions.push((
-            ClassificationSuggestion {
-                id: uuid::Uuid::new_v4(),
-                item_id: ItemId::new_v4(),
-                assignment: aglet_core::classification::CandidateAssignment::Category(
-                    CategoryId::new_v4(),
-                ),
-                provider_id: "test".into(),
-                model: None,
-                confidence: None,
-                rationale: None,
-                status: aglet_core::classification::SuggestionStatus::Pending,
-                context_hash: "ctx".into(),
-                item_revision_hash: "rev".into(),
-                created_at: crate::Timestamp::now(),
-                decided_at: None,
-            },
-            SuggestionDecision::Pending,
-        ));
-
-        p.focus = InputPanelFocus::Note;
-        p.handle_key(KeyCode::Tab, false);
-        assert_eq!(
-            p.focus,
-            InputPanelFocus::Categories,
-            "suggestions render inside the categories pane; the cycle is unchanged"
-        );
-        p.handle_key(KeyCode::BackTab, false);
-        assert_eq!(p.focus, InputPanelFocus::Note);
     }
 
     #[test]
@@ -879,15 +688,7 @@ mod tests {
         let cat_id = CategoryId::new_v4();
         let mut cats = std::collections::HashSet::new();
         cats.insert(cat_id);
-        let p = InputPanel::new_edit_item(
-            ItemId::new_v4(),
-            "text".to_string(),
-            String::new(),
-            String::new(),
-            cats,
-            std::collections::HashMap::new(),
-            std::collections::HashMap::new(),
-        );
+        let p = InputPanel::new_add_item("Section", &cats, &[]);
         assert!(!p.is_dirty());
         let mut p2 = p.clone();
         p2.categories.remove(&cat_id);

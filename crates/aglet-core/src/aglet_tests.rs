@@ -3363,10 +3363,12 @@ fn mark_item_done_sets_done_fields_and_assigns_done_category() {
         .assign_item_manual(item.id, work.id, Some("manual:test".to_string()))
         .unwrap();
 
+    let before = jiff::Zoned::now().datetime();
     let _result = aglet.mark_item_done(item.id).unwrap();
     let loaded = store.get_item(item.id).unwrap();
     assert!(loaded.is_done);
-    assert!(loaded.done_date.is_some());
+    let off_by = before.until(loaded.done_date.unwrap()).unwrap();
+    assert_eq!(off_by.get_hours(), 0, "done_date is local time");
 
     let done_category_id = store
         .get_hierarchy()

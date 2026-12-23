@@ -214,7 +214,7 @@ impl App {
         );
 
         frame.render_widget(
-            Paragraph::new("j/k or arrows:move  Tab:focus  Enter:next/apply  type:search target  /:target focus  b/B:different block direction  d/r/c:action  Esc:cancel")
+            Paragraph::new("Type:find  \u{2191}/\u{2193}:choose  Enter:link  Tab:relationship  Esc:cancel  |  In relationship: b/B/d/r/c or j/k")
                 .wrap(Wrap { trim: false })
                 .style(MUTED),
             rows[5],

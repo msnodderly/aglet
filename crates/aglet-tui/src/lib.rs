@@ -24,7 +24,10 @@ use aglet_core::query::{
 use aglet_core::store::Store;
 use aglet_core::workflow::WorkflowConfig;
 use crossterm::cursor::SetCursorStyle;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -44,6 +47,7 @@ use uuid::Uuid;
 
 mod app;
 mod async_classify;
+mod clipboard;
 mod error;
 mod fuzzy;
 mod input;
@@ -69,8 +73,8 @@ use state::assign::{AssignmentPreview, InspectAssignmentRow, ItemAssignPane, Vie
 use state::board::{
     AddColumnDirection, BoardAddColumnAnchor, BoardAddColumnState, DoneBlocksConfirmScope,
     DoneBlocksConfirmState, DoneToggleOrigin, GlobalSearchSession, LinkWizardAction,
-    LinkWizardFocus, LinkWizardState, NameInputContext, NormalFocus, NumericEditTarget,
-    PreviewMode, Slot, SlotContext, SlotSortColumn, SlotSortKey, WhenEditTarget,
+    LinkWizardFocus, LinkWizardState, NameInputContext, NumericEditTarget, Slot, SlotContext,
+    SlotSortColumn, SlotSortKey, WhenEditTarget,
 };
 use state::category::{
     ActionEditKind, ActionEditState, CategoryColumnPickerFocus, CategoryColumnPickerState,
@@ -82,8 +86,8 @@ use state::category::{
     GlobalSettingsState, OllamaModelPickerState, WorkflowRolePickerOrigin, WorkflowRolePickerState,
 };
 use state::classification::{
-    ClassificationReviewItem, ClassificationUiState, SuggestionDecision, SuggestionReviewFocus,
-    SuggestionReviewItem, SuggestionReviewState,
+    ClassificationReviewItem, ClassificationUiState, SuggestionReviewFocus, SuggestionReviewItem,
+    SuggestionReviewState,
 };
 use ui_support::*;
 use undo::{UndoEntry, UndoState};
@@ -110,8 +114,10 @@ impl TerminalSession {
             let _ = disable_raw_mode();
         })?;
         Self::try_apply_preferred_cursor_style(&mut stdout);
+        // Not every terminal has it; there a paste still arrives as keys.
+        let _ = execute!(stdout, EnableBracketedPaste);
         let terminal = Terminal::new(CrosstermBackend::new(stdout)).inspect_err(|_| {
-            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+            let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
             let _ = disable_raw_mode();
         })?;
         Ok(Self {
@@ -128,6 +134,7 @@ impl TerminalSession {
         }
         let backend = self.terminal.backend_mut();
         let _ = execute!(backend, SetCursorStyle::DefaultUserShape);
+        let _ = execute!(backend, DisableBracketedPaste);
         let raw = disable_raw_mode();
         let leave = execute!(backend, LeaveAlternateScreen);
         let cursor = self.terminal.show_cursor();
@@ -154,7 +161,7 @@ pub fn run_with_options(db_path: &Path, debug: bool) -> TuiResult<()> {
     let mut session = TerminalSession::enter()?;
     let mut app = App {
         status:
-            "Press n to add, v for view palette, c for category manager, p for preview, q to quit"
+            "Press n to add, v for view palette, c for category manager, p for side pane, q to quit"
                 .to_string(),
         ..App::default()
     };
@@ -172,11 +179,10 @@ enum Mode {
         scroll: usize,
     },
     SuggestionReview,
-    InputPanel, // unified add/edit/name-input (replaces AddInput + ItemEdit)
+    InputPanel, // add item, and single-field name/value input
     LinkWizard,
     ItemAssignPicker,
     ItemAssignInput,
-    InspectUnassign,
     SearchBarFocused,
     ViewPicker {
         index: usize,
@@ -194,6 +200,8 @@ enum Mode {
     CategoryDirectEdit,
     CategoryColumnPicker,
     BoardAddColumnPicker,
+    /// One item in the side pane or full screen; see `modes/item_pane.rs`.
+    ItemPane,
 }
 
 /// A cycling settings enum. `label` is both the display text and the value
@@ -273,11 +281,13 @@ struct TransientStatus {
     expires_at: Instant,
 }
 
-/// Which InputPanel buffer to open in the external editor.
+/// Which buffer to open in the external editor: one of the InputPanel, or the
+/// field being edited in the item pane.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ExternalEditorTarget {
     Text,
     Note,
+    Pane,
 }
 
 fn truncate_str(s: &str, max_len: usize) -> String {
@@ -339,9 +349,10 @@ struct App {
     section_filters: Vec<Option<String>>,
     slot_sort_keys: Vec<Vec<SlotSortKey>>,
     search_buffer: text_buffer::TextBuffer,
-    show_preview: bool,
-    preview_mode: PreviewMode,
-    normal_focus: NormalFocus,
+    /// The side pane is shown beside the list (`p`).
+    show_pane: bool,
+    /// The pane shows why the item has its categories (`i`).
+    pane_info: bool,
     all_items: Vec<Item>,
     item_links_by_item_id: HashMap<ItemId, ItemLinksForItem>,
     blocked_item_ids: HashSet<ItemId>,
@@ -380,14 +391,9 @@ struct App {
     /// All vetoes by item, refreshed with the board — powers the Preview
     /// Info provenance panel's veto line.
     vetoes_by_item: HashMap<ItemId, HashSet<CategoryId>>,
-    /// Edit panel to reopen when the assign picker closes.
-    item_assign_return_panel: Option<input_panel::InputPanel>,
     input_panel: Option<input_panel::InputPanel>,
     link_wizard: Option<LinkWizardState>,
     name_input_context: Option<NameInputContext>,
-    preview_provenance_scroll: usize,
-    preview_summary_scroll: usize,
-    inspect_assignment_index: usize,
     slots: Vec<Slot>,
     selected_item_ids: HashSet<ItemId>,
     horizontal_slot_item_indices: Vec<usize>,
@@ -402,6 +408,11 @@ struct App {
     auto_refresh_interval: AutoRefreshInterval,
     section_border_mode: SectionBorderMode,
     show_note_glyphs: bool,
+    item_pane: Option<modes::item_pane::ItemPane>,
+    /// Lines the item pane is scrolled down, and the item that applies to.
+    pane_scroll: (Option<ItemId>, usize),
+    /// Furthest useful `pane_scroll`, set when the pane is drawn.
+    pane_scroll_max: ScrollCell<usize>,
     search_mode: SearchMode,
     auto_refresh_last_tick: Tick,
     last_temporal_refresh_minute: Option<(i16, i8, i8, i8, i8)>,

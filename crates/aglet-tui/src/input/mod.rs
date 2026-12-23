@@ -1,3 +1,5 @@
+mod paste;
+
 use crate::*;
 
 /// Ctrl+S, the save chord used by every editor.
@@ -33,7 +35,10 @@ impl App {
             Mode::GlobalSettings => self.handle_global_settings_key(key, aglet),
             Mode::HelpPanel { ref mut scroll } => {
                 if modes::help_panel::handle_key(scroll, key) {
-                    self.mode = Mode::Normal;
+                    self.mode = match self.item_pane {
+                        Some(_) => Mode::ItemPane,
+                        None => Mode::Normal,
+                    };
                 }
                 Ok(false)
             }
@@ -42,7 +47,6 @@ impl App {
             Mode::LinkWizard => self.handle_link_wizard_key(key, aglet),
             Mode::ItemAssignPicker => self.handle_item_assign_category_key(key, aglet),
             Mode::ItemAssignInput => self.handle_item_assign_category_input_key(key, aglet),
-            Mode::InspectUnassign => self.handle_inspect_unassign_key(key, aglet),
             Mode::SearchBarFocused => self.handle_search_bar_key(key, aglet),
             Mode::ViewPicker { index } => self.handle_view_picker_key(index, key, aglet),
             Mode::ViewEdit => self.handle_view_edit_key(key, aglet),
@@ -62,6 +66,7 @@ impl App {
             Mode::CategoryManager => self.handle_category_manager_key(key, aglet),
             Mode::CategoryDirectEdit => self.handle_category_direct_edit_key(key, aglet),
             Mode::CategoryColumnPicker => self.handle_category_column_picker_key(key, aglet),
+            Mode::ItemPane => self.handle_item_pane_key(key, aglet),
             Mode::BoardAddColumnPicker => self.handle_board_add_column_key(key, aglet),
         }
     }

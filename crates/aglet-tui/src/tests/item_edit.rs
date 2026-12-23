@@ -5,16 +5,16 @@ use aglet_core::classification::{CandidateAssignment, SuggestionStatus};
 const CLEAR_DATE: &str = "<Backspace> <Backspace> <Backspace> <Backspace> <Backspace> \
      <Backspace> <Backspace> <Backspace> <Backspace> <Backspace>";
 
-struct Fixture {
-    h: Harness,
+pub(super) struct Fixture {
+    pub(super) h: Harness,
     item_id: ItemId,
-    high: CategoryId,
-    normal: CategoryId,
-    cost: CategoryId,
+    pub(super) high: CategoryId,
+    pub(super) normal: CategoryId,
+    pub(super) cost: CategoryId,
 }
 
 /// One item dated 2026-12-25, High under the exclusive Priority, Cost = 250.
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let store = Store::open_memory().expect("memory store");
     let mut priority = Category::new("Priority".to_string());
     priority.is_exclusive = true;
@@ -53,87 +53,28 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn item(&self) -> Item {
+    pub(super) fn item(&self) -> Item {
         self.h.store.get_item(self.item_id).expect("load item")
     }
 
-    fn when(&self) -> Option<String> {
+    pub(super) fn when(&self) -> Option<String> {
         self.item().when_date.map(|date| date.date().to_string())
     }
 }
 
 #[test]
-fn esc_asks_before_dropping_a_date_change() {
-    let mut f = fixture();
-    f.h.keys("e <Tab>")
-        .keys(CLEAR_DATE)
-        .keys("2027-01-15 <Esc>");
-    assert_eq!(f.h.app.mode, Mode::InputPanel);
-    assert!(f.h.screen().contains("Save changes?"), "{}", f.h.screen());
-
-    f.h.keys("y");
-    assert_eq!(f.h.app.mode, Mode::Normal);
-    assert_eq!(f.when().as_deref(), Some("2027-01-15"));
-}
-
-#[test]
-fn esc_closes_at_once_after_tabbing_through_an_unchanged_date() {
-    let mut f = fixture();
-    f.h.keys("e <Tab> <Tab> <Esc>");
-    assert_eq!(f.h.app.mode, Mode::Normal, "status: {}", f.h.app.status);
-}
-
-#[test]
 fn a_recurrence_landing_on_the_same_date_is_saved() {
     let mut f = fixture();
-    let rule = || App::parse_when_datetime_input("daily").expect("parse daily");
-    let (today, _) = rule().expect("daily has a date");
+    let daily = App::parse_when_datetime_input("daily").expect("parse daily");
+    let (today, _) = daily.expect("daily has a date");
     {
         let classifier = SubstringClassifier;
         Aglet::new(&f.h.store, &classifier)
             .set_item_when_date(f.item_id, Some(today), None)
             .expect("set when");
     }
-    f.h.refresh()
-        .keys("e <Tab>")
-        .keys(CLEAR_DATE)
-        .keys("daily <C-s>");
+    f.h.refresh().keys("w daily <Enter>");
     assert!(f.item().recurrence_rule.is_some());
-}
-
-#[test]
-fn undo_and_redo_cover_every_field_of_an_item_edit() {
-    let mut f = fixture();
-    let before = f.item();
-    f.h.keys("e X <Tab>")
-        .keys(CLEAR_DATE)
-        .keys("2027-01-15 <Tab> note <Tab>");
-    f.h.keys("/ Normal <Enter> <Space>");
-    f.h.keys("/ <Backspace> <Backspace> <Backspace> <Backspace> <Backspace> <Backspace>");
-    f.h.keys("Cost <Enter> 5 <C-s>");
-    let after = f.item();
-    assert_eq!(after.text, "Fix gutterX");
-    assert_eq!(after.note.as_deref(), Some("note"));
-    assert_eq!(f.when().as_deref(), Some("2027-01-15"));
-    assert!(after.assignments.contains_key(&f.normal));
-    assert!(!after.assignments.contains_key(&f.high));
-    assert_eq!(after.assignments[&f.cost].numeric_value, Some(2505.into()));
-
-    f.h.keys("<C-z>");
-    let undone = f.item();
-    assert_eq!(undone.text, before.text);
-    assert_eq!(undone.note, before.note);
-    assert_eq!(undone.when_date, before.when_date);
-    assert_eq!(undone.assignments, before.assignments);
-
-    f.h.press(KeyEvent::new(
-        KeyCode::Char('Z'),
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-    ));
-    let redone = f.item();
-    assert_eq!(redone.text, after.text);
-    assert_eq!(redone.when_date, after.when_date);
-    assert_eq!(redone.assignments, after.assignments);
 }
 
 #[test]
@@ -182,8 +123,8 @@ fn undo_returns_a_rejected_suggestion_to_review() {
             .status
     };
 
-    f.h.refresh().keys("e <BackTab> <Space> <Space> <C-s>");
-    assert_eq!(status(&f), SuggestionStatus::Rejected);
+    f.h.refresh().keys("C <Space> <Enter>");
+    assert_eq!(status(&f), SuggestionStatus::Rejected, "{}", f.h.app.status);
     let vetoes = |f: &Fixture| f.h.store.get_vetoes_for_item(f.item_id).expect("vetoes");
     assert!(vetoes(&f).contains(&f.normal));
 
@@ -192,11 +133,54 @@ fn undo_returns_a_rejected_suggestion_to_review() {
     assert!(vetoes(&f).is_empty());
 }
 
+/// Ctrl-Z must reverse the board edit itself, not whatever came before it.
 #[test]
-fn slash_filters_categories_while_editing_an_item() {
+fn edits_on_the_board_are_undoable() {
     let mut f = fixture();
-    f.h.keys("e <BackTab> / norm");
-    let screen = f.h.screen();
-    assert!(screen.contains("[ ] Normal"), "{screen}");
-    assert!(!screen.contains("[x]   High"), "{screen}");
+    let mut view = View::new("Board".to_string());
+    let priority = f.h.app.category_by_id(f.high).unwrap().parent.unwrap();
+    let when = f.h.app.categories.iter().find(|c| c.name == "When");
+    let columns = [
+        (ColumnKind::When, when.unwrap().id),
+        (ColumnKind::Standard, priority),
+    ]
+    .map(|(kind, heading)| Column {
+        kind,
+        heading,
+        width: 12,
+        summary_fn: None,
+    });
+    let section = |title: &str, id| Section {
+        title: title.to_string(),
+        columns: columns.to_vec(),
+        criteria: {
+            let mut query = Query::default();
+            query.set_criterion(CriterionMode::And, id);
+            query
+        },
+        on_insert_assign: HashSet::from([id]),
+        on_remove_unassign: HashSet::from([id]),
+        ..Section::default()
+    };
+    view.sections = vec![section("Urgent", f.high), section("Later", f.normal)];
+    f.h.store.create_view(&view).expect("view");
+    f.h.refresh().view("Board");
+
+    f.h.keys("l <Enter>")
+        .keys(CLEAR_DATE)
+        .keys("2027-01-15 <Enter>");
+    assert_eq!(f.when().as_deref(), Some("2027-01-15"));
+    f.h.keys("<C-z>");
+    assert_eq!(f.when().as_deref(), Some("2026-12-25"));
+
+    let has = |f: &Fixture, id| f.item().assignments.contains_key(&id);
+    f.h.keys("l <Enter>").type_text("Normal").keys("<Enter>");
+    assert!(has(&f, f.normal) && !has(&f, f.high), "{}", f.h.app.status);
+    f.h.keys("<C-z>");
+    assert!(has(&f, f.high) && !has(&f, f.normal));
+
+    f.h.keys("]");
+    assert!(has(&f, f.normal) && !has(&f, f.high), "{}", f.h.app.status);
+    f.h.keys("<C-z>");
+    assert!(has(&f, f.high) && !has(&f, f.normal));
 }

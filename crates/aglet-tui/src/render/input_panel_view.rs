@@ -1,8 +1,7 @@
-use super::suggestion_review::suggestion_source_label;
 use super::*;
 use input_panel::{InputPanel, InputPanelFocus, InputPanelKind};
 
-/// Border of the input panel and its details popup: bold cyan.
+/// Border of the input panel: bold cyan.
 const PANEL_BORDER: Style = fg(Color::Cyan).add_modifier(Modifier::BOLD);
 
 /// Border of a focusable pane: bold yellow when focused, cyan otherwise.
@@ -49,7 +48,7 @@ fn text_field_prefix(kind: InputPanelKind, focused: bool) -> String {
         InputPanelKind::NameInput | InputPanelKind::CategoryCreate => "Name>",
         InputPanelKind::NumericValue => "Value>",
         InputPanelKind::WhenDate => "When:",
-        InputPanelKind::AddItem | InputPanelKind::EditItem => "Description:",
+        InputPanelKind::AddItem => "Description:",
     };
     format!("{}{label} ", row_marker(focused))
 }
@@ -97,9 +96,7 @@ impl App {
                 panel.when_buffer.text(),
                 panel.when_buffer.cursor(),
             )),
-            InputPanelFocus::Categories
-                if panel.kind != InputPanelKind::EditItem || panel.category_filter_editing =>
-            {
+            InputPanelFocus::Categories => {
                 if panel.category_filter_editing {
                     let filter = regions.categories_filter?;
                     let x =
@@ -142,79 +139,11 @@ impl App {
             }
             // tui-textarea renders its own styled cursor for the note, which
             // handles word wrapping; no terminal cursor needed.
-            InputPanelFocus::Note | InputPanelFocus::Categories | InputPanelFocus::TypePicker => {
-                None
-            }
+            InputPanelFocus::Note | InputPanelFocus::TypePicker => None,
         }
     }
 
-    pub(crate) fn input_panel_edit_details_lines(&self, panel: &InputPanel) -> Vec<Line<'static>> {
-        let Some(item) = panel
-            .item_id
-            .and_then(|item_id| self.all_items.iter().find(|item| item.id == item_id))
-        else {
-            return vec![Line::from("(missing item)")];
-        };
-
-        let mut info_lines = self.item_info_header_lines_for_item(item);
-        if info_lines.len() >= 2 {
-            info_lines.truncate(info_lines.len() - 2);
-        }
-        let mut lines: Vec<Line<'static>> =
-            info_lines.into_iter().skip(3).map(Line::from).collect();
-
-        lines.push(Line::from(""));
-        lines.push(Line::from("Assignment Provenance"));
-        let rows = self.inspect_assignment_rows_for_item(item);
-        if rows.is_empty() {
-            lines.push(Line::from("  (none)"));
-        }
-        for row in rows {
-            lines.push(Line::from(format!(
-                "  {} | source={} | origin={}",
-                row.category_name, row.source_label, row.origin_label
-            )));
-            if let Some(explanation) = row.explanation_label {
-                lines.push(Line::from(format!("    {explanation}")));
-            }
-        }
-        lines
-    }
-
-    pub(crate) fn render_input_panel_details_popup(
-        &self,
-        frame: &mut ratatui::Frame<'_>,
-        area: Rect,
-        panel: &InputPanel,
-    ) {
-        frame.render_widget(Clear, area);
-        let block = Block::bordered()
-            .title("Item Details")
-            .border_style(PANEL_BORDER);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        if inner.width < 3 || inner.height < 3 {
-            return;
-        }
-
-        let [body, help] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
-        let lines = self.input_panel_edit_details_lines(panel);
-        let line_count = lines.len().max(1);
-        frame.render_widget(
-            Paragraph::new(lines)
-                .scroll((panel.details_scroll.min(u16::MAX as usize) as u16, 0))
-                .wrap(Wrap { trim: false }),
-            body,
-        );
-        Self::render_vertical_scrollbar(frame, body, line_count, panel.details_scroll);
-        frame.render_widget(
-            Paragraph::new("Esc/I close | j/k or PgUp/PgDn scroll").style(MUTED),
-            help,
-        );
-    }
-
-    /// Context row under the When field of Add/Edit Item: what the buffer
+    /// Context row under the When field of Add Item: what the buffer
     /// will be stored as, or the parse error, before the panel is saved.
     fn input_panel_when_preview(panel: &InputPanel) -> Option<(String, Style)> {
         let raw = panel.when_buffer.trimmed();
@@ -244,7 +173,6 @@ impl App {
 
         let title = match panel.kind {
             InputPanelKind::AddItem => "Add Item",
-            InputPanelKind::EditItem => "Edit Item",
             InputPanelKind::NameInput => "Name",
             InputPanelKind::WhenDate => "Edit When",
             InputPanelKind::NumericValue => "Set Value",
@@ -277,9 +205,7 @@ impl App {
                 InputPanelKind::WhenDate => {
                     Some((format!("Item: {}", panel.preview_context), MUTED))
                 }
-                InputPanelKind::AddItem | InputPanelKind::EditItem => {
-                    Self::input_panel_when_preview(panel)
-                }
+                InputPanelKind::AddItem => Self::input_panel_when_preview(panel),
                 _ => None,
             };
             if let Some((text, style)) = context {
@@ -287,7 +213,7 @@ impl App {
             }
         }
 
-        // When-date field (AddItem/EditItem only)
+        // When-date field (AddItem only)
         if let Some(when_rect) = regions.when {
             let when_focused = panel.focus == InputPanelFocus::When;
             let when_prefix = format!("{}When: ", row_marker(when_focused));
@@ -402,26 +328,20 @@ impl App {
                 "Type name  Enter/Ctrl-S:save  Esc:cancel  Tab:next"
             }
             (InputPanelFocus::Text, _) => "Type title  Enter/Ctrl-S:save  Esc:cancel  Tab:when",
-            (InputPanelFocus::Note, InputPanelKind::EditItem) => {
-                "Type note  Enter:new line  Ctrl-S:save  Tab:actions  Esc:cancel"
-            }
             (InputPanelFocus::Note, _) => {
                 "Type note  Enter:new line  Ctrl-S:save  Tab:categories  Esc:cancel"
             }
             (InputPanelFocus::Categories, _) if panel.category_filter_editing => {
                 "Type filter  Enter:keep  Esc:done  Tab:next"
             }
-            (InputPanelFocus::Categories, InputPanelKind::EditItem) => {
-                "j/k:move  Space:toggle  /:filter  a:picker  I:inspect  S/Ctrl-S:save  Tab:text  Esc:close"
-            }
             (InputPanelFocus::Categories, _) => {
                 "j/k:move  Space:toggle  /:filter  S/Ctrl-S:save  Tab:text  Esc:close"
             }
             (InputPanelFocus::TypePicker, _) => {
-                "Left/Right/Space toggle type  Ctrl-S:save  Tab:text  Esc:cancel"
+                "Space or Left/Right:type  Enter:save  Tab:name  Esc:cancel"
             }
             (InputPanelFocus::When, _) => {
-                "today, tomorrow, every monday, daily, monthly on the 15th  Enter:recalc  Ctrl-S:save  Tab:next  Esc:cancel"
+                "tomorrow, every monday, monthly on the 15th  Enter:save  Tab:next  Esc:cancel"
             }
         };
         let when_error = panel.kind == InputPanelKind::WhenDate
@@ -451,8 +371,7 @@ impl App {
         }
     }
 
-    /// Rows of the Add/Edit Item categories pane: pending suggestions on top,
-    /// then the (optionally filtered) category checklist.
+    /// The (optionally filtered) category checklist of Add Item.
     fn render_input_panel_category_list(
         &self,
         frame: &mut ratatui::Frame<'_>,
@@ -462,57 +381,11 @@ impl App {
     ) {
         let mut lines: Vec<Line<'_>> = Vec::new();
 
-        // Pending suggestions at the top (before categories)
-        let suggestion_len = panel.pending_suggestions.len();
-        if suggestion_len > 0 {
-            lines.push(Line::from(vec![
-                Span::styled("─── Suggested ", fg(Color::Yellow)),
-                Span::styled("(Space: toggle) ", fg(Color::Gray)),
-                Span::styled("───", fg(Color::Yellow)),
-            ]));
-            let cat_names = category_name_map(&self.categories);
-            for (si, (suggestion, decision)) in panel.pending_suggestions.iter().enumerate() {
-                let is_cursor = cat_focused && panel.category_cursor == si;
-                let on_cursor = |style: Style| {
-                    if is_cursor {
-                        style.bg(Color::DarkGray)
-                    } else {
-                        style
-                    }
-                };
-                let marker_color = match decision {
-                    SuggestionDecision::Pending => Color::Yellow,
-                    SuggestionDecision::Accept => Color::LightGreen,
-                    SuggestionDecision::Reject => Color::LightRed,
-                };
-                let mut marker_style = on_cursor(fg(marker_color));
-                if is_cursor {
-                    marker_style = marker_style.add_modifier(Modifier::BOLD);
-                }
-                let rationale = suggestion.rationale.as_deref().unwrap_or("text match");
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{} ", decision.marker()), marker_style),
-                    Span::styled(
-                        candidate_assignment_label(&suggestion.assignment, &cat_names),
-                        on_cursor(fg(Color::White)),
-                    ),
-                    Span::styled(
-                        format!("  [{}] ({rationale})", suggestion_source_label(suggestion)),
-                        on_cursor(fg(Color::Gray)),
-                    ),
-                ]));
-            }
-            lines.push(Line::from(Span::styled(
-                "─────────────────",
-                fg(Color::Yellow),
-            )));
-        }
-
         let visible_indices = self.input_panel_visible_category_row_indices_for(panel);
         // Filtered lists render flat with a breadcrumb suffix instead of
         // orphaned indentation (P2-5).
         let filtered_flat = !panel.category_filter.text().trim().is_empty();
-        if self.category_rows.is_empty() {
+        if visible_indices.is_empty() && !filtered_flat {
             lines.push(muted_line("(no categories)"));
         } else if visible_indices.is_empty() {
             lines.push(muted_line("(no matching categories)"));
@@ -521,7 +394,7 @@ impl App {
             let row = &self.category_rows[*row_index];
             let is_assigned = panel.categories.contains(&row.id);
             let is_numeric = row.value_kind == CategoryValueKind::Numeric;
-            let is_cursor = cat_focused && (i + suggestion_len) == panel.category_cursor;
+            let is_cursor = cat_focused && i == panel.category_cursor;
 
             let check = match (is_assigned, is_numeric) {
                 (true, true) => "[#] ",
@@ -588,13 +461,7 @@ impl App {
             lines.push(Line::from(spans));
         }
 
-        // The suggestions header and footer lines shift the visual cursor.
-        let visual_cursor = match suggestion_len {
-            0 => panel.category_cursor,
-            len if panel.category_cursor < len => panel.category_cursor + 1,
-            _ => panel.category_cursor + 2,
-        };
-        let cat_scroll = list_scroll_for_selected_line(list_rect, Some(visual_cursor));
+        let cat_scroll = list_scroll_for_selected_line(list_rect, Some(panel.category_cursor));
         let item_count = lines.len();
         if list_rect.width > 0 && list_rect.height > 0 {
             frame.render_widget(Paragraph::new(lines).scroll((cat_scroll, 0)), list_rect);

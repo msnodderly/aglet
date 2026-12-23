@@ -33,13 +33,14 @@
 <p class="group"><strong>Items</strong></p>
 <table><tbody>
       <tr><td><code>n</code></td><td>Add a new item to the focused section</td></tr>
-      <tr><td><code>e</code> / <code>Enter</code></td><td>Edit selected item (Enter adds when empty)</td></tr>
-      <tr><td><code>a</code></td><td>Assign categories to current item or selection</td></tr>
+      <tr><td><code>Enter</code></td><td>Open the item full screen (adds one when the section is empty)</td></tr>
+      <tr><td><code>e</code> / <code>w</code> / <code>a</code> / <code>o</code></td><td>Edit the title / date / categories / note. On a selection, <code>a</code> opens the assign picker</td></tr>
       <tr><td><code>d</code> / <code>D</code></td><td>Toggle done on selected item(s)</td></tr>
       <tr><td><code>r</code> / <code>x</code></td><td>Remove from view / delete selected item(s)</td></tr>
-      <tr><td><code>b</code> / <code>B</code></td><td>Open dependency link wizard (blocked-by/blocks)</td></tr>
+      <tr><td><code>b</code> / <code>B</code></td><td>Link: blocked by / blocks another item</td></tr>
       <tr><td><code>=</code></td><td>Classify selected item(s) now</td></tr>
-      <tr><td><code>p</code> / <code>i</code> / <code>o</code></td><td>Toggle preview sidebar / cycle preview mode</td></tr>
+      <tr><td><code>p</code> / <code>i</code></td><td>Show or hide the side pane / switch it to info</td></tr>
+      <tr><td><code>PgUp</code> / <code>PgDn</code></td><td>Scroll the side pane</td></tr>
     </tbody></table>
 <p class="group"><strong>Selection</strong></p>
 <table><tbody>
@@ -50,7 +51,7 @@
     </tbody></table>
 <p class="group"><strong>Navigation</strong></p>
 <table><tbody>
-      <tr><td><code>Up</code>/<code>k</code> <code>Down</code>/<code>j</code></td><td>Move between items; scroll preview when focused</td></tr>
+      <tr><td><code>Up</code>/<code>k</code> <code>Down</code>/<code>j</code></td><td>Move between items</td></tr>
       <tr><td><code>Left</code>/<code>h</code> <code>Right</code>/<code>l</code></td><td>Move between sections or columns</td></tr>
       <tr><td><code>Tab</code> / <code>S-Tab</code></td><td>Next / previous section (J/K jump section)</td></tr>
       <tr><td><code>[</code> / <code>]</code></td><td>Move item to previous / next section (or S-Up/S-Down)</td></tr>
@@ -101,7 +102,7 @@
   <a href="#select-multiple-items">Select multiple items</a></p>
 
 <h3 id="tui-category-manager-keys">TUI: Category Manager Keys</h3>
-<p class="lead"><strong>Purpose</strong> The category manager is a full-screen mode for working with the category hierarchy. Open it with <code>c</code> or <code>F9</code>; press <code>Esc</code> to return.</p>
+<p class="lead"><strong>Purpose</strong> The category manager is a full-screen mode for working with the category hierarchy. Open it with <code>c</code>; <code>F9</code> opens and closes it. <code>Esc</code> goes from the details pane to the tree, and from the tree back to the main view.</p>
 <p class="group"><strong>Navigation</strong></p>
 <table><tbody>
       <tr><td><code>Up</code>/<code>k</code> <code>Down</code>/<code>j</code></td><td>Move through the category tree</td></tr>
@@ -111,14 +112,15 @@
 <table><tbody>
       <tr><td><code>n</code></td><td>Create a sibling at the selected level</td></tr>
       <tr><td><code>N</code></td><td>Create a child of the selected category</td></tr>
-      <tr><td><code>e</code> / <code>F2</code></td><td>Edit the selected category name</td></tr>
+      <tr><td><code>r</code></td><td>Rename the selected category</td></tr>
+      <tr><td><code>e</code></td><td>Turn Exclusive on or off</td></tr>
       <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save category edits</td></tr>
-      <tr><td><code>Esc</code></td><td>Return to the main view</td></tr>
+      <tr><td><code>Esc</code></td><td>Save and go back one level</td></tr>
     </tbody></table>
 <p class="group"><strong>Reorder</strong></p>
 <table><tbody>
-      <tr><td><code>H</code> / <code>J</code> / <code>K</code> / <code>L</code></td><td>Reorder the selected category</td></tr>
-      <tr><td><code>&lt;&lt;</code> / <code>&gt;&gt;</code></td><td>Change the category's depth (promote / demote)</td></tr>
+      <tr><td><code>J</code> / <code>K</code></td><td>Move the category down / up among its siblings</td></tr>
+      <tr><td><code>H</code> / <code>L</code>, or <code>&lt;&lt;</code> / <code>&gt;&gt;</code></td><td>Change the category's depth (promote / demote)</td></tr>
     </tbody></table>
 <p class="lead"><strong>Details</strong> The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag or Numeric), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -170,6 +172,34 @@ Within the inline category list:
   <a href="#edit-an-item">Edit an item</a>,
   <a href="#add-a-note-to-an-item">Add a note</a>,
   <a href="#assign-a-category">Assign a category</a></p>
+
+<h3 id="tui-side-pane-keys">TUI: Side Pane and Full Screen Keys</h3>
+<p class="lead"><strong>Purpose</strong> <code>Enter</code> opens an item full screen. <code>p</code> shows it in a side pane that follows the cursor in the list. Both edit in place, one field at a time, with the same keys. With neither open, the side pane appears for the edit and then closes. Each field saves when you finish it, and <code>Ctrl-Z</code> undoes it.</p>
+<table><tbody>
+      <tr><td><code>Enter</code></td><td>Open the item full screen, then write in its note</td></tr>
+      <tr><td><code>e</code></td><td>Edit the title; <code>Enter</code> or <code>Esc</code> saves</td></tr>
+      <tr><td><code>w</code></td><td>Type a date over the old one; empty clears it. <code>Enter</code> or <code>Esc</code> saves</td></tr>
+      <tr><td><code>a</code></td><td>Type part of a category name, or press <code>Down</code> to browse; <code>Enter</code> adds it, or removes it if assigned. <code>cost 300</code> sets a number. <code>Esc</code> leaves without a change</td></tr>
+      <tr><td><code>o</code></td><td>Write in the note; <code>Esc</code> saves</td></tr>
+      <tr><td><code>i</code></td><td>Switch to info: id, times, and why the item has each category</td></tr>
+      <tr><td><code>Ctrl-G</code></td><td>Open the note, or the title being edited, in <code>$EDITOR</code></td></tr>
+      <tr><td><code>j</code> / <code>k</code></td><td>Next / previous item</td></tr>
+      <tr><td><code>Esc</code></td><td>Full screen: back to the list</td></tr>
+    </tbody></table>
+<p class="lead"><strong>Columns</strong> The side pane needs 100 columns; on a narrower terminal, or with horizontal lanes, it goes under the board. Beside the board it replaces the All Categories column. Other columns keep their width, and the ones on the right are hidden until the item column is at least 28 wide. The section title counts them (<code>+2 columns</code>). The column under the cursor always shows, and <code>p</code> hides the pane to bring them all back.</p>
+<p class="group"><strong>In any text field</strong></p>
+<table><tbody>
+      <tr><td><code>Ctrl-U</code> / <code>Ctrl-K</code></td><td>Delete to the start / end of the line</td></tr>
+      <tr><td><code>Ctrl-W</code></td><td>Delete the word before the cursor</td></tr>
+      <tr><td><code>Ctrl-A</code> / <code>Ctrl-E</code></td><td>Go to the start / end of the line</td></tr>
+      <tr><td><code>Alt-Left</code> / <code>Alt-Right</code></td><td>Move by word (or <code>Ctrl</code>)</td></tr>
+      <tr><td><code>Shift</code> + arrows</td><td>Select</td></tr>
+      <tr><td><code>Ctrl-C</code> / <code>Ctrl-X</code> / <code>Ctrl-V</code></td><td>Copy / cut / paste with the system clipboard</td></tr>
+      <tr><td><code>Ctrl-Z</code> / <code>Ctrl-Y</code></td><td>Undo / redo typing</td></tr>
+    </tbody></table>
+<p class="lead"><strong>Pasting</strong> A paste goes into the open text field as one piece and is never run as commands. In a one-line field its lines are joined with spaces. The clipboard keys use <code>wl-copy</code>, <code>xclip</code>, or <code>pbcopy</code>; over SSH, use your terminal's own paste shortcut.</p>
+<p class="seealso"><strong>See also</strong> &nbsp;
+  <a href="#edit-an-item">Edit an item</a></p>
 
 <h3 id="tui-datebook-keys">TUI: Datebook Keys</h3>
 <p class="lead"><strong>Purpose</strong> A datebook view buckets dated items into calendar ranges. These keys move the visible date window.</p>
@@ -241,10 +271,10 @@ aglet add "Pay insurance" --note "Renews annually in March"</code></pre>
   <dd>
     <ol>
       <li>Select the item.</li>
-      <li>Press <code>e</code> (or <code>Enter</code>) to open the editor.</li>
-      <li>Edit the text or Tab to the note. Toggle inline category assignments if
-          desired.</li>
-      <li>Press <code>Ctrl-S</code> to save, <code>Esc</code> to cancel.</li>
+      <li>Press <code>e</code> for the title, <code>w</code> for the date,
+          <code>a</code> for categories, or <code>o</code> for the note.</li>
+      <li>Type the change and press <code>Enter</code>, or <code>Esc</code> in the
+          note, to save it. <code>Ctrl-Z</code> undoes it.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -277,8 +307,8 @@ aglet edit &lt;ITEM&gt; --not-done        # reopen</code></pre>
   <dt>TUI steps</dt>
   <dd>
     <ol>
-      <li>Open the item with <code>e</code> (or <code>n</code> for a new item).</li>
-      <li>Press <code>Tab</code> to move from the title to the Note field.</li>
+      <li>Select the item and press <code>o</code>. (For a new item, press
+          <code>n</code>, then <code>Tab</code> to the Note field.)</li>
       <li>Type freely; the note is multi-line.</li>
       <li>Press <code>Ctrl-G</code> to edit the note in <code>$EDITOR</code> for
           longer text.</li>
@@ -528,12 +558,15 @@ aglet category create "Cost" --type numeric</code></pre>
   <dt>TUI steps</dt>
   <dd>
     <ol>
-      <li>Select the item (or several with <code>Space</code>).</li>
-      <li>Press <code>a</code> to open the inline category picker.</li>
-      <li>Press <code>Space</code> to toggle a category's assignment without
+      <li>For one item, press <code>a</code>, type part of the category name, and
+          press <code>Enter</code>.</li>
+      <li>For several, select them with <code>Space</code>, then press
+          <code>a</code> to open the assign picker. It can also put items into a
+          section of another view.</li>
+      <li>In the picker, press <code>Space</code> to toggle a category's assignment without
           closing, or <code>Enter</code> to apply the current result and close.</li>
-      <li>Press <code>/</code> to filter; from the filter box Tab, Shift-Tab, Up,
-          or Down returns focus to the narrowed list.</li>
+      <li>Type a name to filter the list; Tab, Shift-Tab, Up, or Down goes back to
+          it.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -546,8 +579,8 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
       changes. Assigning a child also displays its parent (assigning High also
       shows Priority). For exclusive parents, only one child can be assigned.</dd>
   <dt>Note</dt>
-  <dd>Use the inline checklist in the item editor to assign categories while
-      adding or editing an item.</dd>
+  <dd>The new-item form has a category checklist, to assign categories while
+      adding an item.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#unassign-a-category">Unassign a category</a>,
@@ -560,15 +593,14 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
   <dt>Purpose</dt>
   <dd>Remove a category from an item.</dd>
   <dt>TUI steps</dt>
-  <dd>Press <code>a</code> on the item, then <code>Space</code> on the assigned
-      category to toggle it off; <code>Enter</code> applies and closes.</dd>
+  <dd>Press <code>a</code> on the item. Its categories are listed first; choose one
+      with <code>Down</code> or by typing its name, and press <code>Enter</code> to
+      remove it.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet category unassign &lt;ITEM&gt; Work</code></pre></dd>
   <dt>How it works</dt>
-  <dd>Unassigning removes the explicit assignment row and reprocesses the item. If
-      the category still matches by implicit string or profile condition, a live
-      (non-sticky) assignment may reappear; sticky manual/action/accepted-suggestion
-      assignments do not.</dd>
+  <dd>Unassigning removes the explicit assignment row and reprocesses the item. The
+      category stays off that item even when the text still matches it.</dd>
   <dt>Note</dt>
   <dd>To stop a category from auto-matching entirely, turn off its implicit-string
       matching rather than repeatedly unassigning.</dd>
@@ -608,8 +640,8 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
       or effort estimate.</dd>
   <dt>TUI steps</dt>
   <dd>On a numeric column cell, press <code>Enter</code> to edit the value inline.
-      In the item editor's inline category list, an assigned numeric category
-      shows <code>- [N]</code> with an editable value field.</dd>
+      Or press <code>a</code> on the item and type the name and the number, such
+      as <code>cost 450</code>.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet category set-value &lt;ITEM&gt; Cost 450.00</code></pre></dd>
   <dt>How it works</dt>
@@ -774,7 +806,8 @@ aglet view section remove &lt;VIEW&gt; ...</code></pre>
   </dd>
   <dt>TUI steps</dt>
   <dd>Open the view editor (from the view picker), focus the SECTIONS pane, and
-      add or edit sections there.</dd>
+      add or edit sections there. A section you leave unnamed takes the name of the
+      category it includes.</dd>
   <dt>How it works</dt>
   <dd>Each section has its own include criteria. Items that match land in that
       section; section flow can be vertical (stacked) or horizontal (kanban
@@ -979,7 +1012,8 @@ aglet view rename "Old Name" "New Name"</code></pre>
   <dd>Record that one item must wait for another, or relate two items.</dd>
   <dt>TUI steps</dt>
   <dd>Press <code>b</code> or <code>B</code> on an item (or selection) to open the
-      dependency link wizard and choose the blocked-by / blocks relationship.</dd>
+      link wizard, type part of the other item's title, and press
+      <code>Enter</code>.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet link depends-on &lt;ITEM&gt; &lt;PREREQUISITE&gt;
@@ -1057,8 +1091,10 @@ aglet view show "&lt;name&gt;" --not-blocked</code></pre>
   <dd>Create dependency links interactively in the TUI.</dd>
   <dt>TUI steps</dt>
   <dd>Press <code>b</code> or <code>B</code> on an item or a multi-item selection
-      to open the wizard, then pick the other item and the relationship direction
-      (blocked-by or blocks).</dd>
+      to open the wizard. Type part of the other item's title and press
+      <code>Enter</code> to link it. <code>b</code> means blocked by,
+      <code>B</code> means blocks; <code>Tab</code> goes to the relationship to
+      choose another.</dd>
   <dt>How it works</dt>
   <dd>The wizard writes the same depends-on / blocks links as the CLI. With a
       selection, it can link several items at once.</dd>

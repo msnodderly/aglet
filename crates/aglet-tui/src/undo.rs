@@ -47,12 +47,12 @@ impl UndoState {
     }
 }
 
-/// Everything one save of the item editor can change on an item.
+/// Everything one edit can change on an item.
 #[derive(Clone, Debug)]
 pub(crate) struct ItemSnapshot {
-    item: Item,
+    pub(crate) item: Item,
     vetoes: HashSet<CategoryId>,
-    /// Status of the suggestions the editor offered for review.
+    /// Status of the suggestions the edit decided.
     suggestions: Vec<(Uuid, SuggestionStatus)>,
 }
 
@@ -73,6 +73,20 @@ impl ItemSnapshot {
             vetoes: store.get_vetoes_for_item(item_id)?,
             suggestions,
         })
+    }
+
+    /// Whether undoing from `after` to `self` would change anything.
+    fn differs_from(&self, after: &Self) -> bool {
+        let (old, new) = (&self.item, &after.item);
+        old.text != new.text
+            || old.note != new.note
+            || old.when_date != new.when_date
+            || old.is_done != new.is_done
+            || old.done_date != new.done_date
+            || old.recurrence_rule != new.recurrence_rule
+            || old.assignments != new.assignments
+            || self.vetoes != after.vetoes
+            || self.suggestions != after.suggestions
     }
 }
 
@@ -161,6 +175,28 @@ impl App {
         self.undo.push(entry);
     }
 
+    /// Runs `change`, which edits `item_id` and may decide `suggestion_ids`, in
+    /// one transaction and records it as one undo step. An error rolls it back
+    /// and records nothing.
+    pub(crate) fn edit_item_undoably<T>(
+        &mut self,
+        aglet: &Aglet<'_>,
+        item_id: ItemId,
+        suggestion_ids: &[Uuid],
+        change: impl FnOnce() -> TuiResult<T>,
+    ) -> TuiResult<T> {
+        let before = ItemSnapshot::capture(aglet.store(), item_id, suggestion_ids)?;
+        let value = aglet.transaction(change)?;
+        let after = ItemSnapshot::capture(aglet.store(), item_id, suggestion_ids)?;
+        if before.differs_from(&after) {
+            self.push_undo(UndoEntry::ItemEdited {
+                before: Box::new(before),
+                after: Box::new(after),
+            });
+        }
+        Ok(value)
+    }
+
     /// Puts back what an edit changed, and only that: anything changed since
     /// by another process (a CLI `claim`, background classification) stays.
     /// Rows are restored as they were, provenance included, so category rules
@@ -231,7 +267,7 @@ impl App {
     /// Apply an undo/redo entry, returning the inverse entry that can reverse it.
     fn apply_entry(&mut self, entry: UndoEntry, aglet: &Aglet<'_>) -> TuiResult<UndoEntry> {
         let reference_date = jiff::Zoned::now().date();
-        // The item to select once the entry is applied (before the refresh).
+        // The item to select afterwards; undo can move it to another section.
         let mut select = None;
         let inverse = match entry {
             UndoEntry::ItemCreated { item_id } => {
@@ -348,10 +384,10 @@ impl App {
                 UndoEntry::BatchDone { item_ids }
             }
         };
+        self.refresh(aglet.store())?;
         if let Some(item_id) = select {
             self.set_item_selection_by_id(item_id);
         }
-        self.refresh(aglet.store())?;
         Ok(inverse)
     }
 

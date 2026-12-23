@@ -117,6 +117,25 @@ impl App {
         self.set_view_edit_dirty();
     }
 
+    /// A section still called "New section" takes the name of the category
+    /// its filter includes.
+    fn name_untitled_section_after(&mut self, section_index: usize, id: CategoryId) {
+        let Some(name) = self.category_name(id).map(str::to_string) else {
+            return;
+        };
+        if let Some(section) = self
+            .view_edit_state
+            .as_mut()
+            .and_then(|state| state.draft.sections.get_mut(section_index))
+        {
+            if section.title == Self::DEFAULT_VIEW_EDIT_SECTION_TITLE
+                && section.criteria.and_category_ids().any(|and| and == id)
+            {
+                section.title = name;
+            }
+        }
+    }
+
     pub(crate) fn handle_view_edit_overlay_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
         let code = key.code;
         let Some(state) = &self.view_edit_state else {
@@ -178,6 +197,9 @@ impl App {
                                     None => query.remove_criterion(id),
                                 }
                             });
+                            if target == CategoryEditTarget::SectionCriteria {
+                                self.name_untitled_section_after(section_index, id);
+                            }
                         }
                     }
                     KeyCode::Char(' ') | KeyCode::Enter => {

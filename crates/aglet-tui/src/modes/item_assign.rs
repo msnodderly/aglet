@@ -1,3 +1,4 @@
+use crate::modes::confirm_delete::{batch_status, plural};
 use crate::*;
 
 /// Side-effect-free resolution of Enter in the assign-category input.
@@ -136,7 +137,15 @@ impl App {
                 category_id,
                 Some("manual:tui.assign".to_string()),
             ) {
-                Ok(_) => assigned += 1,
+                Ok(_) => {
+                    assigned += 1;
+                    if action_item_ids.len() == 1 {
+                        self.push_undo(UndoEntry::CategoryAssigned {
+                            item_id: *action_item_id,
+                            category_id,
+                        });
+                    }
+                }
                 Err(err) => {
                     failed += 1;
                     first_error.get_or_insert_with(|| err.to_string());
@@ -155,18 +164,19 @@ impl App {
         self.clear_input();
         self.status = if action_item_ids.len() > 1 {
             let verb = if created_new_category {
-                "Created and applied"
+                "Created and added"
             } else {
-                "Applied"
+                "Added"
             };
-            let mut summary = format!(
-                "{verb} category {category_name} to {} items (assigned={assigned}, already={already_had}, failed={failed})",
-                action_item_ids.len(),
-            );
-            if let Some(err) = first_error {
-                summary.push_str(&format!(" first_error={err}"));
-            }
-            summary
+            batch_status(
+                format!(
+                    "{verb} {category_name} to {assigned} item{}",
+                    plural(assigned)
+                ),
+                already_had,
+                failed,
+                first_error,
+            )
         } else if failed > 0 {
             let err = first_error.unwrap_or_else(|| "unknown error".to_string());
             if created_new_category {
@@ -183,43 +193,6 @@ impl App {
         };
 
         Ok(false)
-    }
-
-    pub(crate) fn open_item_assign_from_edit_panel(&mut self, aglet: &Aglet<'_>) {
-        let failure = match &self.input_panel {
-            None => Some("Assign failed: no edit panel"),
-            Some(panel) if panel.kind != input_panel::InputPanelKind::EditItem => {
-                Some("Assign failed: edit panel not active")
-            }
-            Some(panel) if panel.item_id.is_none() => Some("Assign failed: no selected item"),
-            Some(_) if self.item_assign_visible_category_row_indices().is_empty() => {
-                Some("No categories available")
-            }
-            Some(_) => None,
-        };
-        if let Some(status) = failure {
-            self.status = status.to_string();
-            return;
-        }
-        let panel = self.input_panel.take().expect("edit panel checked above");
-        let item_id = panel.item_id.expect("item id checked above");
-
-        self.item_assign_return_panel = Some(panel);
-        self.set_item_selection_by_id(item_id);
-        self.mode = Mode::ItemAssignPicker;
-        self.item_assign_anchor_item_id = Some(item_id);
-        self.item_assign_target_item_ids = vec![item_id];
-        self.item_assign_dirty = false;
-        self.clamp_item_assign_category_index();
-        self.item_assign_pane = ItemAssignPane::Categories;
-        self.view_assign_rows = build_view_assign_rows(&self.views);
-        self.item_assign_view_row_index = 0;
-        self.item_assign_preview = AssignmentPreview::default();
-        self.compute_assignment_preview(aglet);
-        self.clear_input();
-        self.status =
-            "Edit item categories: type to filter/create, Space apply, n or / type category, Enter resolve/back, Esc back"
-                .to_string();
     }
 
     /// Reload the vetoed-category set for the assign picker's target item
@@ -445,6 +418,20 @@ impl App {
                 }
             }
             KeyCode::Enter => self.apply_and_close_item_assign(aglet)?,
+            // Any letter that is not a command above starts typing a name.
+            KeyCode::Char(c)
+                if !in_views
+                    && c.is_alphanumeric()
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.mode = Mode::ItemAssignInput;
+                self.status =
+                    "Type a category name: Enter assigns or creates it, \u{2193} to the list"
+                        .to_string();
+                return self.handle_item_assign_category_input_key(key, aglet);
+            }
             _ => {}
         }
 
@@ -600,7 +587,8 @@ impl App {
         self.clamp_item_assign_category_index();
         self.compute_assignment_preview(aglet);
         self.status = if self.input.trimmed().is_empty() {
-            "Item categories: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel".to_string()
+            "Item categories: j/k select, Space apply, type a name, Enter apply+close, Esc cancel"
+                .to_string()
         } else {
             "Filtered categories: j/k select, Space apply, / edit filter, Enter apply+close, Esc cancel"
                 .to_string()

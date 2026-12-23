@@ -269,8 +269,13 @@ impl App {
             self.status = format!("View save failed: {err}");
             return Ok(true);
         }
+        // The first refresh loads the saved view, the second shows it.
         self.refresh(aglet.store())?;
         self.set_view_selection_by_name(view_name);
+        self.refresh(aglet.store())?;
+        if is_new_view {
+            self.select_first_or_today_slot();
+        }
         self.reset_section_filters();
         self.view_edit_state = None;
         if is_new_view {

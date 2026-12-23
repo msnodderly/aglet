@@ -436,7 +436,9 @@ impl App {
         let (item_id, item_label) = (state.item_id, state.item_label.clone());
         let current = self.current_column_assigned_child_ids();
         let origin = "manual:tui.direct_edit.multi";
-        write_child_diff(aglet, item_id, &current, &desired, origin)?;
+        self.edit_item_undoably(aglet, item_id, &[], || {
+            write_child_diff(aglet, item_id, &current, &desired, origin)
+        })?;
         self.mode = Mode::Normal;
         self.clear_input();
         self.clear_category_direct_edit_session();

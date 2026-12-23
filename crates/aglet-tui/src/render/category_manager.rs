@@ -63,14 +63,22 @@ fn details_layout(inner: Rect, is_numeric: bool, flags_height: u16) -> Rc<[Rect]
         ])
         .split(inner)
     } else {
+        // On a short terminal the other boxes shrink so every flag shows. The
+        // parent line goes too; the tree already shows it.
+        let roomy = CATEGORY_DETAILS_INFO_HEIGHT + flags_height + 21;
+        let (info, also_match, list, note, hint) = if inner.height >= roomy {
+            (CATEGORY_DETAILS_INFO_HEIGHT, 6, 4, 5, 2)
+        } else {
+            (2, 3, 3, 3, 1)
+        };
         Layout::vertical([
-            Constraint::Length(CATEGORY_DETAILS_INFO_HEIGHT),
+            Constraint::Length(info),
             Constraint::Length(flags_height),
-            Constraint::Length(6),
-            Constraint::Length(4),
-            Constraint::Length(4),
-            Constraint::Min(5),
-            Constraint::Length(2),
+            Constraint::Length(also_match),
+            Constraint::Length(list),
+            Constraint::Length(list),
+            Constraint::Min(note),
+            Constraint::Length(hint),
         ])
         .split(inner)
     }
@@ -1032,11 +1040,22 @@ impl App {
         } else {
             "Flags"
         };
+        // Keep the focused flag in view when the box is too short for all.
+        let focused_flag = match details_focus {
+            Field::AutoMatch | Field::DecimalPlaces => 1,
+            Field::SemanticMatch | Field::CurrencySymbol => 2,
+            Field::MatchCategoryName | Field::ThousandsSeparator => 3,
+            Field::Actionable => 4,
+            _ => 0,
+        };
+        let scroll = (focused_flag + 1u16).saturating_sub(chunks[1].height.saturating_sub(2));
         frame.render_widget(
-            Paragraph::new(flag_lines).block(titled_block(
-                focus_title(flags_title, flags_focused),
-                section_border(flags_focused),
-            )),
+            Paragraph::new(flag_lines)
+                .scroll((if flags_focused { scroll } else { 0 }, 0))
+                .block(titled_block(
+                    focus_title(flags_title, flags_focused),
+                    section_border(flags_focused),
+                )),
             chunks[1],
         );
 
@@ -1123,37 +1142,29 @@ impl App {
         );
 
         let details_hint = if !details_active {
-            "Enter/Tab moves focus into Details; selected category metadata is shown here."
+            "Enter or Tab: change these"
         } else if reserved {
-            "Reserved categories are built-in and read-only here."
+            "Built in; cannot be changed"
         } else if self.category_manager_details_note_editing() {
-            "Type to edit  Esc:stop editing  Tab:leave (warn if unsaved)"
+            "Esc:save"
         } else if self.category_manager_details_also_match_editing() {
-            "Type terms line-by-line  Enter:new line  Esc:stop editing  Tab:leave"
+            "One term per line  Esc:save"
         } else {
             match details_focus {
-                Field::Exclusive => {
-                    "If enabled, only one child can be assigned to an item at a time"
-                }
-                Field::AutoMatch => "Enable fallback text matching for this category",
-                Field::SemanticMatch => "Enable LLM-backed category suggestions for this category",
-                Field::MatchCategoryName => {
-                    "Include the literal category name alongside also-match terms"
-                }
-                Field::Actionable => "Items need an actionable category to be marked done",
-                Field::AlsoMatch => {
-                    "Enter/Space: edit also-match terms  One term or phrase per line"
-                }
-                Field::Integer => {
-                    "Enter/Space: toggle Integer mode (on sets 0dp, off restores 2dp)"
-                }
-                Field::DecimalPlaces if integer_mode => "Disabled while Integer mode is enabled",
-                Field::DecimalPlaces => "Enter: edit decimal places  Esc: cancel edit",
-                Field::CurrencySymbol => "Enter: edit currency symbol  Empty value clears symbol",
-                Field::ThousandsSeparator => "Enter/Space: toggle thousands separator",
-                Field::Conditions => "Profile conditions auto-assign items  Enter: details",
-                Field::Actions => "Actions fire on assignment  Enter: details",
-                Field::Note => "j/k: focus field  Enter/Space: toggle/edit",
+                Field::Exclusive => "On: an item can have only one child",
+                Field::AutoMatch => "Assign when the text names the category",
+                Field::SemanticMatch => "Let the language model suggest it",
+                Field::MatchCategoryName => "Match the name as well as the terms below",
+                Field::Actionable => "Items need one of these to be marked done",
+                Field::AlsoMatch => "Enter: other words that assign it",
+                Field::Integer => "Space: whole numbers only",
+                Field::DecimalPlaces if integer_mode => "Off while Integer is on",
+                Field::DecimalPlaces => "Enter: set decimal places",
+                Field::CurrencySymbol => "Enter: set the symbol; empty clears it",
+                Field::ThousandsSeparator => "Space: 1,000 or 1000",
+                Field::Conditions => "Enter: rules that assign it",
+                Field::Actions => "Enter: what happens when it is assigned",
+                Field::Note => "Enter: write the note",
             }
         };
         frame.render_widget(

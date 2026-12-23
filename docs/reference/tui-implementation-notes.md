@@ -1,6 +1,6 @@
 ---
 title: TUI Implementation Notes
-updated: 2026-12-04
+updated: 2026-12-23
 ---
 
 # TUI Implementation Notes
@@ -52,6 +52,29 @@ this file as a routing checklist when changing the named area.
 - Add-item destination/context text belongs in the fixed help/status row, not on
   the same line as `Text>`.
 
+## Item Pane
+
+- `modes/item_pane.rs` handles one item, in the side pane (`p`, remembered as
+  `tui.show_side_pane`) or full screen (`Enter`), and `render/item_pane.rs`
+  draws both. Adding an item uses `InputPanel`.
+- Esc saves a field, except the category search. A title or date that is not
+  valid is dropped, so Esc always leaves.
+- Every field goes through `save_pane_change`: one transaction, one
+  `UndoEntry::ItemEdited`. Only title and note changes queue background
+  classification.
+- `Mode::ItemPane` holds its own item id, because a save can move the item out
+  of the current view.
+- `split_main_area` decides where the pane goes. `draw()` uses the same split
+  to scroll the board, so change both through it.
+
+## Text Fields And Paste
+
+- `TextBuffer::handle_key_event` holds the editing keys for every text field.
+- `input/paste.rs` routes bracketed paste. A new mode with a text field must be
+  added to `key_driven_text_field`, or a paste there is refused.
+- `clipboard.rs` runs the platform's clipboard command. Tests use an in-memory
+  one.
+
 ## Category Manager
 
 - In the rewritten category manager (`c` / `F9`), Details pane `j/k` navigate
@@ -74,16 +97,13 @@ this file as a routing checklist when changing the named area.
 - Marking an item done while it blocks others uses `Mode::DoneBlocksConfirm`
   with a `DoneBlocksConfirmState`; confirm UI copy and footer hints must cover
   both delete and done-blocker flows.
-- Normal-mode preview `Info` includes metadata, links, and assignment
-  provenance. Clamp preview scroll against the full rendered line count, not
-  only assignment rows.
-- `Enter` in Normal mode edits the selected item, but opens Add Item when the
-  current slot has no selected item.
+- `Enter` in Normal mode opens the selected item full screen, but opens Add
+  Item when the current slot has no selected item.
 - Global search `g/` temporarily switches to `All Items`, preserves the return
   view context, and uses `Esc` to return.
-- `p:preview` should remain discoverable in normal footer variants.
-- Edit Item inspector is popup-only; the main edit panel keeps note editing and
-  inline categories.
+- `p:pane` should remain discoverable in normal footer variants.
+- Ctrl with a letter that is not bound does nothing, so a text-editing habit
+  (`Ctrl-D`, `Ctrl-X`) does not run the plain key's command.
 
 ## Link Wizard And Sections
 

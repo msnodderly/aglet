@@ -11,7 +11,7 @@ fn item_assign_input_renders_inside_popup_not_footer() {
         .create_item(&Item::new("Ride".to_string()))
         .expect("create item");
     let mut h = Harness::with_store(store);
-    h.size(110, 30).keys("a / moto");
+    h.size(110, 30).keys("<Space> a / moto");
     assert_eq!(
         h.app.mode,
         Mode::ItemAssignInput,
@@ -47,4 +47,21 @@ fn item_assign_input_renders_inside_popup_not_footer() {
             && cursor.1 < popup_area.y + popup_area.height,
         "cursor {cursor:?} should sit inside the popup {popup_area:?}"
     );
+}
+
+/// The picker for several items: typing a name finds it, without a key first.
+#[test]
+fn typing_in_the_batch_picker_finds_a_category() {
+    let mut f = super::item_edit::fixture();
+    let other = Item::new("Rent a ladder".to_string());
+    f.h.store.create_item(&other).expect("create item");
+    f.h.refresh();
+    f.h.keys("<Space> j <Space> a")
+        .type_text("Normal")
+        .keys("<Enter> <Enter>");
+    assert_eq!(f.h.app.mode, Mode::Normal, "{}", f.h.app.status);
+    for id in [f.item().id, other.id] {
+        let item = f.h.store.get_item(id).expect("item");
+        assert!(item.assignments.contains_key(&f.normal), "{}", item.text);
+    }
 }

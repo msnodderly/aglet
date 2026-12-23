@@ -2,10 +2,11 @@ use super::*;
 
 impl App {
     pub(crate) fn render_global_settings(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        self.render_board_columns(frame, area);
+        self.render_board_columns(frame, area, false);
 
-        let popup_area = centered_rect(62, 55, area);
-        frame.render_widget(Clear, popup_area);
+        // Tall enough for every row: two borders each, intro, and hint.
+        let height = self.global_settings_visible_rows().len() as u16 + 7;
+        let popup_area = overlay(frame, area, area.width * 62 / 100, height.min(area.height));
         let block = titled_block(" Global Settings ", CATEGORY_MANAGER_PANE_FOCUS);
         let [intro_area, list_area, hint_area] = Layout::vertical([
             Constraint::Length(2),
@@ -94,14 +95,13 @@ impl App {
             OpenRouterTimeout => ("  Timeout", format!("{}s", config.openrouter.timeout_secs)),
             OpenAiModel => ("  Model", config.openai.model.clone()),
             OpenAiTimeout => ("  Timeout", format!("{}s", config.openai.timeout_secs)),
-            // The workflow labels are one column wider than the rest.
             WorkflowReady => {
                 let name = self.category_name_or_unset(self.workflow_config.ready_category_id);
-                ("Ready category       ", name.to_string())
+                ("Ready category", name.to_string())
             }
             WorkflowClaim => {
                 let name = self.category_name_or_unset(self.workflow_config.claim_category_id);
-                ("Claim category       ", name.to_string())
+                ("Claim category", name.to_string())
             }
         };
         format!("{label:<20}{value}")

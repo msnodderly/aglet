@@ -5,6 +5,8 @@ mod confirm_delete;
 mod help_panel;
 mod item_assign;
 mod item_edit;
+mod item_pane;
+mod text_input;
 mod view_picker;
 
 use std::collections::{HashMap, HashSet};
@@ -20,8 +22,8 @@ use super::{
     CategoryDirectEditFocus, CategoryDirectEditRow, CategoryDirectEditState, CategoryInlineAction,
     CategoryListRow, CategoryManagerDetailsFocus, CategoryManagerFocus, DateConditionDraftKind,
     DateConditionField, GlobalSettingsRow, ItemAssignPane, Mode, NameInputContext,
-    OllamaModelPickerState, SearchMode, SectionBorderMode, SortDirection, SuggestionDecision,
-    ViewAssignRow, ViewEditPaneFocus, ViewEditRegion, WorkflowRolePickerOrigin,
+    OllamaModelPickerState, SearchMode, SectionBorderMode, SortDirection, ViewAssignRow,
+    ViewEditPaneFocus, ViewEditRegion, WorkflowRolePickerOrigin,
 };
 use crate::modes::confirm_delete::DeleteTarget;
 use aglet_core::aglet::{Aglet, SaveOptions};
@@ -1848,7 +1850,7 @@ fn normal_mode_plus_opens_add_column_picker_to_right_of_current_column() {
 }
 
 #[test]
-fn board_item_column_enter_still_opens_item_editor() {
+fn board_item_column_enter_opens_the_item() {
     let store = Store::open_memory().expect("memory store");
     let classifier = SubstringClassifier;
     let aglet = Aglet::new(&store, &classifier);
@@ -1885,7 +1887,7 @@ fn board_item_column_enter_still_opens_item_editor() {
 
     app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("enter");
-    assert_eq!(app.mode, Mode::InputPanel);
+    assert!(app.item_open_full_screen());
 }
 
 #[test]
@@ -2824,13 +2826,6 @@ fn link_wizard_target_filter_clamps_selection_and_selects_match() {
     assert_eq!(app.mode, Mode::LinkWizard);
     assert_eq!(
         app.link_wizard_state().expect("wizard state").focus,
-        super::LinkWizardFocus::ScopeAction
-    );
-
-    app.handle_key(KeyCode::Char('/').into(), &aglet)
-        .expect("focus target filter");
-    assert_eq!(
-        app.link_wizard_state().expect("wizard state").focus,
         super::LinkWizardFocus::Target
     );
 
@@ -2885,8 +2880,6 @@ fn link_wizard_target_filter_uses_fuzzy_mode_for_item_titles() {
     app.set_item_selection_by_id(anchor.id);
     app.handle_key(KeyCode::Char('b').into(), &aglet)
         .expect("open link wizard");
-    app.handle_key(KeyCode::Char('/').into(), &aglet)
-        .expect("focus target filter");
     for ch in "ftb".chars() {
         app.handle_key(KeyCode::Char(ch).into(), &aglet)
             .expect("type fuzzy filter");
@@ -2951,10 +2944,6 @@ fn batch_link_wizard_applies_relation_to_all_selected_sources() {
     app.handle_key(KeyCode::Char('b').into(), &aglet)
         .expect("open batch link wizard");
     app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus target");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus confirm");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("apply batch link");
 
     assert_eq!(app.mode, Mode::Normal);
@@ -2968,7 +2957,7 @@ fn batch_link_wizard_applies_relation_to_all_selected_sources() {
         .expect("source B prereqs")
         .contains(&target.id));
     assert!(
-        app.status.contains("2 selected items blocked by"),
+        app.status.contains("Linked 2 items: blocked by"),
         "status should summarize batch link result: {}",
         app.status
     );
@@ -2999,16 +2988,12 @@ fn batch_link_wizard_reports_created_and_skipped_counts() {
     app.handle_key(KeyCode::Char('b').into(), &aglet)
         .expect("open batch link wizard");
     app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus target");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus confirm");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("apply batch link");
 
     assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status.contains("created=1, skipped=1, failed=0"),
+        app.status.contains("Linked 1 item"),
         "status should report batch link counts: {}",
         app.status
     );
@@ -3039,10 +3024,6 @@ fn batch_link_wizard_partial_failure_preserves_remaining_selection() {
         .delete_item(source_b.id, "test")
         .expect("delete second source");
     app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus target");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus confirm");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("apply batch link");
 
     assert_eq!(app.mode, Mode::Normal);
@@ -3053,7 +3034,7 @@ fn batch_link_wizard_partial_failure_preserves_remaining_selection() {
         .expect("source A prereqs")
         .contains(&target.id));
     assert!(
-        app.status.contains("created=1, skipped=0, failed=1"),
+        app.status.contains(". 1 failed: "),
         "status should report partial failure counts: {}",
         app.status
     );
@@ -3109,8 +3090,6 @@ fn link_wizard_excludes_closed_targets_and_restores_after_reopen() {
         "Complete targets should be excluded"
     );
 
-    app.handle_key(KeyCode::Char('/').into(), &aglet)
-        .expect("focus target filter");
     for ch in "target".chars() {
         app.handle_key(KeyCode::Char(ch).into(), &aglet)
             .expect("type target filter");
@@ -3138,8 +3117,6 @@ fn link_wizard_excludes_closed_targets_and_restores_after_reopen() {
     assert!(reopened_matches.contains(&complete_target.id));
     assert!(!reopened_matches.contains(&anchor.id));
 
-    app.handle_key(KeyCode::Char('/').into(), &aglet)
-        .expect("focus target filter after reopen");
     for ch in "target".chars() {
         app.handle_key(KeyCode::Char(ch).into(), &aglet)
             .expect("type target filter after reopen");
@@ -3171,8 +3148,6 @@ fn link_wizard_target_navigation_does_not_wrap() {
 
     app.handle_key(KeyCode::Char('b').into(), &aglet)
         .expect("open link wizard");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("focus target list");
     assert_eq!(
         app.link_wizard_state().expect("wizard state").focus,
         super::LinkWizardFocus::Target
@@ -3254,8 +3229,6 @@ fn link_wizard_render_keeps_selected_target_visible_when_scrolled() {
 
     app.handle_key(KeyCode::Char('b').into(), &aglet)
         .expect("open link wizard");
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("move to target focus");
     assert_eq!(
         app.link_wizard_state().expect("wizard state").focus,
         super::LinkWizardFocus::Target
@@ -3642,6 +3615,11 @@ fn add_capture_status_message_includes_parsed_datetime_when_present() {
 #[test]
 fn add_capture_status_message_defaults_when_no_datetime() {
     assert_eq!(add_capture_status_message(None, "", &[]), "Item added");
+    let when = Date::new(2026, 2, 24).expect("valid date").at(0, 0, 0, 0);
+    assert_eq!(
+        add_capture_status_message(Some(when), "", &[]),
+        "Item added | When 2026-02-24, from the text"
+    );
 }
 
 #[test]
@@ -4296,16 +4274,9 @@ fn item_assign_popup_cursor_tracks_edit_cursor_not_just_input_end() {
 #[test]
 fn input_panel_cursor_position_uses_popup_area() {
     let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::EditItem);
-    let panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "abcd".to_string(),
-        String::new(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("abcd".to_string());
     let app = App {
         mode: Mode::InputPanel,
         input_panel: Some(panel),
@@ -4340,16 +4311,10 @@ fn input_panel_cursor_position_uses_popup_area() {
 #[test]
 fn input_panel_cursor_position_is_set_for_note_focus() {
     let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::EditItem);
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "Title".to_string(),
-        "line one\nline two".to_string(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("Title".to_string());
+    panel.note.set("line one\nline two".to_string());
     panel.focus = input_panel::InputPanelFocus::Note;
     panel.note = text_buffer::TextBuffer::with_cursor("line one\nline two".to_string(), 10);
     let app = App {
@@ -4370,18 +4335,12 @@ fn input_panel_cursor_position_is_set_for_note_focus() {
 }
 
 #[test]
-fn input_panel_cursor_position_stays_hidden_for_edit_item_actions_focus() {
+fn input_panel_cursor_position_stays_hidden_without_a_category_row() {
     let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::EditItem);
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "Title".to_string(),
-        "line one\nline two".to_string(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("Title".to_string());
+    panel.note.set("line one\nline two".to_string());
     panel.focus = input_panel::InputPanelFocus::Categories;
     let app = App {
         mode: Mode::InputPanel,
@@ -4400,16 +4359,10 @@ fn input_panel_cursor_position_stays_hidden_for_edit_item_actions_focus() {
 #[test]
 fn input_panel_cursor_position_is_set_for_when_focus() {
     let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::EditItem);
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "Title".to_string(),
-        String::new(),
-        "tomorrow".to_string(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("Title".to_string());
+    panel.when_buffer.set("tomorrow".to_string());
     panel.focus = input_panel::InputPanelFocus::When;
     panel.when_buffer = text_buffer::TextBuffer::with_cursor("tomorrow".to_string(), 3);
     let app = App {
@@ -4558,237 +4511,6 @@ fn category_manager_condition_cursor_position_tracks_date_value_input() {
 }
 
 #[test]
-fn input_panel_edit_tab_switches_to_note_and_saves() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-item-edit-note-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut item = Item::new("demo item".to_string());
-    item.note = Some("old".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.set_item_selection_by_id(item.id);
-
-    // 'e' opens InputPanel(EditItem)
-    app.handle_normal_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open item edit");
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Text
-    );
-
-    // Tab moves focus to When, then Note
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("switch to when");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::When
-    );
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("switch to note");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Note
-    );
-
-    // Type in note field (appends to existing "old")
-    for c in " updated".chars() {
-        app.handle_input_panel_key(KeyCode::Char(c).into(), &aglet)
-            .expect("type note");
-    }
-    // Tab -> Categories, then S to save
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("focus categories");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories
-    );
-    // Capital S saves from Categories focus
-    app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
-        .expect("save item edit");
-    assert_eq!(app.mode, Mode::Normal);
-
-    let saved = store.get_item(item.id).expect("load item");
-    assert_eq!(saved.note.as_deref(), Some("old updated"));
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn edit_panel_prechecks_derived_assignments() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-edit-derived-checks-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut status = Category::new("Status".to_string());
-    status.is_exclusive = true;
-    let mut in_progress = Category::new("In Progress".to_string());
-    in_progress.parent = Some(status.id);
-    store.create_category(&status).expect("create Status");
-    store
-        .create_category(&in_progress)
-        .expect("create In Progress");
-
-    let item = Item::new("derived assignment item".to_string());
-    store.create_item(&item).expect("create item");
-    let now = jiff::Timestamp::now();
-    store
-        .assign_item(
-            item.id,
-            in_progress.id,
-            &Assignment {
-                assigned_at: now,
-                sticky: false,
-                origin: Some("cat:In Progress".to_string()),
-                explanation: AssignmentExplanation::Legacy {
-                    source: AssignmentSource::AutoMatch,
-                },
-                numeric_value: None,
-            },
-        )
-        .expect("assign child as AutoMatch");
-    store
-        .assign_item(
-            item.id,
-            status.id,
-            &Assignment {
-                assigned_at: now,
-                sticky: false,
-                origin: Some("subsumption:Status".to_string()),
-                explanation: AssignmentExplanation::Legacy {
-                    source: AssignmentSource::Subsumption,
-                },
-                numeric_value: None,
-            },
-        )
-        .expect("assign parent as Subsumption");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.set_item_selection_by_id(item.id);
-
-    app.handle_normal_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open item edit");
-    assert_eq!(app.mode, Mode::InputPanel);
-    let panel = app.input_panel.as_ref().expect("edit panel open");
-    assert!(
-        panel.categories.contains(&in_progress.id),
-        "autogenerated child assignment should render checked"
-    );
-    assert!(
-        panel.categories.contains(&status.id),
-        "derived parent assignment should render checked"
-    );
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn item_edit_note_placeholder_remains_generic() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let item = Item::new("placeholder demo item".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.set_item_selection_by_id(item.id);
-    app.handle_normal_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open item edit");
-
-    let backend = TestBackend::new(220, 40);
-    let mut terminal = Terminal::new(backend).expect("terminal");
-    terminal.draw(|frame| app.draw(frame)).expect("render");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-
-    assert!(
-        rendered.contains("Notes, context, links, ideas, next actions..."),
-        "item edit note placeholder should remain generic: {rendered}"
-    );
-    assert!(
-        !rendered.contains("Describe the purpose of this category"),
-        "item edit should not show the category-specific note placeholder: {rendered}"
-    );
-}
-
-#[test]
-fn input_panel_edit_enter_in_note_inserts_newline() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-item-edit-multiline-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut item = Item::new("demo item".to_string());
-    item.note = Some("line1".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.set_item_selection_by_id(item.id);
-
-    // Enter opens InputPanel(EditItem)
-    app.handle_normal_key(KeyCode::Enter.into(), &aglet)
-        .expect("enter opens edit");
-    assert_eq!(app.mode, Mode::InputPanel);
-
-    // Tab to When, then to Note field
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("focus when");
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("focus note");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Note
-    );
-
-    // Enter in Note inserts newline
-    app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-        .expect("enter adds newline");
-    for c in "line2".chars() {
-        app.handle_input_panel_key(KeyCode::Char(c).into(), &aglet)
-            .expect("type note line2");
-    }
-    // Tab to Categories (non-text focus) so S can save
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("focus categories");
-    // Capital S saves from non-text focus
-    app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
-        .expect("save");
-    assert_eq!(app.mode, Mode::Normal);
-
-    let saved = store.get_item(item.id).expect("load item");
-    assert_eq!(saved.note.as_deref(), Some("line1\nline2"));
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
 fn enter_on_empty_slot_opens_add_item_panel() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -4809,7 +4531,6 @@ fn enter_on_empty_slot_opens_add_item_panel() {
     assert_eq!(app.mode, Mode::InputPanel);
     let panel = app.input_panel.as_ref().expect("input panel opens");
     assert_eq!(panel.kind, input_panel::InputPanelKind::AddItem);
-    assert_eq!(panel.item_id, None);
     assert_eq!(panel.focus, input_panel::InputPanelFocus::Text);
     assert!(
         app.status.starts_with("Add item:"),
@@ -4993,86 +4714,6 @@ fn add_item_panel_shows_when_parse_error_preview() {
     assert!(
         lines.iter().any(|line| line.contains("Could not parse")),
         "panel should show a parse error preview for unparseable input: {lines:?}"
-    );
-}
-
-#[test]
-fn save_input_panel_edit_status_reports_when_interpretation() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-    let item = Item::new("Demo".to_string());
-    let reference = jiff::Zoned::now().date();
-    aglet
-        .create_item_with(&item, SaveOptions::on(reference).without_semantic())
-        .expect("create");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Demo".to_string(),
-        String::new(),
-        String::new(),
-        HashSet::new(),
-        HashMap::new(),
-        HashMap::new(),
-    );
-    panel.when_buffer.set("2026-06-12 00:00X".to_string());
-    app.input_panel = Some(panel);
-    app.mode = Mode::InputPanel;
-
-    app.save_input_panel_edit(&aglet).expect("save edit");
-    assert!(
-        app.status.contains("When saved as 2026-06-12"),
-        "status should echo the normalized When value: {}",
-        app.status
-    );
-    assert!(
-        app.status.contains("interpreted from"),
-        "status should note the interpretation of the raw input: {}",
-        app.status
-    );
-}
-
-#[test]
-fn save_input_panel_edit_status_reports_when_cleared() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-    let item = Item::new("Demo".to_string());
-    let reference = jiff::Zoned::now().date();
-    aglet
-        .create_item_with(&item, SaveOptions::on(reference).without_semantic())
-        .expect("create");
-    aglet
-        .set_item_when_date(
-            item.id,
-            Some(Date::new(2026, 6, 12).expect("date").at(0, 0, 0, 0)),
-            None,
-        )
-        .expect("set when");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Demo".to_string(),
-        String::new(),
-        "2026-06-12 00:00".to_string(),
-        HashSet::new(),
-        HashMap::new(),
-        HashMap::new(),
-    );
-    panel.when_buffer.set(String::new());
-    app.input_panel = Some(panel);
-    app.mode = Mode::InputPanel;
-
-    app.save_input_panel_edit(&aglet).expect("save edit");
-    assert!(
-        app.status.contains("When cleared"),
-        "status should report the cleared When date: {}",
-        app.status
     );
 }
 
@@ -5268,8 +4909,7 @@ fn assign_picker_pending_add_names_displaced_exclusive_sibling() {
     app.refresh(&store).expect("refresh");
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_item_assign_category_selection_by_id(high.id);
     app.compute_assignment_preview(&aglet);
 
@@ -5354,57 +4994,6 @@ fn classification_feedback_surfaces_debug_on_transport_error() {
 }
 
 #[test]
-fn edit_item_invalid_when_does_not_queue_blocking_classification_action() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut config = ClassificationConfig {
-        literal_mode: LiteralClassificationMode::AutoApply,
-        semantic_mode: SemanticClassificationMode::SuggestReview,
-        ..ClassificationConfig::default()
-    };
-    config.ollama.enabled = true;
-    config.ollama.base_url = "http://127.0.0.1:11434/v1".to_string();
-    config.ollama.model = "mistral".to_string();
-    config.set_provider_enabled(PROVIDER_ID_OLLAMA_OPENAI_COMPAT, true);
-    store
-        .set_classification_config(&config)
-        .expect("set classification config");
-
-    let item = Item::new("Plan travel".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Plan travel".to_string(),
-        String::new(),
-        String::new(),
-        HashSet::new(),
-        HashMap::new(),
-        HashMap::new(),
-    );
-    panel.when_buffer.set("next weem".to_string());
-    panel.focus = input_panel::InputPanelFocus::Categories;
-    app.mode = Mode::InputPanel;
-    app.input_panel = Some(panel);
-
-    // S saves from Categories focus
-    app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
-        .expect("attempt edit save");
-
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert!(
-        app.status.contains("Could not parse when date"),
-        "expected validation error status, got: {}",
-        app.status
-    );
-    assert!(app.input_panel.is_some());
-}
-
-#[test]
 fn list_scroll_keeps_selected_line_visible() {
     let area = Rect::new(0, 0, 50, 10);
     assert_eq!(list_scroll_for_selected_line(area, None), 0);
@@ -5414,47 +5003,37 @@ fn list_scroll_keeps_selected_line_visible() {
 }
 
 #[test]
-fn edit_item_when_enter_recalculates_without_closing_panel() {
+fn add_item_when_enter_saves_and_keeps_an_unreadable_date_open() {
     let store = Store::open_memory().expect("memory store");
     let classifier = SubstringClassifier;
     let aglet = Aglet::new(&store, &classifier);
 
-    let item = Item::new("Plan travel".to_string());
-    store.create_item(&item).expect("create item");
-
     let mut app = App::default();
     app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Plan travel".to_string(),
-        String::new(),
-        String::new(),
-        HashSet::new(),
-        HashMap::new(),
-        HashMap::new(),
-    );
-    panel.when_buffer.set("tomorrow".to_string());
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("Plan travel".to_string());
+    panel.when_buffer.set("blorp".to_string());
     panel.focus = input_panel::InputPanelFocus::When;
     app.mode = Mode::InputPanel;
     app.input_panel = Some(panel);
 
     app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-        .expect("recalculate when");
-
+        .expect("refuse the date");
     assert_eq!(app.mode, Mode::InputPanel);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::When
-    );
-    assert_ne!(
-        app.input_panel.as_ref().unwrap().when_buffer.text(),
-        "tomorrow"
-    );
-    assert!(app.status.starts_with("When set to "));
+    assert!(app.status.starts_with("Could not parse"), "{}", app.status);
+
+    let panel = app.input_panel.as_mut().expect("panel");
+    panel.when_buffer.set("every monday".to_string());
+    app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
+        .expect("save");
+    assert_eq!(app.mode, Mode::Normal, "{}", app.status);
+    let items = store.list_items().expect("items");
+    assert_eq!(items.len(), 1);
+    assert!(items[0].recurrence_rule.is_some());
 }
 
 #[test]
-fn edit_item_when_tab_recalculates_and_advances_focus() {
+fn add_item_when_tab_recalculates_and_advances_focus() {
     let store = Store::open_memory().expect("memory store");
     let classifier = SubstringClassifier;
     let aglet = Aglet::new(&store, &classifier);
@@ -5464,15 +5043,8 @@ fn edit_item_when_tab_recalculates_and_advances_focus() {
 
     let mut app = App::default();
     app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Plan travel".to_string(),
-        String::new(),
-        String::new(),
-        HashSet::new(),
-        HashMap::new(),
-        HashMap::new(),
-    );
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("Plan travel".to_string());
     panel.when_buffer.set("tomorrow".to_string());
     panel.focus = input_panel::InputPanelFocus::When;
     app.mode = Mode::InputPanel;
@@ -6398,8 +5970,7 @@ fn item_assign_picker_filter_limits_rows_and_enter_uses_exact_match() {
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_input("Work".to_string());
 
     let visible_names: Vec<String> = app
@@ -6453,8 +6024,7 @@ fn item_assign_input_tab_returns_to_filtered_list_keeping_filter() {
     let mut app = App::default();
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Char('/').into(), &aglet)
         .expect("enter filter input");
     for ch in ['w', 'o', 'r'] {
@@ -6522,8 +6092,7 @@ fn item_assign_input_arrow_moves_into_filtered_list() {
     let mut app = App::default();
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Char('/').into(), &aglet)
         .expect("enter filter input");
     for ch in ['w', 'o', 'r'] {
@@ -6568,8 +6137,7 @@ fn item_assign_picker_slash_keeps_filter_for_refinement() {
     let mut app = App::default();
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Char('/').into(), &aglet)
         .expect("enter filter input");
     for ch in ['w', 'o', 'r'] {
@@ -6635,8 +6203,7 @@ fn item_assign_picker_enter_creates_category_from_filter_text() {
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_input("wor".to_string());
 
     app.handle_item_assign_category_key(KeyCode::Enter.into(), &aglet)
@@ -6702,8 +6269,7 @@ fn item_assign_picker_fuzzy_filter_preserves_exact_match_and_create_semantics() 
     app.refresh(&store).expect("refresh app");
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_input("wrk".to_string());
     assert!(
         app.item_assign_visible_category_row_indices().is_empty(),
@@ -6731,8 +6297,7 @@ fn item_assign_picker_fuzzy_filter_preserves_exact_match_and_create_semantics() 
 
     app.set_item_selection_by_id(second_item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker again");
+    app.open_item_assign_picker(&aglet);
     app.search_mode = SearchMode::Fuzzy;
     app.set_input("NewTag".to_string());
     app.handle_item_assign_category_key(KeyCode::Enter.into(), &aglet)
@@ -6750,136 +6315,6 @@ fn item_assign_picker_fuzzy_filter_preserves_exact_match_and_create_semantics() 
     remove_test_db(&db_path);
 }
 
-#[test]
-fn normal_mode_u_in_preview_provenance_is_ignored() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-u-provenance-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let category = Category::new("Work".to_string());
-    store.create_category(&category).expect("create category");
-    let item = Item::new("demo item".to_string());
-    store.create_item(&item).expect("create item");
-    aglet
-        .assign_item_manual(item.id, category.id, Some("manual:test".to_string()))
-        .expect("assign category");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.show_preview = true;
-    app.normal_focus = super::NormalFocus::Preview;
-    app.preview_mode = super::PreviewMode::Provenance;
-
-    app.handle_normal_key(KeyCode::Char('u').into(), &aglet)
-        .expect("u should be ignored");
-    assert_eq!(app.mode, Mode::Normal);
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn inspect_unassign_picker_jk_tracks_assignment_rows() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-unassign-nav-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let work = Category::new("Work".to_string());
-    let home = Category::new("Home".to_string());
-    store.create_category(&work).expect("create work");
-    store.create_category(&home).expect("create home");
-    let item = Item::new("demo item".to_string());
-    store.create_item(&item).expect("create item");
-    aglet
-        .assign_item_manual(item.id, work.id, Some("manual:test".to_string()))
-        .expect("assign work");
-    aglet
-        .assign_item_manual(item.id, home.id, Some("manual:test".to_string()))
-        .expect("assign home");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::InspectUnassign;
-    app.inspect_assignment_index = 0;
-    assert_eq!(app.mode, Mode::InspectUnassign);
-    assert_eq!(app.inspect_assignment_index, 0);
-
-    app.handle_inspect_unassign_key(KeyCode::Char('j').into(), &aglet)
-        .expect("j moves to next assignment");
-    assert_eq!(app.inspect_assignment_index, 1);
-
-    app.handle_inspect_unassign_key(KeyCode::Char('j').into(), &aglet)
-        .expect("j wraps around");
-    assert_eq!(app.inspect_assignment_index, 0);
-
-    app.handle_inspect_unassign_key(KeyCode::Char('k').into(), &aglet)
-        .expect("k wraps backwards");
-    assert_eq!(app.inspect_assignment_index, 1);
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn inspect_unassign_removes_auto_match_assignment_with_veto() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut tui = Category::new("TUI".to_string());
-    tui.enable_implicit_string = true;
-    store.create_category(&tui).expect("create TUI");
-
-    let item = Item::new("Fix TUI assignment UX".to_string());
-    aglet.create_item(&item).expect("create item");
-
-    let assigned = store.get_item(item.id).expect("reload assigned item");
-    assigned
-        .assignments
-        .get(&tui.id)
-        .expect("implicit-name assignment should assign TUI");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.set_item_selection_by_id(item.id);
-    app.mode = Mode::InspectUnassign;
-    app.inspect_assignment_index = 0;
-
-    app.handle_inspect_unassign_key(KeyCode::Enter.into(), &aglet)
-        .expect("inspect unassign enter should remove the assignment");
-
-    let after = store
-        .get_item(item.id)
-        .expect("reload after inspect unassign");
-    assert!(
-        !after.assignments.contains_key(&tui.id),
-        "unassigning a rule-derived assignment records a veto and sticks"
-    );
-    assert!(
-        store
-            .get_vetoes_for_item(item.id)
-            .expect("load vetoes")
-            .contains(&tui.id),
-        "manual unassign of a derived assignment records a veto"
-    );
-    assert_eq!(app.mode, Mode::Normal);
-    assert!(
-        app.status.contains("Unassigned TUI"),
-        "status should confirm the removal: {}",
-        app.status
-    );
-}
 #[test]
 fn normal_mode_f_cycles_numeric_column_format() {
     let nanos = SystemTime::now()
@@ -7158,43 +6593,6 @@ fn normal_mode_tab_and_backtab_switch_sections_without_wrapping() {
     app.handle_normal_key(KeyCode::Char('K').into(), &aglet)
         .expect("K clamps at first section");
     assert_eq!(app.slot_index, 0);
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn normal_mode_p_and_i_manage_preview_modes() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-preview-toggle-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    assert!(!app.show_preview);
-
-    app.handle_normal_key(KeyCode::Char('p').into(), &aglet)
-        .expect("open preview");
-    assert!(app.show_preview);
-    assert_eq!(app.preview_mode, super::PreviewMode::Summary);
-
-    app.handle_normal_key(KeyCode::Char('i').into(), &aglet)
-        .expect("switch to provenance");
-    assert_eq!(app.preview_mode, super::PreviewMode::Provenance);
-
-    app.handle_normal_key(KeyCode::Char('i').into(), &aglet)
-        .expect("switch to summary");
-    assert_eq!(app.preview_mode, super::PreviewMode::Summary);
-
-    app.handle_normal_key(KeyCode::Char('p').into(), &aglet)
-        .expect("close preview");
-    assert!(!app.show_preview);
 
     drop(store);
     remove_test_db(&db_path);
@@ -7959,13 +7357,13 @@ fn normal_mode_footer_hints_are_curated_and_stable() {
     // Curated stable hint row (≤10 entries from NORMAL_KEYMAP) + ?:help.
     for hint in [
         "n:new",
-        "e:edit",
-        "a:assign",
+        "Enter:open",
+        "e/w/a/o:edit",
         "d:done",
         "x:delete",
         "/:search",
         "v:views",
-        "p:preview",
+        "p:pane",
         "C:review",
         "q:quit",
         "?:help",
@@ -7998,7 +7396,7 @@ fn normal_mode_footer_hints_are_curated_and_stable() {
         rendered.contains("Esc:clear search"),
         "footer should advertise clear-search when a section filter is active: {rendered}"
     );
-    for hint in ["n:new", "p:preview", "q:quit", "?:help"] {
+    for hint in ["n:new", "p:pane", "q:quit", "?:help"] {
         assert!(
             rendered.contains(hint),
             "contextual hints must not evict stable hints ({hint}): {rendered}"
@@ -8213,48 +7611,6 @@ fn normal_mode_footer_hints_hide_numeric_shortcuts_for_non_numeric_column_focus(
     assert!(
         !rendered.contains("F:col summary"),
         "non-numeric column focus should hide summary shortcut: {rendered}"
-    );
-}
-
-#[test]
-fn edit_item_panel_footer_shows_esc_cancel() {
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "Title".to_string(),
-        "Body".to_string(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
-    panel.focus = input_panel::InputPanelFocus::Note;
-    let mut app = App {
-        mode: Mode::InputPanel,
-        status: "Editing".to_string(),
-        input_panel: Some(panel),
-        ..App::default()
-    };
-
-    let backend = TestBackend::new(220, 24);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal.draw(|frame| app.draw(frame)).expect("render app");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-
-    assert!(
-        rendered.contains("Type note  Enter:new line  Ctrl-S:save  Tab:actions  Esc:cancel"),
-        "edit-item note help should advertise Ctrl-S while preserving Enter newline: {rendered}"
-    );
-    assert!(
-        rendered.contains("Esc:cancel"),
-        "edit-item help should show Esc cancel semantics: {rendered}"
-    );
-    assert!(
-        !rendered.contains("  S:save"),
-        "edit-item note focus should not show capital-S save until focus leaves text input: {rendered}"
-    );
-    assert!(
-        !rendered.contains("Esc:save"),
-        "edit-item help should not imply Esc saves: {rendered}"
     );
 }
 
@@ -10337,8 +9693,7 @@ fn batch_assign_input_creates_category_and_assigns_selected_items() {
     assert_eq!(app.mode, Mode::ItemAssignPicker);
     assert_eq!(app.selected_count(), 2);
     assert!(
-        app.status
-            .contains("Created and applied category Sprint to 2 items"),
+        app.status.contains("Created and added Sprint to 2 items"),
         "status should summarize create+assign result: {}",
         app.status
     );
@@ -10457,8 +9812,7 @@ fn assign_picker_render_updated_footer_copy_and_hides_reserved_done() {
         "assign picker footer should advertise forward/backward pane switching: {rendered}"
     );
     assert!(
-        rendered.contains("Edit item categories  (Tab/S-Tab: switch pane  Space: toggle")
-            && rendered.contains("Enter: apply+close  Esc: clo"),
+        rendered.contains("Enter: apply+close  Tab: views  Esc: close"),
         "assign picker header should describe close semantics: {rendered}"
     );
     assert!(
@@ -10519,8 +9873,7 @@ fn item_assign_picker_backtab_cycles_between_panes() {
     app.mode = Mode::Normal;
     app.set_item_selection_by_id(item.id);
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     assert_eq!(app.item_assign_pane, super::ItemAssignPane::Categories);
 
     app.handle_item_assign_category_key(KeyCode::BackTab.into(), &aglet)
@@ -10549,8 +9902,7 @@ fn assign_picker_hides_reserved_categories_and_selects_first_visible_row() {
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
 
     assert_eq!(app.mode, Mode::ItemAssignPicker);
     assert_eq!(
@@ -10606,8 +9958,7 @@ fn assign_picker_space_then_enter_keeps_single_item_assignment() {
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Char(' ').into(), &aglet)
         .expect("toggle assignment with space");
     assert_eq!(app.mode, Mode::ItemAssignPicker);
@@ -10667,8 +10018,7 @@ fn item_assign_picker_unassign_reprocesses_live_profile_assignments() {
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_item_assign_category_selection_by_id(escalated.id);
     app.handle_item_assign_category_key(KeyCode::Char(' ').into(), &aglet)
         .expect("unassign escalated via picker");
@@ -10706,8 +10056,7 @@ fn item_assign_picker_shows_veto_marker_and_space_clears_it() {
     app.refresh(&store).expect("refresh");
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_item_assign_category_selection_by_id(meetings.id);
 
     let backend = TestBackend::new(120, 20);
@@ -10754,8 +10103,7 @@ fn item_assign_picker_unassigns_rule_derived_row_with_veto() {
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.set_item_assign_category_selection_by_id(tui.id);
 
     let backend = TestBackend::new(120, 20);
@@ -10839,8 +10187,7 @@ fn item_assign_view_pane_enter_applies_and_closes() {
     app.set_view_selection_by_name("Board");
     app.refresh(&store).expect("refresh board");
     app.set_item_selection_by_id(item.id);
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.item_assign_pane = ItemAssignPane::ViewSection;
     app.item_assign_view_row_index = app
         .view_assign_rows
@@ -11113,8 +10460,7 @@ fn item_assign_input_rejects_reserved_category_names() {
     let initial_category_count = app.categories.len();
     app.set_item_selection_by_id(item.id);
     app.mode = Mode::Normal;
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
 
     for reserved_name in ["Done", "When", "Entry"] {
         app.mode = Mode::ItemAssignInput;
@@ -11286,8 +10632,7 @@ fn assign_picker_view_unmatched_row_inserts_item_into_view() {
     app.mode = Mode::Normal;
     app.set_item_selection_by_id(item.id);
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Tab.into(), &aglet)
         .expect("switch to view pane");
     app.item_assign_view_row_index = app
@@ -11359,8 +10704,7 @@ fn assign_picker_view_repeated_space_keeps_operating_on_original_item() {
     app.mode = Mode::Normal;
     app.set_item_selection_by_id(first.id);
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Tab.into(), &aglet)
         .expect("switch to view pane");
 
@@ -11450,8 +10794,7 @@ fn assign_picker_view_remove_skips_items_absent_from_target_view() {
     app.mode = Mode::Normal;
     app.set_item_selection_by_id(item.id);
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Tab.into(), &aglet)
         .expect("switch to view pane");
     app.item_assign_view_row_index = app
@@ -11512,8 +10855,7 @@ fn assign_picker_hides_system_views_from_assignment_targets() {
     app.mode = Mode::Normal;
     app.set_item_selection_by_id(item.id);
 
-    app.handle_normal_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker");
+    app.open_item_assign_picker(&aglet);
     app.handle_item_assign_category_key(KeyCode::Tab.into(), &aglet)
         .expect("switch to view pane");
 
@@ -11638,7 +10980,7 @@ fn batch_delete_confirm_y_deletes_selected_items_and_clears_selection() {
     assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status.contains("Deleted 2 selected items"),
+        app.status.contains("Deleted 2 items"),
         "status should summarize batch delete result: {}",
         app.status
     );
@@ -11697,319 +11039,9 @@ fn batch_delete_confirm_esc_preserves_selected_items() {
 }
 
 #[test]
-fn normal_mode_jk_scrolls_preview_when_preview_is_focused() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-preview-scroll-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    app.show_preview = true;
-    app.normal_focus = super::NormalFocus::Preview;
-    app.preview_mode = super::PreviewMode::Summary;
-
-    app.handle_normal_key(KeyCode::Char('j').into(), &aglet)
-        .expect("scroll summary down");
-    assert_eq!(app.preview_summary_scroll, 1);
-
-    app.handle_normal_key(KeyCode::Char('k').into(), &aglet)
-        .expect("scroll summary up");
-    assert_eq!(app.preview_summary_scroll, 0);
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn item_details_summary_prioritizes_note_and_categories() {
-    let alpha = Category::new("Alpha".to_string());
-    let beta = Category::new("Beta".to_string());
-    let mut item = Item::new("demo".to_string());
-    item.note = Some("Primary note".to_string());
-    let assignment = Assignment {
-        assigned_at: jiff::Timestamp::now(),
-        sticky: false,
-        origin: None,
-        explanation: AssignmentExplanation::Manual { origin: None },
-        numeric_value: None,
-    };
-    item.assignments.insert(alpha.id, assignment.clone());
-    item.assignments.insert(beta.id, assignment);
-
-    let app = App {
-        categories: vec![alpha, beta],
-        ..App::default()
-    };
-    let lines = app.item_details_lines_for_item(&item);
-    let plain: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-    let note_index = plain
-        .iter()
-        .position(|line| line == "Note")
-        .expect("summary contains Note header");
-    let categories_index = plain
-        .iter()
-        .position(|line| line == "Categories")
-        .expect("summary contains Categories header");
-    assert!(
-        note_index < categories_index,
-        "note appears before categories"
-    );
-    assert!(plain.iter().any(|line| line == "  Primary note"));
-    assert!(plain
-        .iter()
-        .any(|line| line == "  Alpha, Beta" || line == "  Beta, Alpha"));
-}
-
-#[test]
-fn preview_summary_wrapped_note_lines_preserve_indent() {
-    let mut item = Item::new("demo".to_string());
-    item.note = Some("  indented alpha beta gamma delta".to_string());
-    let app = App::default();
-
-    let lines = app.item_details_lines_for_item_wrapped(&item, 18);
-    let plain: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-    let note_lines: Vec<&String> = plain
-        .iter()
-        .filter(|line| line.starts_with("    "))
-        .collect();
-
-    assert!(
-        note_lines.len() >= 2,
-        "test note should wrap into multiple indented lines: {plain:?}"
-    );
-    assert!(
-        note_lines.iter().all(|line| line.starts_with("    ")),
-        "wrapped note continuation lines should keep note indentation: {plain:?}"
-    );
-}
-
-#[test]
-fn item_info_contains_link_sections_while_summary_stays_primary() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-link-preview-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let a = Item::new("Task A".to_string());
-    let b = Item::new("Task B".to_string());
-    let c = Item::new("Task C".to_string());
-    let d = Item::new("Task D".to_string());
-    store.create_item(&a).expect("create A");
-    store.create_item(&b).expect("create B");
-    store.create_item(&c).expect("create C");
-    store.create_item(&d).expect("create D");
-
-    aglet
-        .link_items_depends_on(a.id, b.id)
-        .expect("A depends-on B");
-    aglet.link_items_blocks(c.id, a.id).expect("C blocks A");
-    aglet.link_items_related(a.id, d.id).expect("A related D");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    let loaded_a = store.get_item(a.id).expect("reload A");
-    let lines = app.item_details_lines_for_item(&loaded_a);
-    let plain: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-
-    assert!(!plain.iter().any(|line| line == "Prereqs"));
-    assert!(!plain.iter().any(|line| line == "Blocks"));
-    assert!(!plain.iter().any(|line| line == "Related"));
-
-    let info_lines = app.item_info_header_lines_for_item(&loaded_a);
-    assert!(info_lines.iter().any(|line| line == "Prereqs"));
-    assert!(info_lines.iter().any(|line| line == "Blocks"));
-    assert!(info_lines.iter().any(|line| line == "Related"));
-    assert!(info_lines.iter().any(|line| line.contains("Task B")));
-    assert!(info_lines.iter().any(|line| line.contains("Task C")));
-    assert!(info_lines.iter().any(|line| line.contains("Task D")));
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn preview_summary_lists_direct_categories_leaf_first_with_hidden_note() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let finance = Category::new("Finance".to_string());
-    store.create_category(&finance).expect("finance");
-    let mut expenses = Category::new("Expenses".to_string());
-    expenses.parent = Some(finance.id);
-    store.create_category(&expenses).expect("expenses");
-    let mut moto = Category::new("Moto".to_string());
-    moto.parent = Some(expenses.id);
-    store.create_category(&moto).expect("moto");
-
-    let item = Item::new("Sheffield bill".to_string());
-    store.create_item(&item).expect("create item");
-    aglet
-        .assign_item_manual(item.id, moto.id, Some("manual:test".to_string()))
-        .expect("assign leaf");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let loaded = store.get_item(item.id).expect("reload");
-    assert!(
-        loaded.assignments.len() > 1,
-        "cascade should have produced subsumed parent assignments"
-    );
-
-    let plain: Vec<String> = app
-        .item_details_lines_for_item(&loaded)
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-    let categories_line = plain
-        .iter()
-        .find(|line| line.trim_start().starts_with("Moto"))
-        .expect("summary should list the direct leaf category");
-    assert!(
-        !categories_line.contains("Finance") && !categories_line.contains("Expenses"),
-        "subsumed parents should be hidden from the default list: {categories_line}"
-    );
-    assert!(
-        plain.iter().any(|line| line.contains("more via rules")),
-        "summary should note the hidden closure entries: {plain:?}"
-    );
-}
-
-#[test]
-fn preview_summary_and_info_include_item_uuid() {
-    let item = Item::new("uuid test".to_string());
-    let expected_id = item.id.to_string();
-    let app = App::default();
-
-    let summary_lines = app.item_details_lines_for_item(&item);
-    let summary_plain: Vec<String> = summary_lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-    assert!(
-        summary_plain.iter().any(|line| line.contains(&expected_id)),
-        "summary should contain item UUID, got: {summary_plain:?}"
-    );
-
-    let info_lines = app.item_info_header_lines_for_item(&item);
-    assert!(
-        info_lines.iter().any(|line| line.contains(&expected_id)),
-        "info should contain item UUID, got: {info_lines:?}"
-    );
-}
-
-#[test]
-fn edit_item_details_lines_include_metadata_and_provenance_without_note() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let category = Category::new("Ready".to_string());
-    store.create_category(&category).expect("create category");
-
-    let mut item = Item::new("Inspect me".to_string());
-    item.note = Some("Saved note".to_string());
-    store.create_item(&item).expect("create item");
-    aglet
-        .assign_item_manual(item.id, category.id, Some("manual:test".to_string()))
-        .expect("assign item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    let panel = input_panel::InputPanel::new_edit_item(
-        item.id,
-        "Draft title".to_string(),
-        "Draft line one\nDraft line two".to_string(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
-
-    let lines = app.input_panel_edit_details_lines(&panel);
-    let plain: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect()
-        })
-        .collect();
-
-    assert!(plain.iter().any(|line| line.contains("ID:")));
-    assert!(plain.iter().any(|line| line.contains("Created:")));
-    assert!(plain.iter().any(|line| line.contains("Modified:")));
-    assert!(plain
-        .iter()
-        .any(|line| line.contains("Assignment Provenance")));
-    assert!(plain.iter().any(|line| line.contains("source=Manual")));
-    assert!(plain.iter().any(|line| line.contains("origin=manual:test")));
-    assert!(
-        !plain.iter().any(|line| line.contains("Draft Preview")),
-        "details popup should not duplicate note preview"
-    );
-    assert!(
-        !plain.iter().any(|line| line.contains("Draft line one")),
-        "details popup should not duplicate note lines"
-    );
-}
-
-#[test]
 fn input_panel_note_up_down_moves_cursor_between_lines() {
-    let mut panel = input_panel::InputPanel::new_edit_item(
-        aglet_core::model::ItemId::new_v4(),
-        "hello".to_string(),
-        String::new(),
-        String::new(),
-        Default::default(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
+    panel.text.set("hello".to_string());
     // Set note buffer with multiline content and cursor mid-second-line.
     panel.note = text_buffer::TextBuffer::with_cursor(
         "first\nsecond".to_string(),
@@ -12207,7 +11239,7 @@ fn category_manager_reserved_details_render_as_read_only() {
         "reserved categories should render also-match pane as read-only: {rendered}"
     );
     assert!(
-        rendered.contains("Reserved categories are built-in and read-only"),
+        rendered.contains("Built in; cannot be changed"),
         "reserved categories should show an explicit read-only hint: {rendered}"
     );
     assert!(
@@ -12249,7 +11281,7 @@ fn category_manager_tree_focus_does_not_render_details_row_cursor() {
         "tree focus should not leave a details flag cursor behind: {rendered}"
     );
     assert!(
-        rendered.contains("Enter/Tab moves focus into Details"),
+        rendered.contains("Enter or Tab: change these"),
         "inactive details pane should explain how to focus it: {rendered}"
     );
 
@@ -12265,7 +11297,7 @@ fn category_manager_tree_focus_does_not_render_details_row_cursor() {
         "details focus should show the active flag row cursor: {rendered}"
     );
     assert!(
-        rendered.contains("If enabled, only one child"),
+        rendered.contains("On: an item can have only one child"),
         "exclusive hint should be conditional, not state-implying: {rendered}"
     );
 }
@@ -13513,7 +12545,7 @@ fn category_manager_upper_l_indents_selected_category_under_previous_sibling() {
         .collect();
     assert!(!root_ids.contains(&beta.id));
     assert_eq!(app.selected_category_id(), Some(beta.id));
-    assert!(app.status.contains("Indented Beta under Alpha"));
+    assert!(app.status.contains("Moved Beta under Alpha"));
 
     drop(store);
     remove_test_db(&db_path);
@@ -13602,7 +12634,7 @@ fn category_manager_double_angle_right_indents_selected_category_under_previous_
     let loaded_beta = store.get_category(beta.id).expect("load beta");
     assert_eq!(loaded_beta.parent, Some(alpha.id));
     assert_eq!(loaded_alpha.children, vec![beta.id]);
-    assert!(app.status.contains("Indented Beta under Alpha"));
+    assert!(app.status.contains("Moved Beta under Alpha"));
     assert_eq!(app.selected_category_id(), Some(beta.id));
 
     drop(store);
@@ -13649,7 +12681,7 @@ fn category_manager_double_angle_left_outdents_selected_category() {
     let loaded_child = store.get_category(child.id).expect("load child");
     assert_eq!(loaded_child.parent, None);
     assert!(loaded_parent.children.is_empty());
-    assert!(app.status.contains("Outdented Child"));
+    assert!(app.status.contains("Moved Child to"));
     assert_eq!(app.selected_category_id(), Some(child.id));
 
     drop(store);
@@ -13702,7 +12734,7 @@ fn category_manager_upper_h_outdents_selected_category_after_parent() {
     assert!(loaded_parent.children.is_empty());
     assert_eq!(loaded_gp.children, vec![parent.id, child.id, uncle.id]);
     assert_eq!(app.selected_category_id(), Some(child.id));
-    assert!(app.status.contains("Outdented Child"));
+    assert!(app.status.contains("Moved Child to"));
 
     drop(store);
     remove_test_db(&db_path);
@@ -13758,7 +12790,7 @@ fn category_manager_upper_h_outdents_child_to_root() {
         .expect("child in roots");
     assert_eq!(child_pos, parent_pos + 1);
     assert_eq!(app.selected_category_id(), Some(child.id));
-    assert!(app.status.contains("Outdented Child to top level"));
+    assert!(app.status.contains("Moved Child to top level"));
 
     drop(store);
     remove_test_db(&db_path);
@@ -14165,7 +13197,7 @@ fn category_manager_details_note_edit_esc_auto_saves() {
 }
 
 #[test]
-fn category_manager_esc_auto_saves_then_closes() {
+fn category_manager_esc_saves_then_steps_back_then_closes() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock should be after epoch")
@@ -14201,7 +13233,14 @@ fn category_manager_esc_auto_saves_then_closes() {
     assert_eq!(saved.note.as_deref(), Some("seed!"));
     assert!(!app.category_manager_details_note_dirty());
 
-    // Second Esc closes the manager (no discard prompt needed).
+    // Then back to the list, then closed (no discard prompt needed).
+    app.handle_category_manager_key(KeyCode::Esc.into(), &aglet)
+        .expect("back to the list");
+    assert_eq!(app.mode, Mode::CategoryManager);
+    assert_eq!(
+        app.category_manager_focus(),
+        Some(CategoryManagerFocus::Tree)
+    );
     app.handle_category_manager_key(KeyCode::Esc.into(), &aglet)
         .expect("close category manager");
     assert_eq!(app.mode, Mode::Normal);
@@ -15753,9 +14792,9 @@ fn global_search_enter_opens_top_visible_item_and_esc_restores_previous_view() {
 
     app.handle_normal_key(KeyCode::Char('e').into(), &aglet)
         .expect("e should edit the revealed item");
-    assert_eq!(app.mode, Mode::InputPanel, "e edits as everywhere else");
-    app.handle_input_panel_key(KeyCode::Esc.into(), &aglet)
-        .expect("Esc should close edit panel");
+    assert_eq!(app.mode, Mode::ItemPane, "e edits as everywhere else");
+    app.handle_item_pane_key(KeyCode::Esc.into(), &aglet)
+        .expect("Esc should end the edit");
     assert_eq!(app.mode, Mode::Normal);
 
     app.handle_normal_key(KeyCode::Esc.into(), &aglet)
@@ -15904,7 +14943,7 @@ fn normal_mode_d_refuses_done_for_non_actionable_item() {
     assert!(!store.get_item(item.id).expect("load item").is_done);
     assert_eq!(
         app.status,
-        "Done unavailable: item has no actionable category assignments"
+        "Not done: the item needs a category marked Actionable. a adds one"
     );
 
     drop(store);
@@ -15945,8 +14984,7 @@ fn batch_done_marks_selected_items_done_and_clears_selection() {
     assert!(store.get_item(second.id).expect("reload second").is_done);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status
-            .contains("Marked 2 selected items done (changed=2, skipped=0, failed=0)"),
+        app.status.contains("Marked 2 items done"),
         "status should summarize batch done result: {}",
         app.status
     );
@@ -15988,7 +15026,7 @@ fn batch_done_all_done_marks_selected_items_not_done() {
     assert!(!store.get_item(second.id).expect("reload second").is_done);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status.contains("Unmarked 2 selected items not-done"),
+        app.status.contains("Marked 2 items not done"),
         "status should summarize batch not-done result: {}",
         app.status
     );
@@ -16035,7 +15073,7 @@ fn batch_done_partial_failure_preserves_selection() {
     assert!(!store.get_item(second.id).expect("reload second").is_done);
     assert_eq!(app.selected_count(), 2);
     assert!(
-        app.status.contains("changed=1, skipped=0, failed=1"),
+        app.status.contains("Marked 1 item done. 1 failed: "),
         "status should summarize partial failure: {}",
         app.status
     );
@@ -16140,7 +15178,7 @@ fn batch_done_confirm_y_marks_done_and_removes_links() {
     assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status.contains("removed_links=2"),
+        app.status.contains("Removed 2 links"),
         "status should mention removed blocker links: {}",
         app.status
     );
@@ -16990,66 +16028,6 @@ fn board_dynamic_when_column_shows_date_without_time() {
     );
 
     remove_test_db(&db_path);
-}
-
-#[test]
-fn item_info_metadata_uses_humane_when_datetime() {
-    let store = Store::open_memory().expect("open store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let item = Item::new("Info when metadata".to_string());
-    store.create_item(&item).expect("create item");
-    aglet
-        .set_item_when_date(
-            item.id,
-            Some(Date::new(2026, 3, 7).expect("date").at(14, 25, 0, 0)),
-            Some("test:when".to_string()),
-        )
-        .expect("set when");
-
-    let loaded = store.get_item(item.id).expect("load item");
-    let app = App::default();
-    let info_lines = app.item_info_header_lines_for_item(&loaded);
-    let when_line = info_lines
-        .iter()
-        .find(|line| line.trim_start().starts_with("When:"))
-        .expect("info lines should include when metadata");
-    assert!(
-        when_line.contains("2026-03-07 14:25") && !when_line.contains("14:25:00"),
-        "info metadata should render humane datetime without seconds: {when_line}"
-    );
-
-    // Midnight elides to date-only; created/modified have no T..Z noise.
-    aglet
-        .set_item_when_date(
-            item.id,
-            Some(Date::new(2026, 6, 13).expect("date").at(0, 0, 0, 0)),
-            Some("test:when".to_string()),
-        )
-        .expect("set midnight when");
-    let loaded = store.get_item(item.id).expect("reload item");
-    let info_lines = app.item_info_header_lines_for_item(&loaded);
-    let when_line = info_lines
-        .iter()
-        .find(|line| line.trim_start().starts_with("When:"))
-        .expect("when line");
-    assert!(
-        when_line.contains("2026-06-13") && !when_line.contains("00:00"),
-        "midnight When should render date-only: {when_line}"
-    );
-    let created_line = info_lines
-        .iter()
-        .find(|line| line.trim_start().starts_with("Created:"))
-        .expect("created line");
-    assert!(
-        !created_line.contains('T') && !created_line.contains('Z'),
-        "created timestamp should render in local time without T..Z: {created_line}"
-    );
-    assert!(
-        created_line.contains("(today)"),
-        "created timestamp should carry a relative suffix: {created_line}"
-    );
 }
 
 #[test]
@@ -18833,6 +17811,8 @@ fn datebook_keys_step_bucket_and_window_independently() {
         "reset should report the current period: {}",
         app.status
     );
+    let today = app.datebook_today_slot_index();
+    assert_eq!(Some(app.slot_index), today, "0 selects today's section");
 }
 
 #[test]
@@ -20645,7 +19625,7 @@ fn unique_uuid_prefix(target: uuid::Uuid, others: &[uuid::Uuid]) -> String {
         let candidate = &target_str[..len];
         if others
             .iter()
-            .all(|other| !other.to_string().starts_with(candidate))
+            .all(|other| !other.to_string().contains(candidate))
         {
             return candidate.to_string();
         }
@@ -22672,561 +21652,6 @@ fn numeric_column_edit_prefills_existing_value() {
 }
 
 // --- Edit panel numeric values tests ---
-
-/// Helper: create a store with a numeric "Cost" category, assign an item to it
-/// with a numeric value, and return the pieces needed for edit-panel tests.
-fn setup_edit_panel_numeric(
-    suffix: &str,
-) -> (
-    Store,
-    SubstringClassifier,
-    CategoryId,
-    ItemId,
-    std::path::PathBuf,
-) {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!(
-        "aglet-tui-editnum-{suffix}-{nanos}-{}.ag",
-        std::process::id()
-    ));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-
-    let mut cost = Category::new("Cost".to_string());
-    cost.value_kind = CategoryValueKind::Numeric;
-    store.create_category(&cost).expect("create Cost");
-
-    let item = Item::new("Test item".to_string());
-    store.create_item(&item).expect("create item");
-
-    // Assign item to cost with a numeric value
-    let aglet = Aglet::new(&store, &classifier);
-    aglet
-        .assign_item_numeric_manual(
-            item.id,
-            cost.id,
-            rust_decimal::Decimal::new(4200, 2),
-            Some("test:setup".to_string()),
-        )
-        .expect("assign numeric");
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: vec![Column {
-            kind: ColumnKind::Standard,
-            heading: cost.id,
-            width: 12,
-            summary_fn: None,
-        }],
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    (store, classifier, cost.id, item.id, db_path)
-}
-
-#[test]
-fn edit_panel_shows_numeric_buffers_for_assigned_numeric_categories() {
-    let (store, classifier, cost_id, _item_id, db_path) = setup_edit_panel_numeric("shows");
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    // Press 'e' to open edit panel
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-    assert_eq!(app.mode, Mode::InputPanel);
-
-    let panel = app.input_panel.as_ref().expect("panel should exist");
-    assert!(panel.numeric_buffers.contains_key(&cost_id));
-    assert_eq!(panel.numeric_buffers.get(&cost_id).unwrap().text(), "42");
-    assert_eq!(
-        panel.numeric_originals.get(&cost_id).copied().flatten(),
-        Some(rust_decimal::Decimal::new(4200, 2))
-    );
-
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn edit_panel_inline_category_toggle_applies_diff_on_save() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let work = Category::new("Work".to_string());
-    let home = Category::new("Home".to_string());
-    store.create_category(&work).expect("work");
-    store.create_category(&home).expect("home");
-    let item = Item::new("Refile me".to_string());
-    store.create_item(&item).expect("item");
-    aglet
-        .assign_item_manual(item.id, work.id, Some("manual:test".to_string()))
-        .expect("assign work");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_item_selection_by_id(item.id);
-    app.mode = Mode::Normal;
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-
-    // Inline checklist starts checked from the item's assignments.
-    let panel = app.input_panel.as_ref().expect("panel");
-    assert!(panel.categories.contains(&work.id));
-    assert!(!panel.categories.contains(&home.id));
-
-    // Tab to Categories, toggle Home on and Work off, save.
-    for _ in 0..3 {
-        app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    }
-    let home_row = app
-        .input_panel_visible_category_row_indices()
-        .iter()
-        .position(|idx| app.category_rows[*idx].id == home.id)
-        .expect("home row visible");
-    if let Some(panel) = app.input_panel.as_mut() {
-        panel.category_cursor = home_row;
-    }
-    app.handle_key(KeyCode::Char(' ').into(), &aglet)
-        .expect("toggle home on");
-    let work_row = app
-        .input_panel_visible_category_row_indices()
-        .iter()
-        .position(|idx| app.category_rows[*idx].id == work.id)
-        .expect("work row visible");
-    if let Some(panel) = app.input_panel.as_mut() {
-        panel.category_cursor = work_row;
-    }
-    app.handle_key(KeyCode::Char(' ').into(), &aglet)
-        .expect("toggle work off");
-    app.handle_key(KeyCode::Char('S').into(), &aglet)
-        .expect("save edit");
-
-    assert_eq!(app.mode, Mode::Normal);
-    let saved = store.get_item(item.id).expect("reload");
-    assert!(
-        saved.assignments.contains_key(&home.id),
-        "checked category should be assigned on save"
-    );
-    assert!(
-        !saved.assignments.contains_key(&work.id),
-        "unchecked category should be unassigned on save"
-    );
-    assert!(
-        app.status.contains("Categories: +1 -1"),
-        "status should summarize the category diff: {}",
-        app.status
-    );
-}
-
-#[test]
-fn edit_panel_renders_inline_categories_pane_not_actions() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-    let work = Category::new("Work".to_string());
-    store.create_category(&work).expect("work");
-    let item = Item::new("Render me".to_string());
-    store.create_item(&item).expect("item");
-    aglet
-        .assign_item_manual(item.id, work.id, Some("manual:test".to_string()))
-        .expect("assign work");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_item_selection_by_id(item.id);
-    app.mode = Mode::Normal;
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-
-    let backend = TestBackend::new(110, 30);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal.draw(|frame| app.draw(frame)).expect("render");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-
-    assert!(
-        rendered.contains("Categories"),
-        "edit panel should show the inline categories pane: {rendered}"
-    );
-    assert!(
-        rendered.contains("[x] Work"),
-        "assigned category should render checked: {rendered}"
-    );
-    assert!(
-        !rendered.contains("Actions") || !rendered.contains("Assign categories"),
-        "the separate Actions pane should be gone: {rendered}"
-    );
-}
-
-#[test]
-fn edit_panel_actions_open_assign_and_return_to_edit() {
-    let (store, classifier, _cost_id, item_id, db_path) = setup_edit_panel_numeric("save");
-    let aglet = Aglet::new(&store, &classifier);
-    let extra = Category::new("Bug".to_string());
-    store.create_category(&extra).expect("create Bug");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-
-    // Tab to Categories: Text -> When -> Note -> Categories
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories
-    );
-
-    app.handle_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker from edit");
-    assert_eq!(app.mode, Mode::ItemAssignPicker);
-
-    let bug_idx = app
-        .category_rows
-        .iter()
-        .position(|r| r.id == extra.id)
-        .expect("Bug should be in category_rows");
-    app.item_assign_category_index = bug_idx;
-    app.handle_item_assign_category_key(KeyCode::Char(' ').into(), &aglet)
-        .expect("toggle bug in assign picker");
-    app.handle_item_assign_category_key(KeyCode::Enter.into(), &aglet)
-        .expect("return to edit panel");
-
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert!(app.status.contains("Added Bug"), "status: {}", app.status);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().kind,
-        input_panel::InputPanelKind::EditItem
-    );
-
-    let assignments = store
-        .get_assignments_for_item(item_id)
-        .expect("assignments");
-    assert!(assignments.contains_key(&extra.id));
-
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn edit_panel_assign_roundtrip_preserves_unsaved_text() {
-    let (store, classifier, _cost_id, item_id, db_path) = setup_edit_panel_numeric("invalid");
-    let aglet = Aglet::new(&store, &classifier);
-    let extra = Category::new("Idea".to_string());
-    store.create_category(&extra).expect("create Idea");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-
-    for ch in " updated".chars() {
-        app.handle_key(KeyCode::Char(ch).into(), &aglet)
-            .expect("update title draft");
-    }
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Char('a').into(), &aglet)
-        .expect("open assign picker from edit");
-    let idea_idx = app
-        .category_rows
-        .iter()
-        .position(|r| r.id == extra.id)
-        .expect("Idea should be in category_rows");
-    app.item_assign_category_index = idea_idx;
-    app.handle_item_assign_category_key(KeyCode::Enter.into(), &aglet)
-        .expect("apply idea and return");
-
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().text.text(),
-        "Test item updated"
-    );
-    // Esc triggers discard-confirm since panel is dirty
-    app.handle_key(KeyCode::Esc.into(), &aglet)
-        .expect("trigger discard confirm");
-    assert!(
-        app.input_panel.as_ref().is_some_and(|p| p.discard_confirm),
-        "dirty edit panel should show discard confirm"
-    );
-    // y saves
-    app.handle_key(KeyCode::Char('y').into(), &aglet)
-        .expect("confirm save");
-
-    let saved = store.get_item(item_id).expect("load item");
-    assert_eq!(saved.text, "Test item updated");
-    assert!(saved.assignments.contains_key(&extra.id));
-
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn edit_panel_focus_cycle_actions_always_present() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    // Create a non-numeric category
-    let status = Category::new("Status".to_string());
-    store.create_category(&status).expect("create Status");
-
-    let item = Item::new("Test item".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-    assert_eq!(app.mode, Mode::InputPanel);
-
-    let panel = app.input_panel.as_ref().unwrap();
-    assert!(panel.numeric_buffers.is_empty());
-
-    // Tab cycle matches Add Item: Text -> When -> Note -> Categories -> Text
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::When
-    );
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Note
-    );
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories
-    );
-    // Tab from Categories wraps back to Text
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Text
-    );
-}
-
-#[test]
-fn edit_panel_actions_support_arrow_selection_and_enter() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let item = Item::new("Test item".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories
-    );
-    app.handle_key(KeyCode::Char('I').into(), &aglet)
-        .expect("open details with the inspector shortcut");
-    assert!(app.input_panel.as_ref().unwrap().details_popup_open);
-}
-
-#[test]
-fn edit_panel_suggestions_can_be_toggled_before_actions() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let category = Category::new("Travel".to_string());
-    store.create_category(&category).expect("create category");
-    let item = Item::new("Book flights".to_string());
-    store.create_item(&item).expect("create item");
-
-    store
-        .upsert_suggestion(&ClassificationSuggestion {
-            id: Uuid::new_v4(),
-            item_id: item.id,
-            assignment: CandidateAssignment::Category(category.id),
-            provider_id: "ollama_openai_compat".to_string(),
-            model: Some("mistral".to_string()),
-            confidence: Some(0.9),
-            rationale: Some("trip planning".to_string()),
-            status: SuggestionStatus::Pending,
-            context_hash: "ctx".to_string(),
-            item_revision_hash: "rev".to_string(),
-            created_at: Timestamp::now(),
-            decided_at: None,
-        })
-        .expect("persist suggestion");
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories,
-        "suggestions render at the top of the categories pane"
-    );
-
-    assert_eq!(app.input_panel.as_ref().unwrap().category_cursor, 0);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().pending_suggestions[0].1,
-        SuggestionDecision::Pending
-    );
-
-    app.handle_key(KeyCode::Char(' ').into(), &aglet)
-        .expect("accept suggestion");
-
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().pending_suggestions[0].1,
-        SuggestionDecision::Accept
-    );
-    assert!(
-        app.status.contains("Suggestion 'Travel': accept"),
-        "status: {}",
-        app.status
-    );
-
-    app.handle_key(KeyCode::Down.into(), &aglet)
-        .expect("move past suggestions into category rows");
-    assert!(
-        app.input_panel.as_ref().unwrap().category_cursor >= 1,
-        "cursor should continue into the category rows below the suggestions"
-    );
-}
-
-#[test]
-fn edit_item_details_popup_opens_and_scrolls() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut item = Item::new("Scroll me".to_string());
-    item.note = Some(
-        (1..=20)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
-    store.create_item(&item).expect("create item");
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: Vec::new(),
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-
-    app.handle_key(KeyCode::Char('e').into(), &aglet)
-        .expect("open edit panel");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    app.handle_key(KeyCode::Tab.into(), &aglet).expect("tab");
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Categories
-    );
-    app.handle_key(KeyCode::Char('I').into(), &aglet)
-        .expect("open details popup");
-    assert!(app.input_panel.as_ref().unwrap().details_popup_open);
-    assert_eq!(app.input_panel.as_ref().unwrap().details_scroll, 0);
-
-    app.handle_key(KeyCode::PageDown.into(), &aglet)
-        .expect("scroll details");
-    assert!(
-        app.input_panel.as_ref().unwrap().details_scroll > 0,
-        "details popup should scroll"
-    );
-    app.handle_key(KeyCode::Esc.into(), &aglet)
-        .expect("close details popup");
-    assert!(!app.input_panel.as_ref().unwrap().details_popup_open);
-}
 
 #[test]
 fn is_item_blocked_returns_true_when_dependency_undone() {

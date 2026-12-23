@@ -97,28 +97,3 @@ impl SuggestionReviewState {
         }
     }
 }
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum SuggestionDecision {
-    Pending,
-    Accept,
-    Reject,
-}
-
-impl SuggestionDecision {
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::Pending => Self::Accept,
-            Self::Accept => Self::Reject,
-            Self::Reject => Self::Pending,
-        }
-    }
-
-    pub(crate) fn marker(self) -> &'static str {
-        match self {
-            Self::Pending => "[?]",
-            Self::Accept => "[x]",
-            Self::Reject => "[ ]",
-        }
-    }
-}

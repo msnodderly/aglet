@@ -89,28 +89,28 @@ static NORMAL_KEYMAP: [(&str, &str, &[KeyBinding]); 8] = [
 const CURRENT_ITEM: &[KeyBinding] = &[
     doc_hint("n", "Add a new item to the focused section", ("n", "new")),
     doc_hint(
-        "e / Enter",
-        "Edit selected item; Enter adds when empty",
-        ("e", "edit"),
+        "Enter",
+        "Open the item full screen; add one when empty",
+        ("Enter", "open"),
     ),
-    doc_hint(
-        "a",
-        "Assign categories to current item or selection",
-        ("a", "assign"),
-    ),
+    doc_hint("e", "Edit the title", ("e/w/a/o", "edit")),
+    doc("w", "Set the date"),
+    doc("a", "Set categories (assign picker for a selection)"),
+    doc("o", "Write in the note"),
     doc_hint("d / D", "Toggle done on selected item(s)", ("d", "done")),
     doc_hint(
         "r / x",
         "Remove from view / delete selected item(s)",
         ("x", "delete"),
     ),
-    doc("b / B", "Open dependency link wizard (blocked-by / blocks)"),
+    doc("b / B", "Link: blocked by / blocks another item"),
     doc("=", "Classify selected item(s) now"),
     doc_hint(
-        "p / i/o",
-        "Toggle preview sidebar / cycle preview mode",
-        ("p", "preview"),
+        "p / i",
+        "Toggle the side pane / switch it to info",
+        ("p", "pane"),
     ),
+    doc("PgUp/PgDn", "Scroll the side pane"),
 ];
 
 const SELECTION: &[KeyBinding] = &[
@@ -121,10 +121,7 @@ const SELECTION: &[KeyBinding] = &[
 ];
 
 const NAVIGATION: &[KeyBinding] = &[
-    doc(
-        "\u{2191}/k \u{2193}/j",
-        "Move items; scroll preview when focused",
-    ),
+    doc("\u{2191}/k \u{2193}/j", "Move between items"),
     doc("\u{2190}/h \u{2192}/l", "Move between sections or columns"),
     doc("Tab/S-Tab", "Next / previous section; J/K jump section"),
     doc(
@@ -192,7 +189,7 @@ const GLOBAL: &[KeyBinding] = &[
     doc("g s / F10", "Open Global Settings"),
     doc("c / F9", "Open the category manager"),
     doc("u", "Toggle hide-dependent-items filter"),
-    doc("Ctrl-G", "Open $EDITOR for text/note (in item editor)"),
+    doc("Ctrl-G", "Edit the note or title in $EDITOR"),
     doc("Ctrl-L", "Reload data from disk"),
     doc_hint_when("Ctrl-Z", "Undo", ("Ctrl-Z", "undo"), UndoAvailable),
     doc_hint_when("C-S-Z", "Redo", ("Ctrl-Shift-Z", "redo"), RedoAvailable),
@@ -215,7 +212,7 @@ pub(crate) static NORMAL_SELECTION_HINTS: &[(&str, &str)] = &[
     ("C", "review"),
     ("g/", "global"),
     ("v", "views"),
-    ("p", "preview"),
+    ("p", "pane"),
     ("q", "quit"),
 ];
 
@@ -272,9 +269,10 @@ pub(crate) static ITEM_ASSIGN_INPUT_HINTS: &[(&str, &str)] = &[
 ];
 
 pub(crate) static LINK_WIZARD_HINTS: &[(&str, &str)] = &[
-    ("Tab", "focus"),
-    ("Enter", "apply"),
-    ("/", "target"),
+    ("Type", "find"),
+    ("\u{2191}/\u{2193}", "choose"),
+    ("Enter", "link"),
+    ("Tab", "relationship"),
     ("Esc", "cancel"),
 ];
 
@@ -292,8 +290,40 @@ pub(crate) static CATEGORY_COLUMN_PICKER_HINTS: &[(&str, &str)] =
 pub(crate) static BOARD_ADD_COLUMN_HINTS: &[(&str, &str)] =
     &[("Enter", "insert"), ("Tab", "complete"), ("Esc", "cancel")];
 
-pub(crate) static INSPECT_UNASSIGN_HINTS: &[(&str, &str)] =
-    &[("Enter", "unassign"), ("Esc", "cancel")];
+/// An item open full screen, with no field being edited.
+pub(crate) static ITEM_PANE_HINTS: &[(&str, &str)] = &[
+    ("j/k", "item"),
+    ("e", "title"),
+    ("w", "when"),
+    ("a", "categories"),
+    ("o", "note"),
+    ("Ctrl-G", "$EDITOR"),
+    ("d", "done"),
+    ("i", "info"),
+    ("Esc", "list"),
+];
+
+pub(crate) static ITEM_PANE_CATEGORY_HINTS: &[(&str, &str)] = &[
+    ("Type", "find"),
+    ("\u{2191}/\u{2193}", "choose"),
+    ("Enter", "apply"),
+    ("Esc", "cancel"),
+];
+
+pub(crate) static ITEM_PANE_TITLE_HINTS: &[(&str, &str)] = &[
+    ("Enter/Esc", "save"),
+    ("Ctrl-Z", "undo typing"),
+    ("Ctrl-G", "$EDITOR"),
+];
+
+pub(crate) static ITEM_PANE_WHEN_HINTS: &[(&str, &str)] =
+    &[("Enter/Esc", "save"), ("Ctrl-Z", "undo typing")];
+
+pub(crate) static ITEM_PANE_NOTE_HINTS: &[(&str, &str)] = &[
+    ("Esc", "save"),
+    ("Ctrl-Z", "undo typing"),
+    ("Ctrl-G", "$EDITOR"),
+];
 
 /// Category manager tree-focus hints. `J/K` reorder among siblings and
 /// `H/L` change nesting level — keys must match `handle_category_manager_key`

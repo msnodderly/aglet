@@ -294,6 +294,8 @@ pub(super) const BOARD_ITEM_MIN_WIDTH: usize = 12;
 pub(super) const BOARD_CATEGORY_TARGET_WIDTH: usize = 34;
 pub(super) const BOARD_CATEGORY_MIN_WIDTH: usize = 14;
 pub(super) const BOARD_DYNAMIC_ITEM_MIN_WIDTH: usize = 12;
+/// Narrowest item column the side pane may leave the board.
+pub(super) const BESIDE_PANE_ITEM_MIN_WIDTH: usize = 28;
 pub(super) const BOARD_TRUNCATION_SUFFIX: &str = "...";
 
 #[derive(Clone, Debug)]
@@ -326,6 +328,11 @@ pub(super) fn column_heading_ineligibility_reason(category: &Category) -> Option
         return None;
     }
     category.children.is_empty().then_some("leaf tag")
+}
+
+/// Width a configured column asks for, at least 8.
+pub(super) fn configured_column_width(column: &Column) -> usize {
+    (column.width as usize).max(8)
 }
 
 /// Determine the ColumnKind for a given heading category.
@@ -367,10 +374,8 @@ pub(super) fn compute_board_layout(
 
     let cat_by_id: HashMap<CategoryId, &Category> = categories.iter().map(|c| (c.id, c)).collect();
 
-    let mut configured_widths: Vec<usize> = view_columns
-        .iter()
-        .map(|col| (col.width as usize).max(8))
-        .collect();
+    let mut configured_widths: Vec<usize> =
+        view_columns.iter().map(configured_column_width).collect();
     let configured_total: usize = configured_widths.iter().sum();
     let mut item_width = available.saturating_sub(configured_total);
 
@@ -853,9 +858,9 @@ pub(super) struct InputPanelPopupRegions {
     /// Optional context line near text input (NumericValue/AddItem).
     pub(super) context: Option<Rect>,
     pub(super) text: Rect,
-    /// When-date input line (AddItem/EditItem only).
+    /// When-date input line (AddItem only).
     pub(super) when: Option<Rect>,
-    /// Present for AddItem / EditItem; absent for NameInput.
+    /// Present for AddItem; absent for NameInput.
     pub(super) note: Option<Rect>,
     /// Bordered multi-line region for the inline category list.
     pub(super) categories: Option<Rect>,
@@ -890,7 +895,7 @@ pub(super) fn input_panel_popup_regions(
         InputPanelKind::NameInput => 2,
         InputPanelKind::NumericValue | InputPanelKind::CategoryCreate => 3,
         InputPanelKind::WhenDate => 4,
-        InputPanelKind::AddItem | InputPanelKind::EditItem => 7,
+        InputPanelKind::AddItem => 7,
     };
     if inner.height < min_height {
         return None;
@@ -937,7 +942,7 @@ pub(super) fn input_panel_popup_regions(
                 ..Default::default()
             }
         }
-        InputPanelKind::AddItem | InputPanelKind::EditItem => {
+        InputPanelKind::AddItem => {
             // text, when-date input, static context, note | categories, help
             let [text, when, context, middle, help] =
                 Layout::vertical([Length(1), Length(1), Length(1), Min(3), Length(1)]).areas(inner);
@@ -1066,6 +1071,12 @@ pub(super) fn add_capture_status_message(
         format!(" | warning unknown_hashtags={}", unknown_hashtags.join(","))
     };
     match parsed_when {
+        Some(when) if when_input.is_empty() => {
+            format!(
+                "Item added | When {}, from the text{warning}",
+                format_when_echo(when)
+            )
+        }
         Some(when) => format!(
             "Item added | {}{warning}",
             when_saved_status(when_input, when)
@@ -1201,7 +1212,7 @@ mod tests {
     #[test]
     fn edit_item_popup_regions_keep_note_and_side_pane_split() {
         let area = Rect::new(0, 0, 100, 30);
-        let regions = input_panel_popup_regions(area, crate::input_panel::InputPanelKind::EditItem)
+        let regions = input_panel_popup_regions(area, crate::input_panel::InputPanelKind::AddItem)
             .expect("regions");
 
         assert!(regions.note.is_some(), "edit popup should keep note pane");

@@ -672,8 +672,10 @@ impl<'a> Aglet<'a> {
         }
         let mut item = self.store.get_item(item_id)?;
         let now = Timestamp::now();
-        let now_utc = now.to_zoned(jiff::tz::TimeZone::UTC).datetime();
-        let done_at = now_utc.round(jiff::Unit::Second).unwrap_or(now_utc);
+        // Local time, as `when_date` is: date rules and datebooks compare both
+        // with local dates.
+        let now_local = now.to_zoned(jiff::tz::TimeZone::system()).datetime();
+        let done_at = now_local.round(jiff::Unit::Second).unwrap_or(now_local);
         item.is_done = true;
         item.done_date = Some(done_at);
         item.modified_at = now;

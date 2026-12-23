@@ -24,16 +24,17 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 **Items**
 
-|                 |                                                 |
-|-----------------|-------------------------------------------------|
-| `n`             | Add a new item to the focused section           |
-| `e` / `Enter`   | Edit selected item (Enter adds when empty)      |
-| `a`             | Assign categories to current item or selection  |
-| `d` / `D`       | Toggle done on selected item(s)                 |
-| `r` / `x`       | Remove from view / delete selected item(s)      |
-| `b` / `B`       | Open dependency link wizard (blocked-by/blocks) |
-| `=`             | Classify selected item(s) now                   |
-| `p` / `i` / `o` | Toggle preview sidebar / cycle preview mode     |
+|  |  |
+|----|----|
+| `n` | Add a new item to the focused section |
+| `Enter` | Open the item full screen (adds one when the section is empty) |
+| `e` / `w` / `a` / `o` | Edit the title / date / categories / note. On a selection, `a` opens the assign picker |
+| `d` / `D` | Toggle done on selected item(s) |
+| `r` / `x` | Remove from view / delete selected item(s) |
+| `b` / `B` | Link: blocked by / blocks another item |
+| `=` | Classify selected item(s) now |
+| `p` / `i` | Show or hide the side pane / switch it to info |
+| `PgUp` / `PgDn` | Scroll the side pane |
 
 **Selection**
 
@@ -48,7 +49,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 |  |  |
 |----|----|
-| `Up`/`k` `Down`/`j` | Move between items; scroll preview when focused |
+| `Up`/`k` `Down`/`j` | Move between items |
 | `Left`/`h` `Right`/`l` | Move between sections or columns |
 | `Tab` / `S-Tab` | Next / previous section (J/K jump section) |
 | `[` / `]` | Move item to previous / next section (or S-Up/S-Down) |
@@ -110,7 +111,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 ### TUI: Category Manager Keys
 
-**Purpose** The category manager is a full-screen mode for working with the category hierarchy. Open it with `c` or `F9`; press `Esc` to return.
+**Purpose** The category manager is a full-screen mode for working with the category hierarchy. Open it with `c`; `F9` opens and closes it. `Esc` goes from the details pane to the tree, and from the tree back to the main view.
 
 **Navigation**
 
@@ -125,16 +126,17 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 |----------------|-----------------------------------------|
 | `n`            | Create a sibling at the selected level  |
 | `N`            | Create a child of the selected category |
-| `e` / `F2`     | Edit the selected category name         |
+| `r`            | Rename the selected category            |
+| `e`            | Turn Exclusive on or off                |
 | `S` / `Ctrl-S` | Save category edits                     |
-| `Esc`          | Return to the main view                 |
+| `Esc`          | Save and go back one level              |
 
 **Reorder**
 
-|                       |                                                |
-|-----------------------|------------------------------------------------|
-| `H` / `J` / `K` / `L` | Reorder the selected category                  |
-| `<<` / `>>`           | Change the category's depth (promote / demote) |
+|                           |                                                |
+|---------------------------|------------------------------------------------|
+| `J` / `K`                 | Move the category down / up among its siblings |
+| `H` / `L`, or `<<` / `>>` | Change the category's depth (promote / demote) |
 
 **Details** The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag or Numeric), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.
 
@@ -204,6 +206,41 @@ Within the inline category list:
 [Edit an item](#edit-an-item),
 [Add a note](#add-a-note-to-an-item),
 [Assign a category](#assign-a-category)
+
+### TUI: Side Pane and Full Screen Keys
+
+**Purpose** `Enter` opens an item full screen. `p` shows it in a side pane that follows the cursor in the list. Both edit in place, one field at a time, with the same keys. With neither open, the side pane appears for the edit and then closes. Each field saves when you finish it, and `Ctrl-Z` undoes it.
+
+|  |  |
+|----|----|
+| `Enter` | Open the item full screen, then write in its note |
+| `e` | Edit the title; `Enter` or `Esc` saves |
+| `w` | Type a date over the old one; empty clears it. `Enter` or `Esc` saves |
+| `a` | Type part of a category name, or press `Down` to browse; `Enter` adds it, or removes it if assigned. `cost 300` sets a number. `Esc` leaves without a change |
+| `o` | Write in the note; `Esc` saves |
+| `i` | Switch to info: id, times, and why the item has each category |
+| `Ctrl-G` | Open the note, or the title being edited, in `$EDITOR` |
+| `j` / `k` | Next / previous item |
+| `Esc` | Full screen: back to the list |
+
+**Columns** The side pane needs 100 columns; on a narrower terminal, or with horizontal lanes, it goes under the board. Beside the board it replaces the All Categories column. Other columns keep their width, and the ones on the right are hidden until the item column is at least 28 wide. The section title counts them (`+2 columns`). The column under the cursor always shows, and `p` hides the pane to bring them all back.
+
+**In any text field**
+
+|  |  |
+|----|----|
+| `Ctrl-U` / `Ctrl-K` | Delete to the start / end of the line |
+| `Ctrl-W` | Delete the word before the cursor |
+| `Ctrl-A` / `Ctrl-E` | Go to the start / end of the line |
+| `Alt-Left` / `Alt-Right` | Move by word (or `Ctrl`) |
+| `Shift` + arrows | Select |
+| `Ctrl-C` / `Ctrl-X` / `Ctrl-V` | Copy / cut / paste with the system clipboard |
+| `Ctrl-Z` / `Ctrl-Y` | Undo / redo typing |
+
+**Pasting** A paste goes into the open text field as one piece and is never run as commands. In a one-line field its lines are joined with spaces. The clipboard keys use `wl-copy`, `xclip`, or `pbcopy`; over SSH, use your terminal's own paste shortcut.
+
+**See also**  
+[Edit an item](#edit-an-item)
 
 ### TUI: Datebook Keys
 
@@ -277,10 +314,10 @@ Change an item's text, note, or done state.
 
 TUI steps  
 1.  Select the item.
-2.  Press `e` (or `Enter`) to open the editor.
-3.  Edit the text or Tab to the note. Toggle inline category assignments if
-    desired.
-4.  Press `Ctrl-S` to save, `Esc` to cancel.
+2.  Press `e` for the title, `w` for the date,
+    `a` for categories, or `o` for the note.
+3.  Type the change and press `Enter`, or `Esc` in the
+    note, to save it. `Ctrl-Z` undoes it.
 
 CLI steps  
     aglet edit <ITEM> --text "New title"
@@ -311,12 +348,12 @@ Attach a longer body of text to an item. Notes hold detail that does not
 belong in the one-line title.
 
 TUI steps  
-1.  Open the item with `e` (or `n` for a new item).
-2.  Press `Tab` to move from the title to the Note field.
-3.  Type freely; the note is multi-line.
-4.  Press `Ctrl-G` to edit the note in `$EDITOR` for
+1.  Select the item and press `o`. (For a new item, press
+    `n`, then `Tab` to the Note field.)
+2.  Type freely; the note is multi-line.
+3.  Press `Ctrl-G` to edit the note in `$EDITOR` for
     longer text.
-5.  Press `Ctrl-S` to save.
+4.  Press `Ctrl-S` to save.
 
 CLI steps  
     aglet add "Plan offsite" --note "Book venue, send agenda"
@@ -569,12 +606,15 @@ Purpose
 Manually file an item under a category.
 
 TUI steps  
-1.  Select the item (or several with `Space`).
-2.  Press `a` to open the inline category picker.
-3.  Press `Space` to toggle a category's assignment without
+1.  For one item, press `a`, type part of the category name, and
+    press `Enter`.
+2.  For several, select them with `Space`, then press
+    `a` to open the assign picker. It can also put items into a
+    section of another view.
+3.  In the picker, press `Space` to toggle a category's assignment without
     closing, or `Enter` to apply the current result and close.
-4.  Press `/` to filter; from the filter box Tab, Shift-Tab, Up,
-    or Down returns focus to the narrowed list.
+4.  Type a name to filter the list; Tab, Shift-Tab, Up, or Down goes back to
+    it.
 
 CLI steps  
     aglet category assign <ITEM> Work
@@ -586,8 +626,8 @@ changes. Assigning a child also displays its parent (assigning High also
 shows Priority). For exclusive parents, only one child can be assigned.
 
 Note  
-Use the inline checklist in the item editor to assign categories while
-adding or editing an item.
+The new-item form has a category checklist, to assign categories while
+adding an item.
 
 **See also**  
 [Unassign a category](#unassign-a-category),
@@ -601,17 +641,16 @@ Purpose
 Remove a category from an item.
 
 TUI steps  
-Press `a` on the item, then `Space` on the assigned
-category to toggle it off; `Enter` applies and closes.
+Press `a` on the item. Its categories are listed first; choose one
+with `Down` or by typing its name, and press `Enter` to
+remove it.
 
 CLI steps  
     aglet category unassign <ITEM> Work
 
 How it works  
-Unassigning removes the explicit assignment row and reprocesses the item. If
-the category still matches by implicit string or profile condition, a live
-(non-sticky) assignment may reappear; sticky manual/action/accepted-suggestion
-assignments do not.
+Unassigning removes the explicit assignment row and reprocesses the item. The
+category stays off that item even when the text still matches it.
 
 Note  
 To stop a category from auto-matching entirely, turn off its implicit-string
@@ -656,8 +695,8 @@ or effort estimate.
 
 TUI steps  
 On a numeric column cell, press `Enter` to edit the value inline.
-In the item editor's inline category list, an assigned numeric category
-shows `- [N]` with an editable value field.
+Or press `a` on the item and type the name and the number, such
+as `cost 450`.
 
 CLI steps  
     aglet category set-value <ITEM> Cost 450.00
@@ -834,7 +873,8 @@ CLI steps
 
 TUI steps  
 Open the view editor (from the view picker), focus the SECTIONS pane, and
-add or edit sections there.
+add or edit sections there. A section you leave unnamed takes the name of the
+category it includes.
 
 How it works  
 Each section has its own include criteria. Items that match land in that
@@ -1063,7 +1103,8 @@ Record that one item must wait for another, or relate two items.
 
 TUI steps  
 Press `b` or `B` on an item (or selection) to open the
-dependency link wizard and choose the blocked-by / blocks relationship.
+link wizard, type part of the other item's title, and press
+`Enter`.
 
 CLI steps  
     aglet link depends-on <ITEM> <PREREQUISITE>
@@ -1146,8 +1187,10 @@ Create dependency links interactively in the TUI.
 
 TUI steps  
 Press `b` or `B` on an item or a multi-item selection
-to open the wizard, then pick the other item and the relationship direction
-(blocked-by or blocks).
+to open the wizard. Type part of the other item's title and press
+`Enter` to link it. `b` means blocked by,
+`B` means blocks; `Tab` goes to the relationship to
+choose another.
 
 How it works  
 The wizard writes the same depends-on / blocks links as the CLI. With a

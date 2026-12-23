@@ -728,7 +728,7 @@ pub fn extract_item_date(item: &Item, source: DateSource) -> Option<DateTime> {
         DateSource::When => item.when_date,
         DateSource::Done => item.done_date,
         DateSource::Entry => {
-            let zdt = item.created_at.to_zoned(jiff::tz::TimeZone::UTC);
+            let zdt = item.created_at.to_zoned(jiff::tz::TimeZone::system());
             Some(zdt.datetime())
         }
     }
@@ -2552,8 +2552,11 @@ mod tests {
             extract_item_date(&item, DateSource::Done),
             Some(datetime(2026, 4, 7, 11, 0))
         );
-        // Entry source derives from created_at (UTC timestamp)
-        assert!(extract_item_date(&item, DateSource::Entry).is_some());
+        // Entry is the local time of created_at.
+        let created = datetime(2026, 4, 7, 23, 30);
+        let local = created.to_zoned(jiff::tz::TimeZone::system()).unwrap();
+        item.created_at = local.timestamp();
+        assert_eq!(extract_item_date(&item, DateSource::Entry), Some(created));
     }
 
     #[test]

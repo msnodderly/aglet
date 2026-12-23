@@ -1,4 +1,5 @@
 use super::*;
+use crate::modes::item_pane::PaneField;
 
 const WORKFLOW_ROLE_PICKER_HINTS: &[(&str, &str)] = &[
     ("j/k", "pick"),
@@ -21,14 +22,14 @@ impl App {
         let hint_pairs = self.footer_hint_pairs();
         // Build width-aware hint line with styled key:desc spans
         let available = width.saturating_sub(4) as usize; // borders + padding
-        let help_suffix_len = "?:help".len();
+        let show_help = self.question_mark_opens_help();
+        // Room for "  ?:help" at the end.
+        let reserve = if show_help { "  ?:help".len() } else { 0 };
         let mut spans: Vec<Span<'_>> = Vec::new();
         let mut used = 0usize;
         for (key, desc) in &hint_pairs {
             let separator = if spans.is_empty() { 0 } else { 2 }; // "  "
             let entry_len = key.len() + 1 + desc.len() + separator;
-            // Reserve space for the help suffix unless this is the help entry
-            let reserve = if *key != "?" { help_suffix_len + 2 } else { 0 };
             if used + entry_len + reserve > available && !spans.is_empty() {
                 break;
             }
@@ -40,8 +41,7 @@ impl App {
             spans.push(Span::styled(desc.to_string(), MUTED));
             used += entry_len;
         }
-        // Add ?:help if not already present
-        if !hint_pairs.iter().any(|(k, _)| *k == "?") {
+        if show_help {
             if !spans.is_empty() {
                 spans.push(Span::raw("  "));
             }
@@ -49,6 +49,15 @@ impl App {
             spans.push(Span::styled("help", MUTED));
         }
         Paragraph::new(vec![Line::from(status), Line::from(spans)]).block(Block::bordered())
+    }
+
+    /// Elsewhere `?` does nothing or types a character.
+    fn question_mark_opens_help(&self) -> bool {
+        match self.mode {
+            Mode::Normal | Mode::SuggestionReview => true,
+            Mode::ItemPane => self.pane_edit().is_none(),
+            _ => false,
+        }
     }
 
     fn footer_status_text(&self) -> String {
@@ -61,7 +70,8 @@ impl App {
                     .unwrap_or("section");
                 let match_count = self.current_slot().map(|s| s.items.len()).unwrap_or(0);
                 format!(
-                    "[{section_name}] {match_count} matches ({})",
+                    "[{section_name}] {match_count} match{} ({})",
+                    modes::confirm_delete::plural_es(match_count),
                     self.search_mode.label()
                 )
             }
@@ -102,7 +112,6 @@ impl App {
                     self.board_add_column_input_text().unwrap_or("")
                 )
             }
-            Mode::InspectUnassign => "Select assignment".to_string(),
             Mode::InputPanel => match &self.input_panel {
                 // Show the confirm prompt as status text
                 Some(panel) if panel.discard_confirm => {
@@ -112,7 +121,6 @@ impl App {
                     use input_panel::{InputPanelFocus, InputPanelKind};
                     let kind = match panel.kind {
                         InputPanelKind::AddItem => "Add item",
-                        InputPanelKind::EditItem => "Edit item",
                         InputPanelKind::NameInput => "Name input",
                         InputPanelKind::WhenDate => "When editor",
                         InputPanelKind::NumericValue => "Set value",
@@ -129,7 +137,7 @@ impl App {
                 }
                 None => self.status.clone(),
             },
-            Mode::Normal => self
+            Mode::Normal | Mode::ItemPane => self
                 .active_transient_status_text()
                 .map(str::to_string)
                 .unwrap_or_else(|| {
@@ -139,7 +147,7 @@ impl App {
                         parts.push(format!("[classifying {in_flight}…]"));
                     }
                     if let Some(suffix) = self.classification_pending_suffix() {
-                        if !self.status.contains("classification suggestion") {
+                        if !self.status.contains("pending suggestion") {
                             parts.push(suffix);
                         }
                     }
@@ -182,13 +190,13 @@ impl App {
                 } else if self.settings.workflow_role_picker.is_some() {
                     WORKFLOW_ROLE_PICKER_HINTS
                 } else if self.category_manager_details_note_editing() {
-                    &[("Tab", "next section"), ("Esc", "stop edit")]
+                    &[("Tab", "next section"), ("Esc", "save")]
                 } else if self.category_manager_details_also_match_editing() {
                     &[
                         ("Type", "edit"),
                         ("Enter", "newline"),
                         ("Tab", "next section"),
-                        ("Esc", "stop edit"),
+                        ("Esc", "save"),
                     ]
                 } else if let Some(action) = self.cm().and_then(|s| s.inline_action.as_ref()) {
                     match action {
@@ -212,7 +220,7 @@ impl App {
                         ("Enter", "apply+back"),
                         ("Space", "toggle"),
                         ("Tab", "section"),
-                        ("Esc", "close"),
+                        ("Esc", "back"),
                     ]
                 } else {
                     CATEGORY_MANAGER_TREE_HINTS
@@ -256,7 +264,6 @@ impl App {
                 }
                 return hints;
             }
-            Mode::InspectUnassign => INSPECT_UNASSIGN_HINTS,
             Mode::InputPanel => {
                 use input_panel::{InputPanelFocus, InputPanelKind};
                 match &self.input_panel {
@@ -304,6 +311,13 @@ impl App {
                     ],
                 }
             }
+            Mode::ItemPane => match self.pane_edit().map(|edit| edit.field) {
+                None => ITEM_PANE_HINTS,
+                Some(PaneField::Title) => ITEM_PANE_TITLE_HINTS,
+                Some(PaneField::When) => ITEM_PANE_WHEN_HINTS,
+                Some(PaneField::Categories) => ITEM_PANE_CATEGORY_HINTS,
+                Some(PaneField::Note) => ITEM_PANE_NOTE_HINTS,
+            },
             Mode::Normal => return self.normal_footer_hints(),
         };
         hints.to_vec()
@@ -369,11 +383,16 @@ impl App {
             vec![
                 ("S", "save"),
                 ("p", "hide"),
-                ("Tab", "sections"),
+                ("Tab", "settings"),
                 ("Esc", "close"),
             ]
         } else {
-            // Details pane
+            // Details pane, of the view or of a section
+            let next_pane = if Self::view_edit_showing_view_details(state) {
+                "sections"
+            } else {
+                "settings"
+            };
             let field_toggle = if state.sections_view_row_selected {
                 ("r", "name")
             } else {
@@ -384,7 +403,7 @@ impl App {
                 ("Enter", "edit"),
                 field_toggle,
                 ("p", "preview"),
-                ("Tab", "sections"),
+                ("Tab", next_pane),
                 ("Esc", "close"),
             ];
             if let Some(field) = Self::view_edit_active_field_label(state) {
