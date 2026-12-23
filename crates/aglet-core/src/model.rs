@@ -326,7 +326,7 @@ pub struct Item {
 
 /// One category on one item, and why it is there. `explanation` is the
 /// provenance; `source()` is derived from it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
     pub explanation: AssignmentExplanation,
     pub assigned_at: Timestamp,

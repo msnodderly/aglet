@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rust_decimal::Decimal;
 
 use crate::text_buffer::TextBuffer;
-use crate::SuggestionDecision;
+use crate::{App, SuggestionDecision};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum InputPanelKind {
@@ -114,6 +114,7 @@ pub(crate) struct InputPanel {
     original_note: String,
     original_categories: HashSet<CategoryId>,
     pub(crate) original_when: String,
+    pub(crate) original_recurrence_rule: Option<RecurrenceRule>,
 }
 
 impl InputPanel {
@@ -188,10 +189,45 @@ impl InputPanel {
         }
     }
 
-    /// Returns true if any field differs from its original value.
+    /// Whether the When field holds a different date than it opened with, or a
+    /// recurrence.
+    /// Compares parsed values, because leaving the field rewrites its text
+    /// (`2026-12-25` becomes `2026-12-25 00:00`) without changing the date.
+    pub(crate) fn when_changed(&self) -> bool {
+        let current = self.when_buffer.trimmed();
+        if current == self.original_when {
+            return false;
+        }
+        match (
+            App::parse_when_datetime_input(current),
+            App::parse_when_datetime_input(&self.original_when),
+        ) {
+            // A typed rule ("every friday") counts even when it lands on the
+            // same date.
+            (Ok(Some((_, Some(_)))), _) => true,
+            (Ok(current), Ok(original)) => {
+                current.map(|(date, _)| date) != original.map(|(date, _)| date)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether saving would write a recurrence rule the item did not have.
+    fn recurrence_changed(&self) -> bool {
+        self.parsed_recurrence_rule.is_some()
+            && self.parsed_recurrence_rule != self.original_recurrence_rule
+    }
+
+    /// Returns true if closing the panel without saving would lose an edit.
     pub(crate) fn is_dirty(&self) -> bool {
         self.text.text() != self.original_text
             || self.note.text() != self.original_note
+            || self.when_changed()
+            || self.recurrence_changed()
+            || self
+                .pending_suggestions
+                .iter()
+                .any(|(_, decision)| *decision != SuggestionDecision::Pending)
             || self.categories != self.original_categories
             || self.numeric_buffers.iter().any(|(cat_id, buf)| {
                 let current: Option<Decimal> = buf.text().trim().parse().ok();

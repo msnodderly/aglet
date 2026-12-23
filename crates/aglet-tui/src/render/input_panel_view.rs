@@ -97,7 +97,9 @@ impl App {
                 panel.when_buffer.text(),
                 panel.when_buffer.cursor(),
             )),
-            InputPanelFocus::Categories if panel.kind != InputPanelKind::EditItem => {
+            InputPanelFocus::Categories
+                if panel.kind != InputPanelKind::EditItem || panel.category_filter_editing =>
+            {
                 if panel.category_filter_editing {
                     let filter = regions.categories_filter?;
                     let x =
@@ -348,8 +350,9 @@ impl App {
         if let Some(cat_rect) = regions.categories {
             let cat_focused = panel.focus == InputPanelFocus::Categories;
             frame.render_widget(focus_pane("Categories", cat_focused), cat_rect);
-            let cat_inner = regions.categories_inner.unwrap_or(cat_rect);
+            let mut cat_inner = regions.categories_inner.unwrap_or(cat_rect);
             if panel.category_filter_editing {
+                // The filter takes the first row; matches narrow below it.
                 frame.render_widget(
                     Paragraph::new(Line::from(Span::styled(
                         format!("{FILTER_PREFIX}{}", panel.category_filter.text()),
@@ -357,9 +360,10 @@ impl App {
                     ))),
                     regions.categories_filter.unwrap_or(cat_inner),
                 );
-            } else {
-                self.render_input_panel_category_list(frame, cat_inner, panel, cat_focused);
+                cat_inner.y = cat_inner.y.saturating_add(1);
+                cat_inner.height = cat_inner.height.saturating_sub(1);
             }
+            self.render_input_panel_category_list(frame, cat_inner, panel, cat_focused);
         }
 
         // Type picker (CategoryCreate only)

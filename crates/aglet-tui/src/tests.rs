@@ -4,6 +4,7 @@ mod category_manager;
 mod confirm_delete;
 mod help_panel;
 mod item_assign;
+mod item_edit;
 mod view_picker;
 
 use std::collections::{HashMap, HashSet};
