@@ -186,6 +186,8 @@ impl App {
 
         match item.note.as_deref() {
             Some(note) if !note.trim().is_empty() => lines.extend(wrap_note(note, width)),
+            _ if self.adding_item() => {}
+            _ if edit.is_some() => lines.push(muted_line("No note")),
             _ => lines.push(muted_line("No note. o to write one")),
         }
         lines.extend(self.item_tail_lines(item, width, full_screen));
@@ -198,7 +200,16 @@ impl App {
                 height: rows,
                 ..text_area
             };
-            render_text_input(frame, title_area, edit, TITLE);
+            if edit.buffer.text().is_empty() {
+                frame.render_widget(Paragraph::new(muted_line("  Title")), title_area);
+                let cursor = Rect {
+                    width: 1,
+                    ..title_area
+                };
+                render_text_input(frame, cursor, edit, TITLE);
+            } else {
+                render_text_input(frame, title_area, edit, TITLE);
+            }
             lines_area.y += rows;
             lines_area.height -= rows;
         }

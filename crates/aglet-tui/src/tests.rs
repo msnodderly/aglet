@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    add_capture_status_message, board_column_widths, board_item_label, board_table_spacing_budget,
-    bucket_target_set_mut, build_category_rows, category_name_map, compute_board_layout,
+    board_column_widths, board_item_label, board_table_spacing_budget, bucket_target_set_mut,
+    build_category_rows, category_name_map, compute_board_layout,
     first_non_reserved_category_index, format_category_action, input_panel, input_panel_popup_area,
     item_assignment_labels, list_scroll_for_selected_line, next_index, next_index_clamped,
     should_render_unmatched_lane, text_buffer, truncate_board_cell, when_bucket_options,
@@ -3603,72 +3603,6 @@ fn move_slot_cursor_resets_column_index() {
 }
 
 #[test]
-fn add_capture_status_message_includes_parsed_datetime_when_present() {
-    let when = Date::new(2026, 2, 24).expect("valid date").at(15, 0, 0, 0);
-
-    assert_eq!(
-        add_capture_status_message(Some(when), "2026-02-24 15:00", &[]),
-        "Item added | When saved as 2026-02-24 15:00"
-    );
-}
-
-#[test]
-fn add_capture_status_message_defaults_when_no_datetime() {
-    assert_eq!(add_capture_status_message(None, "", &[]), "Item added");
-    let when = Date::new(2026, 2, 24).expect("valid date").at(0, 0, 0, 0);
-    assert_eq!(
-        add_capture_status_message(Some(when), "", &[]),
-        "Item added | When 2026-02-24, from the text"
-    );
-}
-
-#[test]
-fn add_capture_status_message_includes_unknown_hashtag_warning() {
-    assert_eq!(
-        add_capture_status_message(None, "", &["office".to_string(), "someday".to_string()]),
-        "Item added | warning unknown_hashtags=office,someday"
-    );
-}
-
-#[test]
-fn when_saved_status_echoes_canonical_input_without_interpretation_note() {
-    let dt = Date::new(2026, 6, 12).expect("valid date").at(0, 0, 0, 0);
-    assert_eq!(
-        super::when_saved_status("2026-06-12", dt),
-        "When saved as 2026-06-12"
-    );
-    // The normalized buffer form (with explicit midnight) is also canonical.
-    assert_eq!(
-        super::when_saved_status("2026-06-12 00:00", dt),
-        "When saved as 2026-06-12"
-    );
-}
-
-#[test]
-fn when_saved_status_reports_interpretation_for_garbage_suffix_input() {
-    let dt = Date::new(2026, 6, 12).expect("valid date").at(0, 0, 0, 0);
-    assert_eq!(
-        super::when_saved_status("2026-06-12 00:00X", dt),
-        "When saved as 2026-06-12 (interpreted from \"2026-06-12 00:00X\")"
-    );
-}
-
-#[test]
-fn when_saved_status_reports_interpretation_for_relative_phrases() {
-    let dt = Date::new(2026, 6, 13).expect("valid date").at(0, 0, 0, 0);
-    assert_eq!(
-        super::when_saved_status("tomorrow", dt),
-        "When saved as 2026-06-13 (interpreted from \"tomorrow\")"
-    );
-}
-
-#[test]
-fn format_when_echo_keeps_time_when_not_midnight() {
-    let dt = Date::new(2026, 6, 12).expect("valid date").at(15, 30, 0, 0);
-    assert_eq!(super::format_when_echo(dt), "2026-06-12 15:30");
-}
-
-#[test]
 fn auto_assign_outside_criteria_flags_unrelated_category() {
     let todos = Category::new("TODOs".to_string());
     let overdue = Category::new("Overdue".to_string());
@@ -4274,9 +4208,8 @@ fn item_assign_popup_cursor_tracks_edit_cursor_not_just_input_end() {
 #[test]
 fn input_panel_cursor_position_uses_popup_area() {
     let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("abcd".to_string());
+    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::NameInput);
+    let panel = input_panel::InputPanel::new_name_input("abcd", "View name");
     let app = App {
         mode: Mode::InputPanel,
         input_panel: Some(panel),
@@ -4306,77 +4239,6 @@ fn input_panel_cursor_position_uses_popup_area() {
     );
     assert!(cx < popup.x + popup.width, "cursor x in bounds");
     assert!(cy < popup.y + popup.height, "cursor y in bounds");
-}
-
-#[test]
-fn input_panel_cursor_position_is_set_for_note_focus() {
-    let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("Title".to_string());
-    panel.note.set("line one\nline two".to_string());
-    panel.focus = input_panel::InputPanelFocus::Note;
-    panel.note = text_buffer::TextBuffer::with_cursor("line one\nline two".to_string(), 10);
-    let app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(panel),
-        ..App::default()
-    };
-
-    let pos = if let Some(panel) = &app.input_panel {
-        app.input_panel_cursor_position(popup, panel)
-    } else {
-        None
-    };
-    assert!(
-        pos.is_none(),
-        "note cursor is handled by tui-textarea widget, not terminal cursor"
-    );
-}
-
-#[test]
-fn input_panel_cursor_position_stays_hidden_without_a_category_row() {
-    let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("Title".to_string());
-    panel.note.set("line one\nline two".to_string());
-    panel.focus = input_panel::InputPanelFocus::Categories;
-    let app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(panel),
-        ..App::default()
-    };
-
-    let pos = if let Some(panel) = &app.input_panel {
-        app.input_panel_cursor_position(popup, panel)
-    } else {
-        None
-    };
-    assert_eq!(pos, None, "actions focus should not place a text cursor");
-}
-
-#[test]
-fn input_panel_cursor_position_is_set_for_when_focus() {
-    let screen = Rect::new(0, 0, 120, 40);
-    let popup = input_panel_popup_area(screen, input_panel::InputPanelKind::AddItem);
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("Title".to_string());
-    panel.when_buffer.set("tomorrow".to_string());
-    panel.focus = input_panel::InputPanelFocus::When;
-    panel.when_buffer = text_buffer::TextBuffer::with_cursor("tomorrow".to_string(), 3);
-    let app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(panel),
-        ..App::default()
-    };
-
-    let pos = if let Some(panel) = &app.input_panel {
-        app.input_panel_cursor_position(popup, panel)
-    } else {
-        None
-    };
-    assert!(pos.is_some(), "when focus should place a cursor");
 }
 
 #[test]
@@ -4511,266 +4373,6 @@ fn category_manager_condition_cursor_position_tracks_date_value_input() {
 }
 
 #[test]
-fn enter_on_empty_slot_opens_add_item_panel() {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after epoch")
-        .as_nanos();
-    let db_path = std::env::temp_dir().join(format!("aglet-tui-empty-slot-enter-{nanos}.ag"));
-    let store = Store::open(&db_path).expect("open temp db");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh app");
-    app.mode = Mode::Normal;
-    assert!(app.selected_item_id().is_none(), "slot should start empty");
-
-    app.handle_normal_key(KeyCode::Enter.into(), &aglet)
-        .expect("enter opens add panel");
-    assert_eq!(app.mode, Mode::InputPanel);
-    let panel = app.input_panel.as_ref().expect("input panel opens");
-    assert_eq!(panel.kind, input_panel::InputPanelKind::AddItem);
-    assert_eq!(panel.focus, input_panel::InputPanelFocus::Text);
-    assert!(
-        app.status.starts_with("Add item:"),
-        "status should describe add-item mode"
-    );
-
-    drop(store);
-    remove_test_db(&db_path);
-}
-
-#[test]
-fn add_item_panel_context_is_static_not_inline_with_text_input() {
-    let mut app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "Unassigned",
-            &std::collections::HashSet::new(),
-            &[],
-        )),
-        ..App::default()
-    };
-    if let Some(panel) = &mut app.input_panel {
-        panel.text.set("Draft title".to_string());
-    }
-
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let lines = terminal_buffer_lines(&terminal);
-
-    let text_line = lines
-        .iter()
-        .find(|line| line.contains("Description: Draft title"))
-        .expect("text input line should be rendered");
-    assert!(
-        !text_line.contains("Adding to"),
-        "add-item context should not float inline with text input: {text_line:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Adding to \"Unassigned\"")),
-        "context should still be visible in a static row"
-    );
-}
-
-#[test]
-fn add_item_panel_context_names_auto_assign_categories_in_help_row() {
-    let overdue = Category::new("Overdue".to_string());
-    let mut on_insert = std::collections::HashSet::new();
-    on_insert.insert(overdue.id);
-
-    let mut app = App {
-        mode: Mode::InputPanel,
-        categories: vec![overdue],
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "TODOs",
-            &on_insert,
-            &["Overdue".to_string()],
-        )),
-        ..App::default()
-    };
-    app.category_rows = build_category_rows(&app.categories);
-    if let Some(panel) = &mut app.input_panel {
-        panel.text.set("Draft title".to_string());
-    }
-
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let lines = terminal_buffer_lines(&terminal);
-
-    let context_line = lines
-        .iter()
-        .find(|line| line.contains("Adding to \"TODOs\""))
-        .expect("context row should be rendered");
-    assert!(
-        context_line.contains("will assign: Overdue"),
-        "context should name the auto-assign categories: {context_line:?}"
-    );
-    let text_line = lines
-        .iter()
-        .find(|line| line.contains("Description: Draft title"))
-        .expect("text input line should be rendered");
-    assert!(
-        !text_line.contains("Adding to"),
-        "add-item context must stay off the Text> line: {text_line:?}"
-    );
-}
-
-#[test]
-fn add_item_panel_context_remains_single_static_row_in_narrow_layout() {
-    let mut app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "Unassigned",
-            &std::collections::HashSet::new(),
-            &[],
-        )),
-        ..App::default()
-    };
-    if let Some(panel) = &mut app.input_panel {
-        panel.text.set("Draft title".to_string());
-    }
-
-    let backend = TestBackend::new(60, 20);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let lines = terminal_buffer_lines(&terminal);
-
-    let context_row_count = lines
-        .iter()
-        .filter(|line| line.contains("Adding to \"Unassigned\""))
-        .count();
-    assert_eq!(
-        context_row_count, 1,
-        "add-item context should stay in one fixed row even in narrow layouts"
-    );
-}
-
-#[test]
-fn add_item_panel_shows_live_when_parse_preview() {
-    let mut app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "Unassigned",
-            &std::collections::HashSet::new(),
-            &[],
-        )),
-        ..App::default()
-    };
-    if let Some(panel) = &mut app.input_panel {
-        panel.focus = input_panel::InputPanelFocus::When;
-        panel.when_buffer.set("2026-06-12 00:00X".to_string());
-    }
-
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let lines = terminal_buffer_lines(&terminal);
-
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("When: 2026-06-12") && line.contains("interpreted from")),
-        "panel should show a live parse preview noting the interpretation: {lines:?}"
-    );
-}
-
-#[test]
-fn add_item_panel_shows_when_parse_error_preview() {
-    let mut app = App {
-        mode: Mode::InputPanel,
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "Unassigned",
-            &std::collections::HashSet::new(),
-            &[],
-        )),
-        ..App::default()
-    };
-    if let Some(panel) = &mut app.input_panel {
-        panel.focus = input_panel::InputPanelFocus::When;
-        panel.when_buffer.set("next weem".to_string());
-    }
-
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let lines = terminal_buffer_lines(&terminal);
-
-    assert!(
-        lines.iter().any(|line| line.contains("Could not parse")),
-        "panel should show a parse error preview for unparseable input: {lines:?}"
-    );
-}
-
-#[test]
-fn add_item_render_hides_reserved_categories_in_modal_list() {
-    let when = Category::new("When".to_string());
-    let entry = Category::new("Entry".to_string());
-    let done = Category::new("Done".to_string());
-    let todo = Category::new("TODO".to_string());
-    let motorcycles = Category::new("Motorcycles".to_string());
-
-    let mut app = App {
-        mode: Mode::InputPanel,
-        categories: vec![when, entry, done, todo, motorcycles],
-        input_panel: Some(input_panel::InputPanel::new_add_item(
-            "Garage",
-            &HashSet::new(),
-            &[],
-        )),
-        ..App::default()
-    };
-    app.category_rows = build_category_rows(&app.categories);
-    if let Some(panel) = &mut app.input_panel {
-        panel.focus = input_panel::InputPanelFocus::Categories;
-        panel.category_cursor = 1;
-    }
-
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal
-        .draw(|frame| app.draw(frame))
-        .expect("render add-item panel");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-
-    assert!(
-        !rendered.contains("When [reserved]"),
-        "rendered add-item list should hide reserved When: {rendered}"
-    );
-    assert!(
-        !rendered.contains("Entry [reserved]"),
-        "rendered add-item list should hide reserved Entry: {rendered}"
-    );
-    assert!(
-        !rendered.contains("Done [reserved]"),
-        "rendered add-item list should hide reserved Done: {rendered}"
-    );
-    assert!(
-        rendered.contains("TODO"),
-        "rendered add-item list should still show user categories: {rendered}"
-    );
-    assert!(
-        rendered.contains("Motorcycles"),
-        "rendered add-item list should still show later user categories: {rendered}"
-    );
-}
-
-#[test]
 fn add_item_save_submits_background_classification() {
     let store = Store::open_memory().expect("memory store");
     let classifier = SubstringClassifier;
@@ -4791,14 +4393,9 @@ fn add_item_save_submits_background_classification() {
 
     let mut app = App::default();
     app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_add_item("Unassigned", &HashSet::new(), &[]);
-    panel.text.set("Plan travel".to_string());
-    panel.focus = input_panel::InputPanelFocus::Categories;
-    app.mode = Mode::InputPanel;
-    app.input_panel = Some(panel);
-
-    // S saves from Categories focus
-    app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
+    app.begin_new_item();
+    app.handle_paste("Plan travel", &aglet).expect("type title");
+    app.handle_key(KeyCode::Enter.into(), &aglet)
         .expect("save item");
 
     // Save should happen immediately (no blocking overlay).
@@ -5000,69 +4597,6 @@ fn list_scroll_keeps_selected_line_visible() {
     assert_eq!(list_scroll_for_selected_line(area, Some(0)), 0);
     assert_eq!(list_scroll_for_selected_line(area, Some(7)), 0);
     assert_eq!(list_scroll_for_selected_line(area, Some(8)), 1);
-}
-
-#[test]
-fn add_item_when_enter_saves_and_keeps_an_unreadable_date_open() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("Plan travel".to_string());
-    panel.when_buffer.set("blorp".to_string());
-    panel.focus = input_panel::InputPanelFocus::When;
-    app.mode = Mode::InputPanel;
-    app.input_panel = Some(panel);
-
-    app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-        .expect("refuse the date");
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert!(app.status.starts_with("Could not parse"), "{}", app.status);
-
-    let panel = app.input_panel.as_mut().expect("panel");
-    panel.when_buffer.set("every monday".to_string());
-    app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-        .expect("save");
-    assert_eq!(app.mode, Mode::Normal, "{}", app.status);
-    let items = store.list_items().expect("items");
-    assert_eq!(items.len(), 1);
-    assert!(items[0].recurrence_rule.is_some());
-}
-
-#[test]
-fn add_item_when_tab_recalculates_and_advances_focus() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let item = Item::new("Plan travel".to_string());
-    store.create_item(&item).expect("create item");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("Plan travel".to_string());
-    panel.when_buffer.set("tomorrow".to_string());
-    panel.focus = input_panel::InputPanelFocus::When;
-    app.mode = Mode::InputPanel;
-    app.input_panel = Some(panel);
-
-    app.handle_input_panel_key(KeyCode::Tab.into(), &aglet)
-        .expect("recalculate when and advance");
-
-    assert_eq!(app.mode, Mode::InputPanel);
-    assert_eq!(
-        app.input_panel.as_ref().unwrap().focus,
-        input_panel::InputPanelFocus::Note
-    );
-    assert_ne!(
-        app.input_panel.as_ref().unwrap().when_buffer.text(),
-        "tomorrow"
-    );
-    assert!(app.status.starts_with("When set to "));
 }
 
 #[test]
@@ -7615,33 +7149,6 @@ fn normal_mode_footer_hints_hide_numeric_shortcuts_for_non_numeric_column_focus(
 }
 
 #[test]
-fn add_item_panel_note_focus_hides_capital_s_save_hint() {
-    let mut panel =
-        input_panel::InputPanel::new_add_item("Title", &std::collections::HashSet::new(), &[]);
-    panel.focus = input_panel::InputPanelFocus::Note;
-    let mut app = App {
-        mode: Mode::InputPanel,
-        status: "Adding".to_string(),
-        input_panel: Some(panel),
-        ..App::default()
-    };
-
-    let backend = TestBackend::new(220, 24);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal.draw(|frame| app.draw(frame)).expect("render app");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-
-    assert!(
-        rendered.contains("Type note  Enter:new line  Ctrl-S:save  Tab:categories  Esc:cancel"),
-        "add-item note help should describe note editing and Ctrl-S save: {rendered}"
-    );
-    assert!(
-        !rendered.contains("  S:save"),
-        "add-item note focus should not show capital-S save until focus leaves text input: {rendered}"
-    );
-}
-
-#[test]
 fn parse_external_editor_command_respects_shell_quotes() {
     let (command, args) =
         crate::app::parse_external_editor_command("\"/tmp/aglet editor\" --wait \"two words\"")
@@ -9572,7 +9079,7 @@ fn batch_assign_picker_space_assigns_existing_category_to_selected_items() {
         "selection stays active until assign mode exits"
     );
     assert!(
-        app.status.contains("Applied category Work to 2 items"),
+        app.status.contains("Added Work to 2 items"),
         "status should summarize batch result: {}",
         app.status
     );
@@ -9629,7 +9136,7 @@ fn batch_assign_picker_enter_assigns_existing_category_and_closes() {
     assert_eq!(app.mode, Mode::Normal);
     assert_eq!(app.selected_count(), 0);
     assert!(
-        app.status.contains("Applied category Work to 2 items"),
+        app.status.contains("Added Work to 2 items"),
         "status should preserve apply summary after closing: {}",
         app.status
     );
@@ -10211,7 +9718,7 @@ fn item_assign_view_pane_enter_applies_and_closes() {
     );
     assert_eq!(app.mode, Mode::Normal);
     assert!(
-        app.status.contains("Moved 1 item(s) to section"),
+        app.status.contains("Moved 1 item to section"),
         "status should preserve section move summary after closing: {}",
         app.status
     );
@@ -11036,24 +10543,6 @@ fn batch_delete_confirm_esc_preserves_selected_items() {
         "status should report cancel: {}",
         app.status
     );
-}
-
-#[test]
-fn input_panel_note_up_down_moves_cursor_between_lines() {
-    let mut panel = input_panel::InputPanel::new_add_item("Items", &HashSet::new(), &[]);
-    panel.text.set("hello".to_string());
-    // Set note buffer with multiline content and cursor mid-second-line.
-    panel.note = text_buffer::TextBuffer::with_cursor(
-        "first\nsecond".to_string(),
-        "first\nse".chars().count(),
-    );
-    panel.focus = input_panel::InputPanelFocus::Note;
-
-    panel.handle_key(KeyCode::Up, false);
-    assert_eq!(panel.note.cursor(), "fi".chars().count());
-
-    panel.handle_key(KeyCode::Down, false);
-    assert_eq!(panel.note.cursor(), "first\nse".chars().count());
 }
 
 #[test]
@@ -14943,7 +14432,7 @@ fn normal_mode_d_refuses_done_for_non_actionable_item() {
     assert!(!store.get_item(item.id).expect("load item").is_done);
     assert_eq!(
         app.status,
-        "Not done: the item needs a category marked Actionable. a adds one"
+        "Not done: none of its categories is marked Actionable. a adds one"
     );
 
     drop(store);

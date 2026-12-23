@@ -141,7 +141,7 @@ impl App {
                 }
             }
             KeyCode::Char('-') => self.open_remove_current_board_column_confirm(),
-            KeyCode::Char('n') => self.open_input_panel_add_item(),
+            KeyCode::Char('n') => self.begin_new_item(),
             KeyCode::Char('?') => self.mode = Mode::HelpPanel { scroll: 0 },
             KeyCode::Char('m') => self.toggle_current_view_section_flow(aglet)?,
             KeyCode::Char('z') => self.cycle_current_board_display_mode(aglet)?,
@@ -162,7 +162,7 @@ impl App {
                 if self.column_index != self.current_slot_item_column_index() {
                     self.open_category_column_editor();
                 } else if self.selected_item_id().is_none() {
-                    self.open_input_panel_add_item();
+                    self.begin_new_item();
                 } else {
                     self.open_item_full_screen();
                 }
@@ -448,9 +448,9 @@ impl App {
     ) -> TuiResult<()> {
         let item = self.item_by_id(item_id);
         let was_done = item.is_some_and(|item| item.is_done);
-        if !was_done && !item.is_some_and(|item| self.item_has_actionable_assignment(item)) {
+        if !was_done && !item.is_some_and(|item| can_be_marked_done(item, &self.categories)) {
             self.status =
-                "Not done: the item needs a category marked Actionable. a adds one".to_string();
+                "Not done: none of its categories is marked Actionable. a adds one".to_string();
             return Ok(());
         }
 
@@ -472,12 +472,6 @@ impl App {
         }
 
         self.apply_done_toggle_action(aglet, item_id, was_done, origin, &[])
-    }
-
-    fn item_has_actionable_assignment(&self, item: &Item) -> bool {
-        item.assignments
-            .keys()
-            .any(|id| self.category_by_id(*id).is_some_and(|c| c.is_actionable))
     }
 
     /// A batch marks done unless every item is already done.
@@ -503,7 +497,7 @@ impl App {
             let blocked_counts: Vec<usize> = action_item_ids
                 .iter()
                 .filter_map(|item_id| self.item_by_id(*item_id))
-                .filter(|item| !item.is_done && self.item_has_actionable_assignment(item))
+                .filter(|item| !item.is_done && can_be_marked_done(item, &self.categories))
                 .map(|item| self.blocked_item_ids(item.id).len())
                 .filter(|count| *count > 0)
                 .collect();
@@ -556,9 +550,9 @@ impl App {
                     skipped += 1;
                     continue;
                 }
-                Some(item) if mark_done && !self.item_has_actionable_assignment(item) => {
+                Some(item) if mark_done && !can_be_marked_done(item, &self.categories) => {
                     Some(format!(
-                        "item '{}' has no actionable category assignments",
+                        "'{}' has no category marked Actionable",
                         truncate_board_cell(&item.text, 24)
                     ))
                 }
@@ -1398,226 +1392,6 @@ mod tests {
     }
 
     #[test]
-    fn input_panel_category_filter_narrows_rows_and_toggles_match() {
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-
-        let alpha = Category::new("Alpha".to_string());
-        let beta = Category::new("Beta".to_string());
-        let gamma = Category::new("Gamma".to_string());
-
-        let mut app = App {
-            categories: vec![alpha.clone(), beta.clone(), gamma.clone()],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_add_item(
-            "Main",
-            &HashSet::new(),
-            &[],
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-
-        app.handle_input_panel_key(KeyCode::Char('/').into(), &aglet)
-            .expect("open filter");
-        app.handle_input_panel_key(KeyCode::Char('b').into(), &aglet)
-            .expect("type filter");
-        assert_eq!(
-            app.input_panel_visible_category_row_indices().len(),
-            1,
-            "filter should narrow rows to a single match"
-        );
-        assert_eq!(
-            app.input_panel_selected_category_row()
-                .map(|selection| selection.row.name),
-            Some("Beta".to_string())
-        );
-
-        app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-            .expect("finish filter editing");
-        app.handle_input_panel_key(KeyCode::Char(' ').into(), &aglet)
-            .expect("toggle selected category");
-
-        let panel = app.input_panel.as_ref().expect("panel");
-        assert!(panel.categories.contains(&beta.id));
-        assert!(!panel.categories.contains(&alpha.id));
-        assert!(!panel.categories.contains(&gamma.id));
-    }
-
-    #[test]
-    fn input_panel_filter_esc_exits_filter_editing_in_one_step() {
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-
-        let alpha = Category::new("Alpha".to_string());
-        let beta = Category::new("Beta".to_string());
-        let mut app = App {
-            categories: vec![alpha, beta],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_add_item(
-            "Main",
-            &HashSet::new(),
-            &[],
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-
-        app.handle_input_panel_key(KeyCode::Char('/').into(), &aglet)
-            .expect("open filter");
-        app.handle_input_panel_key(KeyCode::Char('b').into(), &aglet)
-            .expect("type filter");
-
-        app.handle_input_panel_key(KeyCode::Esc.into(), &aglet)
-            .expect("exit filter editing");
-        let panel = app.input_panel.as_ref().expect("panel");
-        assert!(!panel.category_filter_editing);
-        assert_eq!(panel.category_filter.text(), "b");
-        assert_eq!(app.mode, Mode::InputPanel);
-
-        app.handle_input_panel_key(KeyCode::Esc.into(), &aglet)
-            .expect("cancel panel");
-        assert_eq!(app.mode, Mode::Normal);
-    }
-
-    #[test]
-    fn input_panel_selection_skips_hidden_reserved_rows() {
-        let when = Category::new("When".to_string());
-        let entry = Category::new("Entry".to_string());
-        let done = Category::new("Done".to_string());
-
-        let issue_type = Category::new("Issue type".to_string());
-        let mut bug = Category::new("Bug".to_string());
-        bug.parent = Some(issue_type.id);
-
-        let status = Category::new("Status".to_string());
-
-        let mut app = App {
-            categories: vec![
-                when,
-                entry,
-                done,
-                issue_type.clone(),
-                bug.clone(),
-                status.clone(),
-            ],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_add_item(
-            "Test",
-            &HashSet::from([bug.id]),
-            &[],
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-            panel.category_cursor = 1;
-        }
-
-        let selection = app
-            .input_panel_selected_category_row()
-            .expect("visible category selection");
-        assert_eq!(selection.row.name, "Bug");
-        assert_eq!(selection.row.id, bug.id);
-        assert_ne!(selection.row.id, status.id);
-    }
-
-    #[test]
-    fn detached_input_panel_helpers_still_hide_reserved_rows() {
-        let when = Category::new("When".to_string());
-        let entry = Category::new("Entry".to_string());
-        let done = Category::new("Done".to_string());
-        let todo = Category::new("TODO".to_string());
-        let motorcycles = Category::new("Motorcycles".to_string());
-
-        let mut app = App {
-            categories: vec![when, entry, done, todo.clone(), motorcycles.clone()],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-
-        let mut panel = input_panel::InputPanel::new_add_item("Test", &HashSet::new(), &[]);
-        panel.focus = input_panel::InputPanelFocus::Categories;
-        panel.category_cursor = 1;
-
-        let visible_names: Vec<String> = app
-            .input_panel_visible_category_row_indices_for(&panel)
-            .into_iter()
-            .filter_map(|row_index| app.category_rows.get(row_index))
-            .map(|row| row.name.clone())
-            .collect();
-
-        assert_eq!(
-            visible_names,
-            vec!["TODO".to_string(), "Motorcycles".to_string()]
-        );
-
-        let selection = app
-            .input_panel_selected_category_row_for(&panel)
-            .expect("selection should resolve against non-reserved rows");
-        assert_eq!(selection.row.id, motorcycles.id);
-    }
-
-    #[test]
-    fn ctrl_g_sets_pending_external_edit_for_text() {
-        let mut app = App {
-            input_panel: Some(input_panel::InputPanel::new_add_item(
-                "Main",
-                &HashSet::new(),
-                &[],
-            )),
-            mode: Mode::InputPanel,
-            ..App::default()
-        };
-
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-        app.handle_input_panel_key(
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
-            &aglet,
-        )
-        .expect("ctrl+g");
-        assert_eq!(
-            app.transient.pending_external_edit,
-            Some(ExternalEditorTarget::Text)
-        );
-    }
-
-    #[test]
-    fn ctrl_g_sets_pending_external_edit_for_note() {
-        let mut panel = input_panel::InputPanel::new_add_item("Main", &HashSet::new(), &[]);
-        panel.focus = input_panel::InputPanelFocus::Note;
-        let mut app = App {
-            input_panel: Some(panel),
-            mode: Mode::InputPanel,
-            ..App::default()
-        };
-
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-        app.handle_input_panel_key(
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
-            &aglet,
-        )
-        .expect("ctrl+g");
-        assert_eq!(
-            app.transient.pending_external_edit,
-            Some(ExternalEditorTarget::Note)
-        );
-    }
-
-    #[test]
     fn ctrl_g_allowed_from_text_focus_in_name_input() {
         let mut app = App {
             input_panel: Some(input_panel::InputPanel::new_name_input("test", "label")),
@@ -1681,13 +1455,9 @@ mod tests {
             Some(SlotContext::Section { .. })
         ));
 
-        app.open_input_panel_add_item();
-        if let Some(panel) = &mut app.input_panel {
-            panel.text.set("Ready task".to_string());
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-        // Capital S saves from Categories focus
-        app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
+        app.begin_new_item();
+        app.handle_paste("Ready task", &aglet).expect("type title");
+        app.handle_key(KeyCode::Enter.into(), &aglet)
             .expect("save add item");
 
         let created = store

@@ -147,7 +147,8 @@ file. Schema repair runs idempotently on open.
 |  |  |
 |----|----|
 | `add` | Add a new item (`--note`, returns the created id) |
-| `edit` | Edit text, note, and/or done state (`--text`, `--note`, `--done`, `--not-done`) |
+| `edit` | Edit the text, note, date, repeat, or done state, and add categories (`--note`, `--when`, `--category`, `--value`, `--done false`) |
+| `done` | Mark one or more items done |
 | `show` | Show a single item with its assignments |
 | `list` | List items, optionally filtered |
 | `search` | Search item text and note |
@@ -479,6 +480,7 @@ See the items that are eligible to be claimed right now.
 
 CLI steps  
     aglet ready
+    aglet ready --verbose    # full ids, notes, and categories
 
 How it works  
 `ready` lists items that have the Ready category and are not

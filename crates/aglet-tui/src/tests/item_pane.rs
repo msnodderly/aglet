@@ -1,6 +1,8 @@
 use super::item_edit::{fixture, Fixture};
 use super::*;
+use crate::harness::Harness;
 use crate::Mode;
+use aglet_core::model::DatebookConfig;
 
 /// `fixture` with the side pane shown.
 fn with_pane() -> Fixture {
@@ -335,5 +337,117 @@ fn both_layouts_draw_at_any_size() {
                 f.h.keys(keys).screen();
             }
         }
+    }
+}
+
+/// A view with one section, Todo, for High items.
+fn view_with_sections(f: &mut Fixture) {
+    let mut view = View::new("Work".to_string());
+    let mut todo = Section {
+        title: "Todo".to_string(),
+        criteria: Query::default(),
+        columns: Vec::new(),
+        item_column_index: 0,
+        on_insert_assign: HashSet::new(),
+        on_remove_unassign: HashSet::new(),
+        show_children: false,
+        board_display_mode_override: None,
+    };
+    todo.criteria.set_criterion(CriterionMode::And, f.high);
+    view.sections = vec![todo];
+    f.h.store.create_view(&view).expect("create view");
+    f.h.refresh();
+    f.h.app.set_view_selection_by_name("Work");
+    f.h.refresh();
+}
+
+#[test]
+fn a_new_item_shows_what_it_will_get_then_gets_it() {
+    let mut f = fixture();
+    view_with_sections(&mut f);
+    f.h.keys("n").type_text("Water plants every monday");
+    let screen = f.h.screen();
+    assert!(screen.contains("New item in Todo"), "{screen}");
+    assert!(screen.contains("every Monday"), "{screen}");
+    let priority = screen.lines().find(|line| line.contains("Priority"));
+    assert!(
+        priority.is_some_and(|line| line.contains("High")),
+        "{screen}"
+    );
+
+    f.h.keys("<Enter>");
+    assert_eq!(f.h.app.mode, Mode::Normal);
+    let item = f.h.app.selected_item().expect("selected").clone();
+    assert_eq!(item.text, "Water plants every monday");
+    assert!(item.recurrence_rule.is_some() && item.when_date.is_some());
+    assert!(item.assignments.contains_key(&f.high));
+    f.h.keys("<C-z>");
+    assert!(f.h.store.get_item(item.id).is_err());
+}
+
+#[test]
+fn tab_saves_each_field_and_goes_to_the_next() {
+    let mut f = fixture();
+    f.h.keys("n").type_text("Call Sam").keys("<Tab>");
+    f.h.type_text("2027-01-15").keys("<Tab>");
+    f.h.type_text("norm").keys("<Tab>");
+    f.h.type_text("Ask about the fence").keys("<Esc>");
+    assert_eq!(f.h.app.mode, Mode::Normal, "{}", f.h.app.status);
+    let item = f.h.app.selected_item().expect("selected").clone();
+    assert_eq!(item.text, "Call Sam");
+    let date = item.when_date.map(|date| date.date().to_string());
+    assert_eq!(date.as_deref(), Some("2027-01-15"));
+    assert!(item.assignments.contains_key(&f.normal));
+    assert_eq!(item.note.as_deref(), Some("Ask about the fence"));
+
+    // A field that cannot be saved stays open.
+    f.h.keys("w").type_text("blorp").keys("<Tab>");
+    assert!(f.h.screen().contains("not a date yet"));
+}
+
+#[test]
+fn an_empty_new_item_is_canceled() {
+    let mut f = fixture();
+    let count = f.h.store.list_items().expect("items").len();
+    for keys in ["n <Esc>", "n <Enter>", "n <Tab>", "n x <C-u> <Esc>"] {
+        f.h.keys(keys);
+        assert_eq!(f.h.app.mode, Mode::Normal, "{keys}");
+        assert_eq!(f.h.app.status, "Canceled", "{keys}");
+    }
+    assert_eq!(f.h.store.list_items().expect("items").len(), count);
+}
+
+#[test]
+fn enter_on_an_empty_list_starts_a_new_item() {
+    let mut h = Harness::with_store(Store::open_memory().expect("memory store"));
+    h.keys("<Enter>").type_text("First").keys("<Enter>");
+    assert_eq!(h.app.selected_item().expect("selected").text, "First");
+    // Nothing says what is actionable yet, so it can be done.
+    h.keys("d");
+    let items = h.store.list_items().expect("items");
+    assert!(items[0].is_done, "{}", h.app.status);
+}
+
+#[test]
+fn a_datebook_section_dates_a_new_item_unless_its_title_does() {
+    let mut h = Harness::with_store(Store::open_memory().expect("memory store"));
+    let mut view = View::new("Days".to_string());
+    view.datebook_config = Some(DatebookConfig::default());
+    h.store.create_view(&view).expect("create view");
+    h.refresh();
+    h.app.set_view_selection_by_name("Days");
+    h.refresh();
+    let slot = h.app.datebook_slot_start().expect("a dated section");
+    for (title, date) in [
+        ("Call Sam", slot),
+        (
+            "Pay rent 2031-02-03",
+            "2031-02-03T00:00".parse().expect("date"),
+        ),
+    ] {
+        h.keys("n").type_text(title).keys("<Enter>");
+        let items = h.store.list_items().expect("items");
+        let item = items.iter().find(|item| item.text == title);
+        assert_eq!(item.expect("added").when_date, Some(date), "{title}");
     }
 }

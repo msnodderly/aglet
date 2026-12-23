@@ -125,33 +125,26 @@ impl App {
         let (mut assigned, mut already_had, mut failed) = (0usize, 0usize, 0usize);
         let mut first_error = None;
 
-        for action_item_id in &action_item_ids {
-            let item = aglet.store().get_item(*action_item_id)?;
-            if item.assignments.contains_key(&category_id) {
-                already_had += 1;
-                continue;
-            }
-
-            match aglet.assign_item_manual(
-                *action_item_id,
-                category_id,
-                Some("manual:tui.assign".to_string()),
-            ) {
-                Ok(_) => {
-                    assigned += 1;
-                    if action_item_ids.len() == 1 {
-                        self.push_undo(UndoEntry::CategoryAssigned {
-                            item_id: *action_item_id,
-                            category_id,
-                        });
+        self.edit_items_undoably(aglet.store(), &action_item_ids, || {
+            for action_item_id in &action_item_ids {
+                let has_it = aglet
+                    .store()
+                    .get_item(*action_item_id)
+                    .is_ok_and(|item| item.assignments.contains_key(&category_id));
+                if has_it {
+                    already_had += 1;
+                    continue;
+                }
+                let origin = Some("manual:tui.assign".to_string());
+                match aglet.assign_item_manual(*action_item_id, category_id, origin) {
+                    Ok(_) => assigned += 1,
+                    Err(err) => {
+                        failed += 1;
+                        first_error.get_or_insert_with(|| err.to_string());
                     }
                 }
-                Err(err) => {
-                    failed += 1;
-                    first_error.get_or_insert_with(|| err.to_string());
-                }
             }
-        }
+        })?;
 
         self.refresh(aglet.store())?;
         self.set_item_selection_by_id(item_id);
@@ -313,60 +306,49 @@ impl App {
                     let (mut changed, mut failed) = (0usize, 0usize);
                     let mut first_error = None;
 
-                    for action_item_id in &action_item_ids {
-                        let result = if should_unassign {
-                            aglet
-                                .unassign_item_manual(*action_item_id, row.id)
-                                .map(|_| ())
-                        } else {
-                            let origin = Some("manual:tui.assign".to_string());
-                            aglet
-                                .assign_item_manual(*action_item_id, row.id, origin)
-                                .map(|_| ())
-                        };
-                        match result {
-                            Ok(()) => changed += 1,
-                            Err(err) => {
-                                failed += 1;
-                                first_error.get_or_insert_with(|| err.to_string());
+                    self.edit_items_undoably(aglet.store(), &action_item_ids, || {
+                        for action_item_id in &action_item_ids {
+                            let result = if should_unassign {
+                                aglet
+                                    .unassign_item_manual(*action_item_id, row.id)
+                                    .map(|_| ())
+                            } else {
+                                let origin = Some("manual:tui.assign".to_string());
+                                aglet
+                                    .assign_item_manual(*action_item_id, row.id, origin)
+                                    .map(|_| ())
+                            };
+                            match result {
+                                Ok(()) => changed += 1,
+                                Err(err) => {
+                                    failed += 1;
+                                    first_error.get_or_insert_with(|| err.to_string());
+                                }
                             }
                         }
-                    }
+                    })?;
 
                     self.refresh(aglet.store())?;
                     self.set_item_selection_by_id(item_id);
                     if changed > 0 && failed == 0 {
                         self.item_assign_dirty = true;
                     }
-                    let mut summary = if should_unassign {
-                        format!("Removed category {} from {changed} items", row.name)
+                    let what = if should_unassign {
+                        format!(
+                            "Removed {} from {changed} item{}",
+                            row.name,
+                            plural(changed)
+                        )
                     } else {
-                        format!("Applied category {} to {changed} items", row.name)
+                        format!("Added {} to {changed} item{}", row.name, plural(changed))
                     };
-                    if failed > 0 {
-                        summary.push_str(&format!(" (failed={failed})"));
-                    }
-                    if let Some(err) = first_error {
-                        summary.push_str(&format!(" first_error={err}"));
-                    }
-                    self.status = summary;
+                    self.status = batch_status(what, 0, failed, first_error);
                 } else if self.selected_item_has_assignment(row.id) {
-                    // Capture old assignment for undo
-                    let old_assignment = self
-                        .all_items
-                        .iter()
-                        .find(|i| i.id == item_id)
-                        .and_then(|i| i.assignments.get(&row.id))
-                        .cloned();
-                    match aglet.unassign_item_manual(item_id, row.id) {
+                    let removed = self.edit_item_undoably(aglet, item_id, &[], || {
+                        Ok(aglet.unassign_item_manual(item_id, row.id)?)
+                    });
+                    match removed {
                         Ok(result) => {
-                            if let Some(assignment) = old_assignment {
-                                self.push_undo(UndoEntry::CategoryUnassigned {
-                                    item_id,
-                                    category_id: row.id,
-                                    old_assignment: assignment,
-                                });
-                            }
                             self.item_assign_dirty = true;
                             self.refresh(aglet.store())?;
                             self.set_item_selection_by_id(item_id);
@@ -380,28 +362,17 @@ impl App {
                         }
                     }
                 } else {
-                    let result = aglet.assign_item_manual(
-                        item_id,
-                        row.id,
-                        Some("manual:tui.assign".to_string()),
-                    )?;
-                    self.push_undo(UndoEntry::CategoryAssigned {
-                        item_id,
-                        category_id: row.id,
-                    });
+                    let result = self.edit_item_undoably(aglet, item_id, &[], || {
+                        let origin = Some("manual:tui.assign".to_string());
+                        Ok(aglet.assign_item_manual(item_id, row.id, origin)?)
+                    })?;
                     self.item_assign_dirty = true;
                     self.refresh(aglet.store())?;
                     self.set_item_selection_by_id(item_id);
                     self.reload_item_assign_vetoes();
                     self.status = self
                         .assignment_event_status_summary_for_item(&result, None)
-                        .unwrap_or_else(|| {
-                            format!(
-                                "Added category {} (new_assignments={})",
-                                row.name,
-                                result.new_assignments.len()
-                            )
-                        });
+                        .unwrap_or_else(|| format!("Added category {}", row.name));
                 }
             }
             KeyCode::Enter if !in_views && !self.input.trimmed().is_empty() => {
@@ -486,44 +457,48 @@ impl App {
 
         let mut changed = 0usize;
         let mut first_error: Option<String> = None;
-        for &item_id in &action_ids {
-            let placement = Self::item_membership_in_view_result(item_id, &result);
-            // `None` when the item needs no change.
-            let outcome = match (placement, section_idx) {
-                (None, _) if remove => None,
-                _ if remove => Some(aglet.remove_item_from_view(item_id, &view).map(|_| ())),
-                (Some(Some(from)), Some(to)) if from == to => None,
-                (Some(Some(from)), Some(_)) => Some(
-                    aglet
-                        .move_item_between_sections(
-                            item_id,
-                            &view,
-                            &view.sections[from],
-                            to_section.unwrap(),
-                        )
-                        .map(|_| ()),
-                ),
-                (Some(Some(from)), None) => Some(
-                    aglet
-                        .remove_item_from_section(item_id, &view, &view.sections[from])
-                        .map(|_| ()),
-                ),
-                (Some(None), None) => None,
-                (_, Some(_)) => Some(
-                    aglet
-                        .insert_item_in_section(item_id, &view, to_section.unwrap())
-                        .map(|_| ()),
-                ),
-                (None, None) => Some(aglet.insert_item_in_unmatched(item_id, &view).map(|_| ())),
-            };
-            match outcome {
-                Some(Ok(())) => changed += 1,
-                Some(Err(err)) => {
-                    first_error.get_or_insert_with(|| err.to_string());
+        self.edit_items_undoably(aglet.store(), &action_ids, || {
+            for &item_id in &action_ids {
+                let placement = Self::item_membership_in_view_result(item_id, &result);
+                // `None` when the item needs no change.
+                let outcome = match (placement, section_idx) {
+                    (None, _) if remove => None,
+                    _ if remove => Some(aglet.remove_item_from_view(item_id, &view).map(|_| ())),
+                    (Some(Some(from)), Some(to)) if from == to => None,
+                    (Some(Some(from)), Some(_)) => Some(
+                        aglet
+                            .move_item_between_sections(
+                                item_id,
+                                &view,
+                                &view.sections[from],
+                                to_section.unwrap(),
+                            )
+                            .map(|_| ()),
+                    ),
+                    (Some(Some(from)), None) => Some(
+                        aglet
+                            .remove_item_from_section(item_id, &view, &view.sections[from])
+                            .map(|_| ()),
+                    ),
+                    (Some(None), None) => None,
+                    (_, Some(_)) => Some(
+                        aglet
+                            .insert_item_in_section(item_id, &view, to_section.unwrap())
+                            .map(|_| ()),
+                    ),
+                    (None, None) => {
+                        Some(aglet.insert_item_in_unmatched(item_id, &view).map(|_| ()))
+                    }
+                };
+                match outcome {
+                    Some(Ok(())) => changed += 1,
+                    Some(Err(err)) => {
+                        first_error.get_or_insert_with(|| err.to_string());
+                    }
+                    None => {}
                 }
-                None => {}
             }
-        }
+        })?;
 
         self.refresh(aglet.store())?;
         self.set_item_selection_by_id(focused_item_id);
@@ -531,8 +506,8 @@ impl App {
         self.item_assign_dirty = true;
         self.compute_assignment_preview(aglet);
         self.status = match (first_error, remove) {
-            (None, false) => format!("Moved {changed} item(s) to section"),
-            (None, true) => format!("Removed {changed} item(s) from view"),
+            (None, false) => format!("Moved {changed} item{} to section", plural(changed)),
+            (None, true) => format!("Removed {changed} item{} from view", plural(changed)),
             (Some(err), false) => format!("Partial move ({changed} ok): {err}"),
             (Some(err), true) => format!("Partial remove ({changed} ok): {err}"),
         };

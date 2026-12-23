@@ -2,9 +2,9 @@
 //! never runs as commands: it goes into the text field being typed in, or
 //! nowhere.
 
-use crate::text_buffer::{clean_paste, TextBuffer};
+use crate::text_buffer::clean_paste;
 use crate::*;
-use input_panel::{InputPanelFocus, InputPanelKind};
+use input_panel::InputPanelFocus;
 
 impl App {
     pub(crate) fn handle_paste(&mut self, text: &str, aglet: &Aglet<'_>) -> TuiResult<()> {
@@ -13,9 +13,11 @@ impl App {
             if self.paste_into_pane(text) {
                 return Ok(());
             }
-        } else if let Some((buffer, multiline)) = self.input_panel_text_field_mut() {
-            buffer.insert_text(text, multiline);
-            return Ok(());
+        } else if let (Mode::InputPanel, Some(panel)) = (&self.mode, &mut self.input_panel) {
+            if panel.focus == InputPanelFocus::Text {
+                panel.text.insert_text(text, false);
+                return Ok(());
+            }
         }
         // The other fields react to each key (filters narrow as you type), so
         // they get the text as key presses for as long as they have the focus.
@@ -34,21 +36,6 @@ impl App {
             self.handle_key_event(KeyEvent::new(code, KeyModifiers::NONE), aglet)?;
         }
         Ok(())
-    }
-
-    /// The popup's title, date, note, name, or value, if it has the focus, and
-    /// whether it takes several lines.
-    fn input_panel_text_field_mut(&mut self) -> Option<(&mut TextBuffer, bool)> {
-        if self.mode != Mode::InputPanel {
-            return None;
-        }
-        let panel = self.input_panel.as_mut().filter(|p| !p.discard_confirm)?;
-        match panel.focus {
-            InputPanelFocus::Text => Some((&mut panel.text, false)),
-            InputPanelFocus::When => Some((&mut panel.when_buffer, false)),
-            InputPanelFocus::Note => Some((&mut panel.note, true)),
-            InputPanelFocus::Categories | InputPanelFocus::TypePicker => None,
-        }
     }
 
     /// Whether plain characters are going into some other text field, and if
@@ -76,13 +63,6 @@ impl App {
                 .view_edit_state
                 .as_ref()
                 .is_some_and(|state| state.inline_input.is_some()),
-            Mode::InputPanel => self.input_panel.as_ref().is_some_and(|panel| {
-                panel.kind == InputPanelKind::AddItem
-                    && panel.focus == InputPanelFocus::Categories
-                    && !panel.discard_confirm
-                    && (panel.category_filter_editing
-                        || self.input_panel_cursor_row_is_assigned_numeric())
-            }),
             Mode::CategoryManager => return self.category_manager_text_field(),
             _ => false,
         };

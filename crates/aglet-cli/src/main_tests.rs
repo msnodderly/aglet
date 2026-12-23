@@ -216,6 +216,8 @@ fn cmd_edit_sets_and_clears_when() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("set when");
     let updated = store.get_item(item.id).expect("load item");
@@ -234,6 +236,8 @@ fn cmd_edit_sets_and_clears_when() {
         true,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("clear when");
     let cleared = store.get_item(item.id).expect("load cleared item");
@@ -324,7 +328,7 @@ fn clap_parses_ready_command() {
         .expect("parse CLI");
 
     match cli.command {
-        Some(Command::Ready { sort, format }) => {
+        Some(Command::Ready { sort, format, .. }) => {
             assert_eq!(sort, vec!["item".to_string()]);
             assert_eq!(format, OutputFormatArg::Json);
         }
@@ -2951,6 +2955,8 @@ fn cmd_edit_append_note_to_empty() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("append to empty");
 
@@ -2981,6 +2987,8 @@ fn cmd_edit_append_note_to_existing() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("append to existing");
 
@@ -3014,6 +3022,8 @@ fn cmd_edit_append_note_multiline() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("append multiline");
 
@@ -3043,6 +3053,8 @@ fn cmd_edit_append_note_rejects_with_note_flag() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     );
     assert!(result.is_err());
     assert!(result
@@ -3070,6 +3082,8 @@ fn cmd_edit_append_note_rejects_with_clear_note_flag() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     );
     assert!(result.is_err());
     assert!(result
@@ -3108,6 +3122,8 @@ fn cmd_edit_note_stdin_replaces_existing_note() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("replace from stdin");
 
@@ -3134,6 +3150,8 @@ fn cmd_edit_note_stdin_rejects_with_note_flag() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     );
     assert!(result.is_err());
     assert!(result
@@ -3166,6 +3184,8 @@ fn cmd_edit_note_stdin_empty_is_noop() {
         false,
         None,
         false,
+        Vec::new(),
+        Vec::new(),
     )
     .expect("empty stdin no-op");
 

@@ -1,3 +1,4 @@
+use super::item_edit::{fixture, Fixture};
 use super::*;
 use crate::harness::Harness;
 
@@ -64,4 +65,26 @@ fn typing_in_the_batch_picker_finds_a_category() {
         let item = f.h.store.get_item(id).expect("item");
         assert!(item.assignments.contains_key(&f.normal), "{}", item.text);
     }
+}
+
+#[test]
+fn a_batch_category_change_is_one_undo_step() {
+    let mut f = fixture();
+    f.h.keys("n").type_text("Paint fence").keys("<Enter>");
+    let fence = f.h.app.selected_item_id().expect("selected");
+    let gutter = f.item().id;
+    f.h.app.selected_item_ids = HashSet::from([gutter, fence]);
+    let has = |f: &Fixture, item_id, category| {
+        let item = f.h.store.get_item(item_id).expect("load");
+        item.assignments.contains_key(&category)
+    };
+    f.h.keys("a n o r m a l <Enter>");
+    assert!(has(&f, gutter, f.normal) && has(&f, fence, f.normal));
+    assert!(!has(&f, gutter, f.high), "Normal replaces High");
+
+    f.h.keys("<Esc> <C-z>");
+    assert!(!has(&f, gutter, f.normal) && !has(&f, fence, f.normal));
+    assert!(has(&f, gutter, f.high), "undo brings High back");
+    f.h.press(KeyEvent::new(KeyCode::Char('Z'), KeyModifiers::CONTROL));
+    assert!(has(&f, gutter, f.normal) && has(&f, fence, f.normal));
 }

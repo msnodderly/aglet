@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 use aglet_core::aglet::{Aglet, SaveOptions};
 use aglet_core::classification::SuggestionStatus;
 use aglet_core::error::AgletError;
-use aglet_core::model::{
-    Assignment, AssignmentExplanation, AssignmentSource, CategoryId, Item, ItemId,
-};
+use aglet_core::model::{AssignmentSource, CategoryId, Item, ItemId};
 use aglet_core::store::Store;
 use jiff::Timestamp;
 use rust_decimal::Decimal;
@@ -103,27 +101,15 @@ pub(crate) enum UndoEntry {
     ItemCreated {
         item_id: ItemId,
     },
-    /// Undo puts back whatever differs between the two snapshots; swapping
-    /// them gives the redo.
-    ItemEdited {
-        before: Box<ItemSnapshot>,
-        after: Box<ItemSnapshot>,
-    },
+    /// One or more items as they were before and after. Undo puts back
+    /// whatever differs between the two; swapping them gives the redo.
+    ItemsEdited(Vec<(ItemSnapshot, ItemSnapshot)>),
     ItemDeleted {
         item: Box<Item>,
     },
     ItemDoneToggled {
         item_id: ItemId,
         was_done: bool,
-    },
-    CategoryAssigned {
-        item_id: ItemId,
-        category_id: CategoryId,
-    },
-    CategoryUnassigned {
-        item_id: ItemId,
-        category_id: CategoryId,
-        old_assignment: Assignment,
     },
     NumericValueSet {
         item_id: ItemId,
@@ -139,7 +125,10 @@ impl UndoEntry {
     fn description(&self) -> String {
         match self {
             Self::ItemCreated { .. } => "item creation".to_string(),
-            Self::ItemEdited { .. } => "item edit".to_string(),
+            Self::ItemsEdited(edits) if edits.len() > 1 => {
+                format!("change to {} items", edits.len())
+            }
+            Self::ItemsEdited(_) => "item edit".to_string(),
             Self::ItemDeleted { item } => {
                 format!("deletion of \"{}\"", truncate_str(&item.text, 30))
             }
@@ -147,8 +136,6 @@ impl UndoEntry {
             Self::ItemDoneToggled {
                 was_done: false, ..
             } => "mark done".to_string(),
-            Self::CategoryAssigned { .. } => "category assignment".to_string(),
-            Self::CategoryUnassigned { .. } => "category unassignment".to_string(),
             Self::NumericValueSet { .. } => "numeric value change".to_string(),
             Self::BatchDone { item_ids } => format!("batch done ({} items)", item_ids.len()),
         }
@@ -188,13 +175,36 @@ impl App {
         let before = ItemSnapshot::capture(aglet.store(), item_id, suggestion_ids)?;
         let value = aglet.transaction(change)?;
         let after = ItemSnapshot::capture(aglet.store(), item_id, suggestion_ids)?;
-        if before.differs_from(&after) {
-            self.push_undo(UndoEntry::ItemEdited {
-                before: Box::new(before),
-                after: Box::new(after),
-            });
-        }
+        self.push_items_edit(vec![(before, after)]);
         Ok(value)
+    }
+
+    /// Runs `change`, which edits any of `item_ids` and handles its own
+    /// errors, and records what it changed as one undo step.
+    pub(crate) fn edit_items_undoably<T>(
+        &mut self,
+        store: &Store,
+        item_ids: &[ItemId],
+        change: impl FnOnce() -> T,
+    ) -> TuiResult<T> {
+        let capture = || -> TuiResult<Vec<ItemSnapshot>> {
+            item_ids
+                .iter()
+                .map(|id| ItemSnapshot::capture(store, *id, &[]))
+                .collect()
+        };
+        let before = capture()?;
+        let value = change();
+        self.push_items_edit(before.into_iter().zip(capture()?).collect());
+        Ok(value)
+    }
+
+    /// Records the edits that changed something, if any, as one undo step.
+    fn push_items_edit(&mut self, mut edits: Vec<(ItemSnapshot, ItemSnapshot)>) {
+        edits.retain(|(before, after)| before.differs_from(after));
+        if !edits.is_empty() {
+            self.push_undo(UndoEntry::ItemsEdited(edits));
+        }
     }
 
     /// Puts back what an edit changed, and only that: anything changed since
@@ -277,18 +287,28 @@ impl App {
                     item: Box::new(item),
                 }
             }
-            UndoEntry::ItemEdited { before, after } => {
-                self.revert_item_edit(aglet, &before, &after)?;
-                select = Some(before.item.id);
-                UndoEntry::ItemEdited {
-                    before: after,
-                    after: before,
-                }
+            UndoEntry::ItemsEdited(edits) => {
+                aglet.transaction(|| -> TuiResult<()> {
+                    for (before, after) in &edits {
+                        self.revert_item_edit(aglet, before, after)?;
+                    }
+                    Ok(())
+                })?;
+                select = edits.first().map(|(before, _)| before.item.id);
+                UndoEntry::ItemsEdited(
+                    edits
+                        .into_iter()
+                        .map(|(before, after)| (after, before))
+                        .collect(),
+                )
             }
             UndoEntry::ItemDeleted { item } => {
                 aglet.create_item_with(&item, SaveOptions::on(reference_date))?;
                 let mut restored = aglet.store().get_item(item.id)?;
                 restored.note = item.note.clone();
+                // Creating it read the title again, maybe on a later day.
+                restored.when_date = item.when_date;
+                restored.recurrence_rule = item.recurrence_rule.clone();
                 restored.is_done = item.is_done;
                 restored.done_date = item.done_date;
                 restored.modified_at = Timestamp::now();
@@ -312,47 +332,6 @@ impl App {
                 UndoEntry::ItemDoneToggled {
                     item_id,
                     was_done: !was_done,
-                }
-            }
-            UndoEntry::CategoryAssigned {
-                item_id,
-                category_id,
-            } => {
-                let old_assignment = aglet
-                    .store()
-                    .get_item(item_id)
-                    .ok()
-                    .and_then(|item| item.assignments.get(&category_id).cloned())
-                    .unwrap_or(Assignment {
-                        assigned_at: Timestamp::now(),
-                        sticky: false,
-                        origin: None,
-                        explanation: AssignmentExplanation::Manual { origin: None },
-                        numeric_value: None,
-                    });
-                let _ = aglet.unassign_item_manual(item_id, category_id);
-                select = Some(item_id);
-                UndoEntry::CategoryUnassigned {
-                    item_id,
-                    category_id,
-                    old_assignment,
-                }
-            }
-            UndoEntry::CategoryUnassigned {
-                item_id,
-                category_id,
-                old_assignment,
-            } => {
-                restore_manual_assignment(
-                    aglet,
-                    item_id,
-                    category_id,
-                    old_assignment.numeric_value,
-                );
-                select = Some(item_id);
-                UndoEntry::CategoryAssigned {
-                    item_id,
-                    category_id,
                 }
             }
             UndoEntry::NumericValueSet {

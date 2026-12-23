@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use aglet_core::aglet::{Aglet, SaveOptions};
+use aglet_core::aglet::{can_be_marked_done, Aglet, SaveOptions};
 use aglet_core::classification::{
     CandidateAssignment, ClassificationConfig, ClassificationSuggestion, LiteralClassificationMode,
     SemanticClassificationMode,
@@ -179,7 +179,7 @@ enum Mode {
         scroll: usize,
     },
     SuggestionReview,
-    InputPanel, // add item, and single-field name/value input
+    InputPanel, // single-field name/value input, and a new category
     LinkWizard,
     ItemAssignPicker,
     ItemAssignInput,
@@ -286,7 +286,6 @@ struct TransientStatus {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ExternalEditorTarget {
     Text,
-    Note,
     Pane,
 }
 

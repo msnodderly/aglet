@@ -727,7 +727,10 @@ impl App {
         Ok(())
     }
 
-    fn section_for_context(view: &View, context: &SlotContext) -> TuiResult<Option<Section>> {
+    pub(crate) fn section_for_context(
+        view: &View,
+        context: &SlotContext,
+    ) -> TuiResult<Option<Section>> {
         let Some(section_index) = context.section_index() else {
             return Ok(None);
         };
@@ -772,7 +775,7 @@ impl App {
 
     /// For datebook views, returns the start date of the current slot as a
     /// "YYYY-MM-DD" string, suitable for pre-filling the when_buffer.
-    pub(crate) fn datebook_slot_date_string(&self) -> Option<String> {
+    pub(crate) fn datebook_slot_start(&self) -> Option<DateTime> {
         let view = self.current_view()?;
         let config = view.datebook_config.as_ref()?;
         let slot = self.current_slot()?;
@@ -783,7 +786,8 @@ impl App {
         };
         let today = jiff::Zoned::now().date();
         let sections = generate_datebook_sections(config, today);
-        Some(sections.get(section_index)?.range_start.date().to_string())
+        let first_day = sections.get(section_index)?.range_start.date();
+        Some(first_day.at(0, 0, 0, 0))
     }
 
     pub(crate) fn current_slot_sort_column(&self) -> Option<SlotSortColumn> {
@@ -2022,7 +2026,6 @@ impl App {
         let pane_edit = self.item_pane.as_mut().and_then(|pane| pane.edit.as_mut());
         let (buffer, suffix, field) = match target {
             ExternalEditorTarget::Text => (panel.map(|p| &mut p.text), ".txt", "text"),
-            ExternalEditorTarget::Note => (panel.map(|p| &mut p.note), ".md", "note"),
             ExternalEditorTarget::Pane => {
                 let field = match &pane_edit {
                     Some(edit) if edit.field == modes::item_pane::PaneField::Title => "title",

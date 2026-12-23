@@ -1,262 +1,15 @@
-use super::board::exclusive_siblings_to_clear;
-use crate::text_buffer::TextBuffer;
 use crate::*;
 use aglet_core::model::RecurrenceRule;
 use input_panel::{InputPanelAction, InputPanelFocus, InputPanelKind};
-use rust_decimal::Decimal;
-
-#[derive(Clone)]
-pub(crate) struct InputPanelCategorySelection {
-    pub(crate) row_index: usize,
-    pub(crate) row: CategoryListRow,
-}
 
 impl App {
-    fn cancel_input_panel_with_status(&mut self, kind: InputPanelKind) {
+    fn cancel_input_panel(&mut self) {
         self.input_panel = None;
-        if kind.is_item_form() {
-            self.mode = Mode::Normal;
-        } else {
-            self.mode = self.name_input_return_mode();
-            self.name_input_context = None;
-            self.numeric_edit_target = None;
-            self.when_edit_target = None;
-        }
+        self.mode = self.name_input_return_mode();
+        self.name_input_context = None;
+        self.numeric_edit_target = None;
+        self.when_edit_target = None;
         self.status = "Canceled".to_string();
-    }
-
-    /// Kind of the open panel (`AddItem` when none is open).
-    fn input_panel_kind(&self) -> InputPanelKind {
-        self.input_panel
-            .as_ref()
-            .map_or(InputPanelKind::AddItem, |panel| panel.kind)
-    }
-
-    /// Saves the open panel with the save function for its kind.
-    fn save_input_panel(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        match self.input_panel_kind() {
-            InputPanelKind::AddItem => self.save_input_panel_add(aglet),
-            InputPanelKind::CategoryCreate => self.save_input_panel_category_create(aglet),
-            _ => self.save_input_panel_name(aglet),
-        }
-    }
-
-    fn handle_input_panel_discard_confirm_key(
-        &mut self,
-        key: KeyEvent,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<bool> {
-        match key.code {
-            KeyCode::Char('y') => self.save_input_panel(aglet)?,
-            KeyCode::Char('n') => self.cancel_input_panel_with_status(self.input_panel_kind()),
-            // Keep editing: clear confirm flag
-            KeyCode::Esc => {
-                if let Some(panel) = &mut self.input_panel {
-                    panel.discard_confirm = false;
-                }
-                self.status = "Resumed editing".to_string();
-            }
-            _ => {} // ignore other keys during confirm
-        }
-        Ok(false)
-    }
-
-    pub(crate) fn input_panel_visible_category_row_indices_for(
-        &self,
-        panel: &input_panel::InputPanel,
-    ) -> Vec<usize> {
-        // Hide reserved categories in the add form
-        let hide_reserved = panel.kind.is_item_form();
-        let rows: Vec<usize> = self
-            .category_rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| !(hide_reserved && row.is_reserved))
-            .map(|(idx, _)| idx)
-            .collect();
-        self.filter_category_row_indices_by_query(rows, panel.category_filter.text().trim())
-    }
-
-    pub(crate) fn input_panel_visible_category_row_indices(&self) -> Vec<usize> {
-        self.input_panel
-            .as_ref()
-            .map(|panel| self.input_panel_visible_category_row_indices_for(panel))
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn input_panel_selected_category_row_for(
-        &self,
-        panel: &input_panel::InputPanel,
-    ) -> Option<InputPanelCategorySelection> {
-        let row_index = *self
-            .input_panel_visible_category_row_indices_for(panel)
-            .get(panel.category_cursor)?;
-        let row = self.category_rows.get(row_index)?.clone();
-        Some(InputPanelCategorySelection { row_index, row })
-    }
-
-    pub(crate) fn input_panel_selected_category_row(&self) -> Option<InputPanelCategorySelection> {
-        self.input_panel
-            .as_ref()
-            .and_then(|panel| self.input_panel_selected_category_row_for(panel))
-    }
-
-    fn clamp_input_panel_category_cursor(&mut self) {
-        let total_len = self.input_panel_visible_category_row_indices().len();
-        if let Some(panel) = &mut self.input_panel {
-            panel.category_cursor = panel.category_cursor.min(total_len.saturating_sub(1));
-        }
-    }
-
-    fn handle_input_panel_category_filter_key(&mut self, key: KeyEvent) -> bool {
-        let Some(panel) = self.input_panel.as_mut() else {
-            return false;
-        };
-        if !panel.kind.is_item_form() || panel.focus != InputPanelFocus::Categories {
-            return false;
-        }
-        let status = match key.code {
-            KeyCode::Char('/') => {
-                panel.category_filter_editing = true;
-                "Type to filter categories, Enter to keep filter, Esc done"
-            }
-            _ if !panel.category_filter_editing => return false,
-            KeyCode::Enter => {
-                panel.category_filter_editing = false;
-                "Category filter applied"
-            }
-            KeyCode::Esc => {
-                panel.category_filter_editing = false;
-                "Category filter exited"
-            }
-            KeyCode::Tab | KeyCode::BackTab => {
-                panel.category_filter_editing = false;
-                return false;
-            }
-            _ => {
-                if panel.category_filter.handle_key_event(key, false) {
-                    self.clamp_input_panel_category_cursor();
-                    let matches = self.input_panel_visible_category_row_indices().len();
-                    self.status = format!("Category filter matches: {matches}");
-                }
-                return true;
-            }
-        };
-        self.status = status.to_string();
-        true
-    }
-
-    /// Resolves category IDs to display names, sorted case-insensitively.
-    fn sorted_category_names(&self, ids: &HashSet<CategoryId>) -> Vec<String> {
-        let names = category_name_map(&self.categories);
-        let mut resolved: Vec<String> =
-            ids.iter().filter_map(|id| names.get(id).cloned()).collect();
-        resolved.sort_by_key(|name| name.to_ascii_lowercase());
-        resolved
-    }
-
-    /// Categories a slot assigns to items added in it (`on_insert_assign`).
-    fn slot_on_insert_assign(&self, context: &SlotContext) -> HashSet<CategoryId> {
-        match context {
-            SlotContext::GeneratedSection {
-                on_insert_assign, ..
-            } => on_insert_assign.clone(),
-            SlotContext::Section { section_index } => self
-                .current_view()
-                .and_then(|view| view.sections.get(*section_index))
-                .map(|section| section.on_insert_assign.clone())
-                .unwrap_or_default(),
-            SlotContext::Unmatched => HashSet::new(),
-        }
-    }
-
-    /// Open an InputPanel for adding a new item in the current section.
-    pub(crate) fn open_input_panel_add_item(&mut self) {
-        let (section_title, on_insert_assign) = self
-            .current_slot()
-            .map(|slot| {
-                (
-                    slot.title.clone(),
-                    self.slot_on_insert_assign(&slot.context),
-                )
-            })
-            .unwrap_or_else(|| ("Items".to_string(), HashSet::new()));
-
-        let auto_assign_names = self.sorted_category_names(&on_insert_assign);
-        let mut panel = input_panel::InputPanel::new_add_item(
-            &section_title,
-            &on_insert_assign,
-            &auto_assign_names,
-        );
-
-        // For datebook views, pre-fill the when date from the current section's
-        // date range so items are created in the focused time slot.
-        if let Some(date_str) = self.datebook_slot_date_string() {
-            panel.when_buffer = TextBuffer::new(date_str.clone());
-            panel.original_when = date_str;
-        }
-
-        self.input_panel = Some(panel);
-        self.mode = Mode::InputPanel;
-        self.status = "Add item: type text, Tab for note/categories, Esc to close".to_string();
-    }
-
-    fn recalculate_input_panel_when(&mut self) -> TuiResult<bool> {
-        let Some(panel) = self.input_panel.as_mut() else {
-            return Ok(false);
-        };
-        if !panel.kind.is_item_form() || panel.focus != InputPanelFocus::When {
-            return Ok(false);
-        }
-
-        let raw = panel.when_buffer.trimmed().to_string();
-        match Self::parse_when_datetime_input(&raw) {
-            Ok(Some((dt, rule))) => {
-                let normalized = format_when_echo(dt);
-                // If the user typed new text (not the already-normalized value),
-                // always update the rule — including clearing it when the new
-                // input is a plain one-time date like "tomorrow at 2pm".
-                // Only preserve the existing rule when re-parsing the normalized
-                // buffer itself (second Tab/Enter on the same value).
-                if rule.is_some() || raw != normalized {
-                    panel.parsed_recurrence_rule = rule;
-                }
-                panel.when_buffer.set(normalized.clone());
-                let rule_display = panel
-                    .parsed_recurrence_rule
-                    .as_ref()
-                    .map(|r| format!(" ({})", r.display()));
-                self.status = format!(
-                    "When set to {normalized}{}",
-                    rule_display.unwrap_or_default()
-                );
-                Ok(true)
-            }
-            // Only an empty buffer parses to nothing.
-            Ok(None) => {
-                panel.parsed_recurrence_rule = None;
-                self.status = "When cleared".to_string();
-                Ok(true)
-            }
-            Err(e) => {
-                self.status = format!("Could not parse when date: {e}");
-                Ok(false)
-            }
-        }
-    }
-
-    /// True when the categories-pane cursor sits on an assigned numeric
-    /// category whose inline value field captures printable keys.
-    pub(crate) fn input_panel_cursor_row_is_assigned_numeric(&self) -> bool {
-        self.input_panel.as_ref().is_some_and(|panel| {
-            panel.focus == InputPanelFocus::Categories
-                && self
-                    .input_panel_selected_category_row()
-                    .is_some_and(|selection| {
-                        panel.categories.contains(&selection.row.id)
-                            && selection.row.value_kind == CategoryValueKind::Numeric
-                    })
-        })
     }
 
     /// Handle a key event while in Mode::InputPanel.
@@ -265,312 +18,38 @@ impl App {
         key: KeyEvent,
         aglet: &Aglet<'_>,
     ) -> TuiResult<bool> {
-        let code = key.code;
-        let Some(panel) = &self.input_panel else {
+        let Some(panel) = &mut self.input_panel else {
             self.mode = Mode::Normal;
             self.status = "InputPanel error: no panel state".to_string();
             return Ok(false);
         };
-        let (kind, focus) = (panel.kind, panel.focus);
 
-        // Ctrl+G: open the focused text buffer in $EDITOR.
+        // Ctrl+G: open the text in $EDITOR.
         if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(code, KeyCode::Char('g' | 'G'))
-            && (kind.is_item_form() || focus == InputPanelFocus::Text)
+            && matches!(key.code, KeyCode::Char('g' | 'G'))
+            && panel.focus == InputPanelFocus::Text
         {
-            self.transient.pending_external_edit = Some(if focus == InputPanelFocus::Note {
-                ExternalEditorTarget::Note
-            } else {
-                ExternalEditorTarget::Text
-            });
+            self.transient.pending_external_edit = Some(ExternalEditorTarget::Text);
             return Ok(false);
         }
 
-        if self.handle_input_panel_category_filter_key(key) {
-            return Ok(false);
-        }
-
-        if focus == InputPanelFocus::When && kind.is_item_form() {
-            match code {
-                // As in the title, Enter saves; an unreadable date stays open.
-                KeyCode::Enter => {
-                    if self.recalculate_input_panel_when()? {
-                        self.save_input_panel_add(aglet)?;
-                    }
-                    return Ok(false);
-                }
-                KeyCode::Tab | KeyCode::BackTab => {
-                    if self.recalculate_input_panel_when()? {
-                        if let Some(panel) = &mut self.input_panel {
-                            if code == KeyCode::Tab {
-                                panel.cycle_focus_forward();
-                            } else {
-                                panel.cycle_focus_backward();
-                            }
-                        }
-                    }
-                    return Ok(false);
-                }
-                _ => {}
+        match panel.handle_key_event(key) {
+            InputPanelAction::Save if panel.kind == InputPanelKind::CategoryCreate => {
+                self.save_input_panel_category_create(aglet)?;
             }
-        }
-
-        // Handle discard-confirm prompt before normal key routing.
-        if self.input_panel.as_ref().is_some_and(|p| p.discard_confirm) {
-            return self.handle_input_panel_discard_confirm_key(key, aglet);
-        }
-
-        let current_row_is_assigned_numeric = self.input_panel_cursor_row_is_assigned_numeric();
-        let action = self
-            .input_panel
-            .as_mut()
-            .expect("input panel checked above")
-            .handle_key_event(key, current_row_is_assigned_numeric);
-
-        match action {
-            InputPanelAction::Save => self.save_input_panel(aglet)?,
-            InputPanelAction::Cancel => {
-                let kind = self.input_panel_kind();
-                // Complex editors dirty-confirm if changes exist; simple
-                // single-field editors cancel immediately.
-                if kind.is_item_form() && self.input_panel.as_ref().is_some_and(|p| p.is_dirty()) {
-                    if let Some(panel) = &mut self.input_panel {
-                        panel.discard_confirm = true;
-                    }
-                    self.status = "Save changes? y:save  n:discard  Esc:keep editing".to_string();
-                } else {
-                    self.cancel_input_panel_with_status(kind);
-                }
-            }
-            InputPanelAction::ToggleCategory => self.toggle_input_panel_category_at_cursor(),
-            InputPanelAction::MoveCategoryCursor(delta) => {
-                let len = self.input_panel_visible_category_row_indices().len();
-                if let Some(panel) = self.input_panel.as_mut().filter(|_| len > 0) {
-                    panel.category_cursor = next_index(panel.category_cursor, len, delta);
-                }
+            InputPanelAction::Save => self.save_input_panel_name(aglet)?,
+            InputPanelAction::Cancel => self.cancel_input_panel(),
+            InputPanelAction::ToggleType => {
+                panel.value_kind = panel.value_kind.next();
+                self.status = format!("Type set to {}", panel.value_kind.label());
             }
             InputPanelAction::Handled => {
-                // On an assigned numeric row, route the key to its value buffer.
-                if current_row_is_assigned_numeric {
-                    let cat_id = self.input_panel_selected_category_row().map(|s| s.row.id);
-                    if let Some(buf) = cat_id
-                        .and_then(|id| self.input_panel.as_mut()?.numeric_buffers.get_mut(&id))
-                    {
-                        buf.handle_key_event(key, false);
-                    }
-                } else if matches!(
-                    self.name_input_context,
-                    Some(NameInputContext::WhenDateEdit)
-                ) && self.status.starts_with("Could not parse")
-                {
+                if self.status.starts_with("Could not parse") {
                     self.status.clear();
                 }
             }
-            InputPanelAction::ToggleType => {
-                if let Some(panel) = &mut self.input_panel {
-                    panel.value_kind = panel.value_kind.next();
-                    self.status = format!("Type set to {}", panel.value_kind.label());
-                }
-            }
-            InputPanelAction::FocusNext
-            | InputPanelAction::FocusPrev
-            | InputPanelAction::Unhandled => {}
-        }
-        if let Some(panel) = &mut self.input_panel {
-            if panel.focus != InputPanelFocus::Categories {
-                panel.category_filter_editing = false;
-            }
         }
         Ok(false)
-    }
-
-    /// Space/Enter in the categories pane: toggle the category under the cursor.
-    fn toggle_input_panel_category_at_cursor(&mut self) {
-        let selection = self.input_panel_selected_category_row();
-        let Some(panel) = self.input_panel.as_mut() else {
-            return;
-        };
-        let Some(InputPanelCategorySelection { row_index, row }) = selection else {
-            return;
-        };
-        if row.is_reserved {
-            self.status = format!("'{}' cannot be assigned here", row.name);
-            return;
-        }
-        let is_adding = !panel.categories.contains(&row.id);
-        // If adding into an exclusive parent group, clear siblings first.
-        if is_adding {
-            for sibling_id in exclusive_siblings_to_clear(&self.category_rows, row_index) {
-                panel.categories.remove(&sibling_id);
-                panel.numeric_buffers.remove(&sibling_id);
-            }
-        }
-        panel.toggle_category(row.id);
-        // Manage numeric buffer — keep buffer on toggle-off
-        // so the value is preserved if user toggles back on.
-        if is_adding && row.value_kind == CategoryValueKind::Numeric {
-            panel
-                .numeric_buffers
-                .entry(row.id)
-                .or_insert_with(TextBuffer::empty);
-        }
-        self.status = format!(
-            "Category '{}' toggled — {} selected",
-            row.name,
-            panel.categories.len()
-        );
-    }
-
-    /// Parses the panel's When buffer. The rule from recalculation (Tab/Enter)
-    /// wins over the re-parsed one, which covers a direct save (capital S).
-    fn parse_input_panel_when(
-        panel: &input_panel::InputPanel,
-    ) -> TuiResult<Option<(DateTime, Option<RecurrenceRule>)>> {
-        let parsed = Self::parse_when_datetime_input(panel.when_buffer.trimmed())?;
-        Ok(parsed.map(|(dt, rule)| (dt, panel.parsed_recurrence_rule.clone().or(rule))))
-    }
-
-    /// Closes a saved Add Item panel: records `undo`, reloads, selects
-    /// the item, shows `status` with the classification follow-up appended,
-    /// and submits background classification (Ollama) if enabled.
-    fn finish_item_panel_save(
-        &mut self,
-        aglet: &Aglet<'_>,
-        item_id: ItemId,
-        undo: UndoEntry,
-        status: String,
-        result: &aglet_core::engine::ProcessItemResult,
-    ) -> TuiResult<()> {
-        self.push_undo(undo);
-        self.refresh(aglet.store())?;
-        self.set_item_selection_by_id(item_id);
-        self.input_panel = None;
-        self.mode = Mode::Normal;
-        self.status = match self.classification_feedback_for_saved_item(item_id, result) {
-            Some((suffix, true)) => format!("{status} | {suffix}. Press C to review."),
-            Some((suffix, false)) => format!("{status} | {suffix}."),
-            None => status,
-        };
-        let _ = self.submit_background_classification(aglet, item_id);
-        Ok(())
-    }
-
-    /// Save an InputPanel(AddItem) to the store.
-    pub(crate) fn save_input_panel_add(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        let Some(panel) = &self.input_panel else {
-            self.mode = Mode::Normal;
-            return Ok(());
-        };
-        let text = panel.text.trimmed().to_string();
-        if text.is_empty() {
-            // Empty text on add: silently close (nothing to save)
-            self.cancel_input_panel_with_status(InputPanelKind::AddItem);
-            return Ok(());
-        }
-        let number = |buffer: &TextBuffer| buffer.trimmed().replace(',', "").parse::<Decimal>();
-        let not_a_number = panel.numeric_buffers.iter().find(|(id, buffer)| {
-            panel.categories.contains(id) && !buffer.trimmed().is_empty() && number(buffer).is_err()
-        });
-        if let Some((id, buffer)) = not_a_number {
-            let name = self.category_name(*id).unwrap_or("The value");
-            self.status = format!("{name}: \"{}\" is not a number", buffer.trimmed());
-            if let Some(panel) = &mut self.input_panel {
-                panel.discard_confirm = false;
-            }
-            return Ok(());
-        }
-        let note = Some(panel.note.trimmed().to_string()).filter(|note| !note.is_empty());
-        let when_text = panel.when_buffer.trimmed().to_string();
-        let origin = || Some("manual:input_panel.add".to_string());
-
-        // Create item (applies on_insert_assign via insert_into_context).
-        let item = Item::new(text.clone());
-        let reference_date = jiff::Zoned::now().date();
-        let mut process_result =
-            aglet.create_item_with(&item, SaveOptions::on(reference_date).without_semantic())?;
-
-        // Parse and apply when-date + recurrence from panel buffer.
-        let mut when_parse_error = None;
-        match Self::parse_input_panel_when(panel) {
-            Ok(Some((dt, rule))) => {
-                aglet.set_item_when_date(item.id, Some(dt), origin())?;
-                if rule.is_some() {
-                    aglet.set_item_recurrence_rule(item.id, rule)?;
-                }
-            }
-            Ok(None) => {}
-            // Buffer wasn't normalized (user never Tab'd out of When).
-            // Item was already created; skip the when-date but report it.
-            Err(e) => when_parse_error = Some(format!("When not saved: {e}")),
-        }
-
-        // Set note if provided.
-        if note.is_some() {
-            let mut loaded = aglet.store().get_item(item.id)?;
-            loaded.note = note;
-            loaded.modified_at = Timestamp::now();
-            let note_update_result = aglet
-                .update_item_with(&loaded, SaveOptions::on(reference_date).without_semantic())?;
-            process_result.semantic_candidates_seen += note_update_result.semantic_candidates_seen;
-            process_result.semantic_candidates_queued_review +=
-                note_update_result.semantic_candidates_queued_review;
-            process_result.semantic_candidates_skipped_already_assigned +=
-                note_update_result.semantic_candidates_skipped_already_assigned;
-            process_result.semantic_candidates_skipped_unavailable +=
-                note_update_result.semantic_candidates_skipped_unavailable;
-            process_result
-                .semantic_debug_messages
-                .extend(note_update_result.semantic_debug_messages);
-        }
-
-        // Assign explicitly selected categories, then numeric values for
-        // assigned numeric categories.
-        for cat_id in &panel.categories {
-            let _ = aglet.assign_item_manual(item.id, *cat_id, origin());
-        }
-        for (cat_id, buf) in &panel.numeric_buffers {
-            if let Ok(val) = number(buf) {
-                let _ = aglet.assign_item_numeric_manual(item.id, *cat_id, val, origin());
-            }
-        }
-
-        // Insert into section context (applies on_insert_assign rules).
-        // Skip for datebook views: items land in sections by when_date, not
-        // category assignment, and datebook views have no manual sections.
-        let mut auto_assigned_names = Vec::new();
-        if let Some(view) = self
-            .current_view()
-            .filter(|view| view.datebook_config.is_none())
-            .cloned()
-        {
-            if let Some(context) = self.current_slot().map(|slot| slot.context.clone()) {
-                auto_assigned_names =
-                    self.sorted_category_names(&self.slot_on_insert_assign(&context));
-                self.insert_into_context(aglet, item.id, &view, &context)?;
-            }
-        }
-
-        let category_names: Vec<String> = aglet
-            .store()
-            .get_hierarchy()?
-            .into_iter()
-            .map(|c| c.name)
-            .collect();
-        let unknown_hashtags = unknown_hashtag_tokens(&text, &category_names);
-        let created = aglet.store().get_item(item.id)?;
-        let mut status =
-            add_capture_status_message(created.when_date, &when_text, &unknown_hashtags);
-        if let Some(when_error) = when_parse_error {
-            status = format!("{status} | {when_error}");
-        }
-        if !auto_assigned_names.is_empty() {
-            status = format!(
-                "{status} | Auto-assigned: {}",
-                auto_assigned_names.join(", ")
-            );
-        }
-        let undo = UndoEntry::ItemCreated { item_id: item.id };
-        self.finish_item_panel_save(aglet, item.id, undo, status, &process_result)
     }
 
     /// Returns the mode to return to when a NameInput panel is canceled or completed.
@@ -665,7 +144,7 @@ impl App {
             Some(ViewClone { .. } | ViewRename { .. })
         );
         if view_context && input_text.is_empty() {
-            self.cancel_input_panel_with_status(InputPanelKind::NameInput);
+            self.cancel_input_panel();
             return Ok(());
         }
 
@@ -867,7 +346,7 @@ impl App {
         };
         let name = panel.text.trimmed().to_string();
         if name.is_empty() {
-            self.cancel_input_panel_with_status(InputPanelKind::CategoryCreate);
+            self.cancel_input_panel();
             return Ok(());
         }
         if is_reserved_category_name(&name) {

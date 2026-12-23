@@ -149,24 +149,15 @@
   <a href="#view-aliases">View aliases</a></p>
 
 <h3 id="tui-item-editor-keys">TUI: Item Editor Keys</h3>
-<p class="lead"><strong>Purpose</strong> The item editor (opened with <code>n</code> to add or <code>e</code> to edit) is a panel with a title field, a note field, and an inline category list.</p>
-<p class="group"><strong>Fields</strong></p>
+<p class="lead"><strong>Purpose</strong> One field of an item is edited at a time, in the side pane or full screen, and each is saved by itself. <code>n</code> starts with the title of a new item; the pane shows the date read from it and the categories of the section. Categories matched by name are added on saving.</p>
 <table><tbody>
-      <tr><td><code>Tab</code> / <code>S-Tab</code></td><td>Cycle focus: Title → Note → Categories → Save → Cancel</td></tr>
-      <tr><td><code>Ctrl-S</code></td><td>Save from any field</td></tr>
-      <tr><td><code>Enter</code></td><td>Save from the title field</td></tr>
-      <tr><td><code>Esc</code></td><td>Cancel</td></tr>
+      <tr><td><code>n</code></td><td>New item: type its title</td></tr>
+      <tr><td><code>e</code> / <code>w</code> / <code>a</code> / <code>o</code></td><td>Edit the title / date / categories / note</td></tr>
+      <tr><td><code>Enter</code></td><td>Save the field (in the note: a new line)</td></tr>
+      <tr><td><code>Tab</code> / <code>S-Tab</code></td><td>Save the field and go to the next / previous one (in the note, <code>Tab</code> types a tab)</td></tr>
+      <tr><td><code>Esc</code></td><td>Save and stop editing. An empty new item is canceled</td></tr>
+      <tr><td><code>Ctrl-G</code></td><td>Edit the title or note in <code>$EDITOR</code></td></tr>
     </tbody></table>
-<p class="group"><strong>Categories</strong></p>
-Within the inline category list:
-    <table><tbody>
-      <tr><td><code>j</code> / <code>k</code></td><td>Move through categories</td></tr>
-      <tr><td><code>Space</code></td><td>Toggle a tag assignment</td></tr>
-      <tr><td><code>/</code></td><td>Filter the category list</td></tr>
-      <tr><td><code>n</code></td><td>Create a new category inline</td></tr>
-    </tbody></table>
-    (a numeric category shows an inline editable value field)
-<p class="lead"><strong>Notes</strong> <code>Ctrl-G</code> opens <code>$EDITOR</code> to edit the title or note in your external editor.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#add-an-item">Add an item</a>,
   <a href="#edit-an-item">Edit an item</a>,
@@ -222,8 +213,8 @@ Within the inline category list:
 
 <h3 id="add-an-item">Add an Item</h3>
 <figure>
-  <img src="images/aglet-add-new-item.png" alt="The item editor: a title, a note, and an inline category checklist.">
-  <figcaption>The item editor: a title, a note, and an inline category checklist.</figcaption>
+  <img src="images/aglet-add-new-item.png" alt="A new item, with the date and repeat read from its title.">
+  <figcaption>A new item, with the date and repeat read from its title.</figcaption>
 </figure>
 <dl>
   <dt>Purpose</dt>
@@ -232,13 +223,13 @@ Within the inline category list:
   <dt>TUI steps</dt>
   <dd>
     <ol>
-      <li>Press <code>n</code> to open the new-item editor (the item is added to
-          the focused section).</li>
+      <li>Press <code>n</code>. The item will be added to the focused
+          section.</li>
       <li>Type the item text, such as "Review Work budget Friday".</li>
-      <li>Press <code>Tab</code> to move to the Note field and the inline category
-          checklist if you want to add detail or assignments.</li>
-      <li>Press <code>Ctrl-S</code> to save from any field. Enter also saves from
-          the title field; Esc cancels.</li>
+      <li>Press <code>Enter</code> to add it, or <code>Tab</code> to add it and
+          go on to its date, categories, and note.</li>
+      <li>To cancel, clear the text and press <code>Esc</code>. After adding,
+          <code>Ctrl-Z</code> removes the item again.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -249,7 +240,8 @@ aglet add "Pay insurance" --note "Renews annually in March"</code></pre>
   <dt>How it works</dt>
   <dd>When an item is saved, aglet scans its text and note against category names.
       Categories whose names appear are assigned automatically (see Automatic
-      assignment), and recognizable dates are parsed into the When date. The CLI
+      assignment), and recognizable dates are parsed into the When date. "Every
+      monday" also makes the item repeat (see Recurrence). The CLI
       prints the new item id and a new_assignments count.</dd>
   <dt>Note</dt>
   <dd>Short item-id prefixes returned by <code>aglet add</code> can be used
@@ -279,10 +271,10 @@ aglet add "Pay insurance" --note "Renews annually in March"</code></pre>
   </dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet edit &lt;ITEM&gt; --text "New title"
+    <pre><code>aglet edit &lt;ITEM&gt; "New title"
 aglet edit &lt;ITEM&gt; --note "Updated note text"
-aglet edit &lt;ITEM&gt; --done            # mark done
-aglet edit &lt;ITEM&gt; --not-done        # reopen</code></pre>
+aglet edit &lt;ITEM&gt; --category High --value Cost=300
+aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   </dd>
   <dt>How it works</dt>
   <dd>Editing text re-runs automatic assignment: implicit-string matches may be
@@ -308,11 +300,11 @@ aglet edit &lt;ITEM&gt; --not-done        # reopen</code></pre>
   <dd>
     <ol>
       <li>Select the item and press <code>o</code>. (For a new item, press
-          <code>n</code>, then <code>Tab</code> to the Note field.)</li>
+          <code>n</code>, type the title, then <code>Tab</code> three times.)</li>
       <li>Type freely; the note is multi-line.</li>
       <li>Press <code>Ctrl-G</code> to edit the note in <code>$EDITOR</code> for
           longer text.</li>
-      <li>Press <code>Ctrl-S</code> to save.</li>
+      <li>Press <code>Esc</code> to save.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -345,14 +337,16 @@ aglet edit &lt;ITEM&gt; --note "Revised plan"</code></pre>
       selection.</dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet edit &lt;ITEM&gt; --done
-aglet edit &lt;ITEM&gt; --not-done</code></pre>
+    <pre><code>aglet done &lt;ITEM&gt; &lt;ITEM&gt;...
+aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   </dd>
   <dt>How it works</dt>
   <dd>Completing an item assigns the reserved Done category. A done prerequisite
       no longer blocks items that depend on it. If the item carries a recurrence
       rule, completing it schedules the next occurrence (see Recurrence).</dd>
   <dt>Note</dt>
+  <dd>An item whose categories are all marked not Actionable cannot be done. An
+      item with no categories can.</dd>
   <dd>Done items are hidden from most views that exclude Done and from
       <code>aglet list</code> unless you pass <code>--include-done</code>.</dd>
 </dl>
@@ -371,6 +365,12 @@ aglet edit &lt;ITEM&gt; --not-done</code></pre>
       occurrence (marking it Done) advances the When date to the next scheduled
       date and reopens the item, so recurring chores, bills, and maintenance
       reappear without re-entry.</dd>
+  <dt>How to set it</dt>
+  <dd>Write it in the title ("Take out the trash every monday", "Pay rent
+      monthly on the 1st") or in the date field (<code>w</code>), which also
+      takes <code>daily</code> and <code>weekly</code>. In a title those two
+      words alone are not read as a repeat. From the CLI, use
+      <code>aglet edit &lt;ITEM&gt; --recurrence "every friday"</code>.</dd>
   <dt>Examples</dt>
   <dd>A monthly "Pay insurance" item set to recur reappears with next month's date
       each time you mark it done.</dd>

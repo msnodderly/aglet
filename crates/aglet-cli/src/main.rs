@@ -105,12 +105,19 @@ fn run() -> CliResult {
             args.clear_when,
             args.recurrence,
             args.clear_recurrence,
+            args.categories,
+            args.values,
         ),
+        Command::Done { item_ids } => cmd_done(&aglet, item_ids),
         Command::Show { item_id } | Command::Item(ItemCommand::Show { item_id }) => {
             cmd_show(&store, item_id)
         }
         Command::Claim { item_id } => cmd_claim(&aglet, &store, item_id),
-        Command::Ready { sort, format } => cmd_ready(&store, sort, format),
+        Command::Ready {
+            sort,
+            format,
+            verbose,
+        } => cmd_ready(&store, sort, format, table_style_from_verbose(verbose)),
         Command::Release { item_id } => cmd_release(&aglet, &store, item_id),
         Command::List(args) | Command::Item(ItemCommand::List(args)) => cmd_list(
             &store,

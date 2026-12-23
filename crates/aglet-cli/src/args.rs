@@ -68,6 +68,14 @@ pub(crate) enum Command {
     )]
     Edit(EditArgs),
 
+    /// Mark items done
+    #[command(after_help = "To mark an item not done: aglet edit <ITEM_ID> --done false")]
+    Done {
+        /// Item ids (full UUID or unique hex prefix).
+        #[arg(required = true, value_name = "ITEM_ID")]
+        item_ids: Vec<String>,
+    },
+
     /// Show a single item with its assignments
     Show {
         /// Item id (full UUID or unique hex prefix).
@@ -89,6 +97,9 @@ pub(crate) enum Command {
         /// Output format.
         #[arg(long = "format", value_enum, default_value_t = OutputFormatArg::Table)]
         format: OutputFormatArg,
+        /// Print the full multi-line rows instead of one line per item.
+        #[arg(long)]
+        verbose: bool,
     },
 
     /// Remove the active claim category from an item
@@ -248,6 +259,12 @@ pub(crate) struct EditArgs {
     /// Remove the recurrence rule from the item.
     #[arg(long = "clear-recurrence")]
     pub(crate) clear_recurrence: bool,
+    /// Category to add. Repeat for multiple categories.
+    #[arg(long = "category")]
+    pub(crate) categories: Vec<String>,
+    /// Numeric category to set, in CATEGORY=NUMBER form. Repeat as needed.
+    #[arg(long = "value")]
+    pub(crate) values: Vec<String>,
 }
 
 // Arguments of `list` and `item list`; `item list` overrides some help text.

@@ -1,6 +1,6 @@
 ---
 title: Codebase Walkthrough
-updated: 2026-05-10
+updated: 2026-12-23
 ---
 
 # Aglet Codebase Walkthrough
@@ -192,7 +192,7 @@ pub enum Action {
 Key flags on `Category`:
 
 - **`is_exclusive`** — on a parent, enforces mutual exclusion among its children.
-- **`is_actionable`** — items must have at least one actionable category to be marked "done".
+- **`is_actionable`** — an item whose categories are all non-actionable cannot be marked "done".
 - **`enable_implicit_string`** — controls whether the substring classifier auto-matches the category name in item text. Reserved categories (When, Entry, Done) have this disabled so words like "done" in normal text do not trigger assignment.
 - **`value_kind`** — `Tag` (default, boolean presence) or `Numeric` (carries a decimal value on its assignment).
 
@@ -1048,7 +1048,7 @@ sed -n "177,200p" crates/aglet-tui/src/lib.rs
 ```output
 enum Mode {
     Normal,
-    InputPanel, // unified add/edit/name-input (replaces AddInput + ItemEdit)
+    InputPanel, // single-field name/value input, and a new category
     LinkWizard,
     NoteEdit,
     ItemAssignPicker,

@@ -559,7 +559,24 @@ impl BasicDateParser {
         text: &str,
         reference_date: Date,
     ) -> Option<DateParseResult> {
-        if let Some((first_date, rule)) = scan_recurrence(text.as_bytes(), reference_date) {
+        self.parse_recurring(text, reference_date, true)
+    }
+
+    /// Like `parse_with_recurrence`, for a date phrase inside an item's title.
+    /// A bare "daily" or "weekly" is no repeat there: it usually describes the
+    /// item ("Weekly report").
+    pub fn parse_title(&self, title: &str, reference_date: Date) -> Option<DateParseResult> {
+        self.parse_recurring(title, reference_date, false)
+    }
+
+    fn parse_recurring(
+        &self,
+        text: &str,
+        reference_date: Date,
+        frequency_words: bool,
+    ) -> Option<DateParseResult> {
+        let bytes = text.as_bytes();
+        if let Some((first_date, rule)) = scan_recurrence(bytes, reference_date, frequency_words) {
             return Some(DateParseResult::Recurring { first_date, rule });
         }
         self.parse(text, reference_date)
@@ -572,7 +589,11 @@ type RecurrenceHit = Option<(Date, usize, RecurrenceRule)>;
 
 /// Scan for recurrence patterns, ranked like one-time dates. A trailing time
 /// ("at 6pm") and a "starting <date>" anchor adjust the first date.
-fn scan_recurrence(bytes: &[u8], reference_date: Date) -> Option<(ParsedDate, RecurrenceRule)> {
+fn scan_recurrence(
+    bytes: &[u8],
+    reference_date: Date,
+    frequency_words: bool,
+) -> Option<(ParsedDate, RecurrenceRule)> {
     let mut hits = Vec::new();
     for start in word_starts(bytes) {
         let at_start: [RecurrenceHit; 7] = [
@@ -582,7 +603,9 @@ fn scan_recurrence(bytes: &[u8], reference_date: Date) -> Option<(ParsedDate, Re
             every_month_on_day(bytes, start, reference_date),
             ordinal_of_every_month(bytes, start, reference_date),
             every_month_date(bytes, start, reference_date),
-            frequency_word(bytes, start, reference_date),
+            frequency_words
+                .then(|| frequency_word(bytes, start, reference_date))
+                .flatten(),
         ];
         hits.extend(at_start.into_iter().flatten().map(|(date, end, rule)| {
             let first_date = ParsedDate {
@@ -1864,6 +1887,26 @@ mod tests {
         if let Some(DateParseResult::Recurring { .. }) = result {
             panic!("unexpected Recurring");
         }
+    }
+
+    #[test]
+    fn a_title_repeats_on_every_phrases_but_not_on_bare_frequency_words() {
+        let parser = BasicDateParser::default();
+        let today = date(2026, 4, 1);
+        let rule = |title: &str| match parser.parse_title(title, today) {
+            Some(super::DateParseResult::Recurring { first_date, rule }) => {
+                Some((first_date.datetime, rule.display()))
+            }
+            _ => None,
+        };
+        assert_eq!(
+            rule("Take out the trash every monday at 7pm"),
+            Some((datetime(2026, 4, 6, 19, 0), "every Monday".to_string()))
+        );
+        assert!(rule("Pay rent monthly on the 1st").is_some());
+        assert_eq!(rule("Weekly report"), None);
+        assert_eq!(rule("Review every student"), None);
+        assert_eq!(rule("Call Sam on monday"), None);
     }
 
     #[test]

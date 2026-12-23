@@ -23,10 +23,10 @@ use crate::engine::{
 use crate::error::{AgletError, Result};
 use crate::matcher::Classifier;
 use crate::model::{
-    origin as origin_const, Action, Assignment, AssignmentActionKind, AssignmentEvent,
-    AssignmentEventKind, AssignmentExplanation, AssignmentSource, Category, CategoryId,
-    CategoryValueKind, Item, ItemId, ItemLink, ItemLinkKind, ItemLinksForItem, RecurrenceRule,
-    Section, View, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_ENTRY,
+    is_reserved_category_name, origin as origin_const, Action, Assignment, AssignmentActionKind,
+    AssignmentEvent, AssignmentEventKind, AssignmentExplanation, AssignmentSource, Category,
+    CategoryId, CategoryValueKind, Item, ItemId, ItemLink, ItemLinkKind, ItemLinksForItem,
+    RecurrenceRule, Section, View, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_ENTRY,
     RESERVED_CATEGORY_NAME_WHEN,
 };
 use crate::store::Store;
@@ -123,6 +123,19 @@ fn invalid(message: impl Into<String>) -> AgletError {
     AgletError::InvalidOperation {
         message: message.into(),
     }
+}
+
+/// An item can be done unless its categories are all non-actionable. Having
+/// none, or only reserved ones such as `When`, does not prevent it.
+pub fn can_be_marked_done(item: &Item, categories: &[Category]) -> bool {
+    let mut assigned = categories
+        .iter()
+        .filter(|category| {
+            item.assignments.contains_key(&category.id)
+                && !is_reserved_category_name(&category.name)
+        })
+        .peekable();
+    assigned.peek().is_none() || assigned.any(|category| category.is_actionable)
 }
 
 impl<'a> Aglet<'a> {
@@ -667,10 +680,12 @@ impl<'a> Aglet<'a> {
     }
 
     pub fn mark_item_done(&self, item_id: ItemId) -> Result<ProcessItemResult> {
-        if !self.item_is_actionable(item_id)? {
-            return Err(invalid("selected item has no actionable categories"));
-        }
         let mut item = self.store.get_item(item_id)?;
+        if !can_be_marked_done(&item, &self.store.get_hierarchy()?) {
+            return Err(invalid(
+                "none of the item's categories is marked actionable",
+            ));
+        }
         let now = Timestamp::now();
         // Local time, as `when_date` is: date rules and datebooks compare both
         // with local dates.
@@ -774,8 +789,9 @@ impl<'a> Aglet<'a> {
             self.store.assign_item(successor.id, *cat_id, &carry)?;
         }
 
-        // Trigger engine reprocessing on the successor
-        self.process_item_save(successor.id, true, SaveOptions::default())?;
+        // Text counts as unchanged, so a date phrase in the title does not
+        // replace the date just computed from the rule.
+        self.process_item_save(successor.id, false, SaveOptions::default())?;
 
         Ok(successor.id)
     }
@@ -1172,6 +1188,9 @@ impl<'a> Aglet<'a> {
             )?;
             merge_process_results(&mut result, when_result);
             intents.extend(intent);
+            if candidate.recurrence.is_some() {
+                self.set_item_recurrence_rule(item_id, candidate.recurrence.clone())?;
+            }
         }
         Ok((result, intents))
     }
@@ -1915,14 +1934,6 @@ impl<'a> Aglet<'a> {
         };
         self.store
             .assign_item(item_id, when_category_id, &assignment)
-    }
-
-    fn item_is_actionable(&self, item_id: ItemId) -> Result<bool> {
-        let hierarchy = self.store.get_hierarchy()?;
-        let assignments = self.store.get_assignments_for_item(item_id)?;
-        Ok(hierarchy
-            .iter()
-            .any(|category| category.is_actionable && assignments.contains_key(&category.id)))
     }
 
     /// The category's name, or its id when it cannot be loaded.

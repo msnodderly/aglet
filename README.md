@@ -120,19 +120,16 @@ any time to open the full in-app help panel.
 
 ### Add items
 
-1. Press `n` to open the new-item editor.
-2. Type an item, such as `Review Work budget Friday`.
-3. Use `Tab` to move through the editor fields. Add a note if you want longer
-   context.
-4. Press `Ctrl-S` to save from any editor field. `Enter` also saves from the
-   title field; `Esc` cancels.
-5. Repeat for a few more items, such as `Buy groceries` or `Schedule motorcycle
-   maintenance next week`.
+1. Press `n` and type an item, such as `Review Work budget Friday`.
+2. Press `Enter` to add it. `Tab` adds it too and goes on to its date,
+   categories, and note.
+3. Repeat for a few more items, such as `Buy groceries` or `Water the plants
+   every monday`.
 
-aglet parses dates from item text when it can, and matching category names in
-the item text or note can be assigned automatically.
+aglet parses dates and repeats from item text when it can, and matching category
+names in the item text or note can be assigned automatically.
 
-![Aglet Add Item panel with description, note, and category checklist fields](docs/images/aglet-add-new-item.png)
+![Typing a new item in Aglet, with the date and repeat read from its title](docs/images/aglet-add-new-item.png)
 
 ### Add categories
 

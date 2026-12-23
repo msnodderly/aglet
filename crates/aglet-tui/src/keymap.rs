@@ -307,17 +307,30 @@ pub(crate) static ITEM_PANE_CATEGORY_HINTS: &[(&str, &str)] = &[
     ("Type", "find"),
     ("\u{2191}/\u{2193}", "choose"),
     ("Enter", "apply"),
+    ("Tab", "next field"),
     ("Esc", "cancel"),
+];
+
+/// The title of a new item. Esc on an empty title cancels.
+pub(crate) static ITEM_PANE_NEW_HINTS: &[(&str, &str)] = &[
+    ("Enter/Esc", "add"),
+    ("Tab", "add, then set the date"),
+    ("Ctrl-U Esc", "cancel"),
+    ("Ctrl-G", "$EDITOR"),
 ];
 
 pub(crate) static ITEM_PANE_TITLE_HINTS: &[(&str, &str)] = &[
     ("Enter/Esc", "save"),
+    ("Tab", "next field"),
     ("Ctrl-Z", "undo typing"),
     ("Ctrl-G", "$EDITOR"),
 ];
 
-pub(crate) static ITEM_PANE_WHEN_HINTS: &[(&str, &str)] =
-    &[("Enter/Esc", "save"), ("Ctrl-Z", "undo typing")];
+pub(crate) static ITEM_PANE_WHEN_HINTS: &[(&str, &str)] = &[
+    ("Enter/Esc", "save"),
+    ("Tab", "next field"),
+    ("Ctrl-Z", "undo typing"),
+];
 
 pub(crate) static ITEM_PANE_NOTE_HINTS: &[(&str, &str)] = &[
     ("Esc", "save"),

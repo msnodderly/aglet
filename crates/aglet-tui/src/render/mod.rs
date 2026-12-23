@@ -25,7 +25,6 @@ const CATEGORY_MANAGER_PANE_IDLE: Color = Color::Rgb(82, 92, 112);
 const CATEGORY_MANAGER_PANE_FOCUS: Color = Color::LightCyan;
 const CATEGORY_MANAGER_TEXT_ENTRY: Color = Color::LightMagenta;
 const CATEGORY_MANAGER_EDIT_FOCUS: Color = Color::Yellow;
-const ITEM_NOTE_PLACEHOLDER_TEXT: &str = "Notes, context, links, ideas, next actions...";
 const CATEGORY_NOTE_PLACEHOLDER_TEXT: &str =
     "Describe the purpose of this category.\nIncluded in AI classification context when enabled.";
 const ALSO_MATCH_PLACEHOLDER_TEXT: &str = "One term or phrase per line...";
@@ -194,13 +193,12 @@ impl App {
         let footer = self.render_footer(footer_area.width);
         frame.render_widget(footer, footer_area);
         if self.mode == Mode::InputPanel {
-            if let Some(mut panel) = self.input_panel.take() {
+            if let Some(panel) = &self.input_panel {
                 let popup_area = input_panel_popup_area(frame.area(), panel.kind);
-                self.render_input_panel(frame, popup_area, &mut panel);
-                if let Some((x, y)) = self.input_panel_cursor_position(popup_area, &panel) {
+                self.render_input_panel(frame, popup_area, panel);
+                if let Some((x, y)) = self.input_panel_cursor_position(popup_area, panel) {
                     frame.set_cursor_position((x, y));
                 }
-                self.input_panel = Some(panel);
             }
         }
         if let Mode::ViewPicker { index } | Mode::ViewDeleteConfirm { index } = self.mode {
@@ -249,9 +247,15 @@ impl App {
         self.render_confirm_popup(frame, frame.area());
         if let Mode::HelpPanel { scroll } = self.mode {
             // Wide terminals get a wider popup so the help content can render
-            // in two side-by-side columns.
-            let width_pct = if frame.area().width >= 160 { 72 } else { 52 };
-            modes::help_panel::render(frame, centered_rect(width_pct, 90, frame.area()), scroll);
+            // in two side-by-side columns. One column needs 68.
+            let area = frame.area();
+            let width = if area.width >= 160 {
+                area.width * 72 / 100
+            } else {
+                68
+            };
+            let popup = centered_fixed_rect(area, width, area.height * 90 / 100);
+            modes::help_panel::render(frame, popup, scroll);
         }
         if self.mode == Mode::SuggestionReview {
             self.render_suggestion_review(frame, centered_rect(80, 70, frame.area()));

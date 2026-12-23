@@ -175,31 +175,16 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 ### TUI: Item Editor Keys
 
-**Purpose** The item editor (opened with `n` to add or `e` to edit) is a panel with a title field, a note field, and an inline category list.
+**Purpose** One field of an item is edited at a time, in the side pane or full screen, and each is saved by itself. `n` starts with the title of a new item; the pane shows the date read from it and the categories of the section. Categories matched by name are added on saving.
 
-**Fields**
-
-|                 |                                                        |
-|-----------------|--------------------------------------------------------|
-| `Tab` / `S-Tab` | Cycle focus: Title → Note → Categories → Save → Cancel |
-| `Ctrl-S`        | Save from any field                                    |
-| `Enter`         | Save from the title field                              |
-| `Esc`           | Cancel                                                 |
-
-**Categories**
-
-Within the inline category list:
-
-|           |                              |
-|-----------|------------------------------|
-| `j` / `k` | Move through categories      |
-| `Space`   | Toggle a tag assignment      |
-| `/`       | Filter the category list     |
-| `n`       | Create a new category inline |
-
-(a numeric category shows an inline editable value field)
-
-**Notes** `Ctrl-G` opens `$EDITOR` to edit the title or note in your external editor.
+|  |  |
+|----|----|
+| `n` | New item: type its title |
+| `e` / `w` / `a` / `o` | Edit the title / date / categories / note |
+| `Enter` | Save the field (in the note: a new line) |
+| `Tab` / `S-Tab` | Save the field and go to the next / previous one (in the note, `Tab` types a tab) |
+| `Esc` | Save and stop editing. An empty new item is canceled |
+| `Ctrl-G` | Edit the title or note in `$EDITOR` |
 
 **See also**  
 [Add an item](#add-an-item),
@@ -268,8 +253,8 @@ Within the inline category list:
 ### Add an Item
 
 <figure>
-<img src="images/aglet-add-new-item.png" alt="The item editor: a title, a note, and an inline category checklist." />
-<figcaption aria-hidden="true">The item editor: a title, a note, and an inline category checklist.</figcaption>
+<img src="images/aglet-add-new-item.png" alt="A new item, with the date and repeat read from its title." />
+<figcaption aria-hidden="true">A new item, with the date and repeat read from its title.</figcaption>
 </figure>
 
 Purpose  
@@ -277,13 +262,13 @@ Add a new item to the database. An item is a single line of free-form text,
 optionally with a longer note.
 
 TUI steps  
-1.  Press `n` to open the new-item editor (the item is added to
-    the focused section).
+1.  Press `n`. The item will be added to the focused
+    section.
 2.  Type the item text, such as "Review Work budget Friday".
-3.  Press `Tab` to move to the Note field and the inline category
-    checklist if you want to add detail or assignments.
-4.  Press `Ctrl-S` to save from any field. Enter also saves from
-    the title field; Esc cancels.
+3.  Press `Enter` to add it, or `Tab` to add it and
+    go on to its date, categories, and note.
+4.  To cancel, clear the text and press `Esc`. After adding,
+    `Ctrl-Z` removes the item again.
 
 CLI steps  
     aglet add "Review Work budget Friday"
@@ -292,7 +277,8 @@ CLI steps
 How it works  
 When an item is saved, aglet scans its text and note against category names.
 Categories whose names appear are assigned automatically (see Automatic
-assignment), and recognizable dates are parsed into the When date. The CLI
+assignment), and recognizable dates are parsed into the When date. "Every
+monday" also makes the item repeat (see Recurrence). The CLI
 prints the new item id and a new_assignments count.
 
 Note  
@@ -320,10 +306,10 @@ TUI steps
     note, to save it. `Ctrl-Z` undoes it.
 
 CLI steps  
-    aglet edit <ITEM> --text "New title"
+    aglet edit <ITEM> "New title"
     aglet edit <ITEM> --note "Updated note text"
-    aglet edit <ITEM> --done            # mark done
-    aglet edit <ITEM> --not-done        # reopen
+    aglet edit <ITEM> --category High --value Cost=300
+    aglet edit <ITEM> --done false      # reopen
 
 How it works  
 Editing text re-runs automatic assignment: implicit-string matches may be
@@ -349,11 +335,11 @@ belong in the one-line title.
 
 TUI steps  
 1.  Select the item and press `o`. (For a new item, press
-    `n`, then `Tab` to the Note field.)
+    `n`, type the title, then `Tab` three times.)
 2.  Type freely; the note is multi-line.
 3.  Press `Ctrl-G` to edit the note in `$EDITOR` for
     longer text.
-4.  Press `Ctrl-S` to save.
+4.  Press `Esc` to save.
 
 CLI steps  
     aglet add "Plan offsite" --note "Book venue, send agenda"
@@ -386,8 +372,8 @@ to toggle done. `D` toggles done on the whole current
 selection.
 
 CLI steps  
-    aglet edit <ITEM> --done
-    aglet edit <ITEM> --not-done
+    aglet done <ITEM> <ITEM>...
+    aglet edit <ITEM> --done false      # reopen
 
 How it works  
 Completing an item assigns the reserved Done category. A done prerequisite
@@ -395,6 +381,9 @@ no longer blocks items that depend on it. If the item carries a recurrence
 rule, completing it schedules the next occurrence (see Recurrence).
 
 Note  
+An item whose categories are all marked not Actionable cannot be done. An
+item with no categories can.
+
 Done items are hidden from most views that exclude Done and from
 `aglet list` unless you pass `--include-done`.
 
@@ -414,6 +403,13 @@ A recurrence rule is attached to a dated item. Completing the current
 occurrence (marking it Done) advances the When date to the next scheduled
 date and reopens the item, so recurring chores, bills, and maintenance
 reappear without re-entry.
+
+How to set it  
+Write it in the title ("Take out the trash every monday", "Pay rent
+monthly on the 1st") or in the date field (`w`), which also
+takes `daily` and `weekly`. In a title those two
+words alone are not read as a repeat. From the CLI, use
+`aglet edit <ITEM> --recurrence "every friday"`.
 
 Examples  
 A monthly "Pay insurance" item set to recur reappears with next month's date

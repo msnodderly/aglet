@@ -113,14 +113,9 @@ impl App {
                 )
             }
             Mode::InputPanel => match &self.input_panel {
-                // Show the confirm prompt as status text
-                Some(panel) if panel.discard_confirm => {
-                    "Save changes? y:save  n:discard  Esc:keep editing".to_string()
-                }
                 Some(panel) => {
                     use input_panel::{InputPanelFocus, InputPanelKind};
                     let kind = match panel.kind {
-                        InputPanelKind::AddItem => "Add item",
                         InputPanelKind::NameInput => "Name input",
                         InputPanelKind::WhenDate => "When editor",
                         InputPanelKind::NumericValue => "Set value",
@@ -128,9 +123,6 @@ impl App {
                     };
                     let focus = match panel.focus {
                         InputPanelFocus::Text => "Text",
-                        InputPanelFocus::When => "When",
-                        InputPanelFocus::Note => "Note",
-                        InputPanelFocus::Categories => "Categories",
                         InputPanelFocus::TypePicker => "Type",
                     };
                     format!("{kind} (focus: {focus})")
@@ -264,55 +256,18 @@ impl App {
                 }
                 return hints;
             }
-            Mode::InputPanel => {
-                use input_panel::{InputPanelFocus, InputPanelKind};
-                match &self.input_panel {
-                    // Discard-confirm prompt takes priority
-                    Some(p) if p.discard_confirm => DISCARD_CONFIRM_HINTS,
-                    Some(p)
-                        if matches!(
-                            p.kind,
-                            InputPanelKind::NumericValue | InputPanelKind::WhenDate
-                        ) =>
-                    {
-                        &[("Enter", "save"), ("Esc", "cancel")]
-                    }
-                    Some(p) if p.focus == InputPanelFocus::Categories => {
-                        if p.category_filter_editing {
-                            &[
-                                ("Type", "filter"),
-                                ("Enter", "keep"),
-                                ("Esc", "done"),
-                                ("Tab", "next"),
-                            ]
-                        } else {
-                            &[
-                                ("Tab", "next"),
-                                ("/", "filter"),
-                                ("Space", "toggle"),
-                                ("S", "save"),
-                                ("Esc", "cancel"),
-                            ]
-                        }
-                    }
-                    Some(p)
-                        if matches!(
-                            p.focus,
-                            InputPanelFocus::Text | InputPanelFocus::Note | InputPanelFocus::When
-                        ) =>
-                    {
-                        &[("Tab", "next"), ("Ctrl-G", "$EDITOR"), ("Esc", "cancel")]
-                    }
-                    _ => &[
-                        ("Tab", "next"),
-                        ("S", "save"),
-                        ("Ctrl-G", "$EDITOR"),
-                        ("Esc", "cancel"),
-                    ],
-                }
-            }
+            Mode::InputPanel => match self.input_panel.as_ref().map(|panel| panel.kind) {
+                Some(input_panel::InputPanelKind::CategoryCreate) => &[
+                    ("Tab", "next"),
+                    ("Enter", "save"),
+                    ("Ctrl-G", "$EDITOR"),
+                    ("Esc", "cancel"),
+                ],
+                _ => &[("Enter", "save"), ("Ctrl-G", "$EDITOR"), ("Esc", "cancel")],
+            },
             Mode::ItemPane => match self.pane_edit().map(|edit| edit.field) {
                 None => ITEM_PANE_HINTS,
+                Some(_) if self.adding_item() => ITEM_PANE_NEW_HINTS,
                 Some(PaneField::Title) => ITEM_PANE_TITLE_HINTS,
                 Some(PaneField::When) => ITEM_PANE_WHEN_HINTS,
                 Some(PaneField::Categories) => ITEM_PANE_CATEGORY_HINTS,

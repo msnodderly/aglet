@@ -30,10 +30,8 @@ this file as a routing checklist when changing the named area.
 
 ## Input Panels And Inline Editors
 
-- `Esc` means cancel across editing surfaces. Dirty complex editors use the
-  `y/n/Esc` discard-confirm pattern; `Esc` never saves.
-- `InputPanel` note editing needs an explicit terminal cursor position from
-  `input_panel_cursor_position()`.
+- `Esc` means cancel across editing surfaces, except the item pane (below).
+  Dirty complex editors use the `y/n/Esc` discard-confirm pattern.
 - The blocking "Working" popup for synchronous classification should be queued
   only after local validation passes and only when semantic/Ollama
   classification is enabled.
@@ -49,23 +47,26 @@ this file as a routing checklist when changing the named area.
   text.
 - Board inline `When` editor context should use the full item text, not
   `truncate_board_cell(...)` output.
-- Add-item destination/context text belongs in the fixed help/status row, not on
-  the same line as `Text>`.
 
 ## Item Pane
 
 - `modes/item_pane.rs` handles one item, in the side pane (`p`, remembered as
   `tui.show_side_pane`) or full screen (`Enter`), and `render/item_pane.rs`
-  draws both. Adding an item uses `InputPanel`.
+  draws both.
+- `n` puts an unsaved item in `ItemPane::draft` and edits its title. Saving the
+  title stores it (`commit_new_item`); Tab then goes on to the other fields.
 - Esc saves a field, except the category search. A title or date that is not
   valid is dropped, so Esc always leaves.
 - Every field goes through `save_pane_change`: one transaction, one
-  `UndoEntry::ItemEdited`. Only title and note changes queue background
+  `UndoEntry::ItemsEdited`. Only title and note changes queue background
   classification.
 - `Mode::ItemPane` holds its own item id, because a save can move the item out
   of the current view.
 - `split_main_area` decides where the pane goes. `draw()` uses the same split
   to scroll the board, so change both through it.
+
+- Changes to several items at once go through `edit_items_undoably`, which
+  records one undo step.
 
 ## Text Fields And Paste
 

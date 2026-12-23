@@ -48,7 +48,6 @@ fn text_field_prefix(kind: InputPanelKind, focused: bool) -> String {
         InputPanelKind::NameInput | InputPanelKind::CategoryCreate => "Name>",
         InputPanelKind::NumericValue => "Value>",
         InputPanelKind::WhenDate => "When:",
-        InputPanelKind::AddItem => "Description:",
     };
     format!("{}{label} ", row_marker(focused))
 }
@@ -70,9 +69,6 @@ fn field_spans(
     vec![Span::styled(prefix, style), Span::raw(visible)]
 }
 
-const WHEN_PREFIX: &str = "  When: ";
-const FILTER_PREFIX: &str = "> Filter> ";
-
 impl App {
     pub(crate) fn input_panel_cursor_position(
         &self,
@@ -90,76 +86,7 @@ impl App {
                 panel.text.text(),
                 panel.text.cursor(),
             )),
-            InputPanelFocus::When => Some(text_field_cursor(
-                regions.when?,
-                WHEN_PREFIX.len(),
-                panel.when_buffer.text(),
-                panel.when_buffer.cursor(),
-            )),
-            InputPanelFocus::Categories => {
-                if panel.category_filter_editing {
-                    let filter = regions.categories_filter?;
-                    let x =
-                        filter
-                            .x
-                            .saturating_add(FILTER_PREFIX.len() as u16)
-                            .saturating_add(
-                                panel.category_filter.cursor().min(u16::MAX as usize) as u16
-                            )
-                            .min(filter.x.saturating_add(filter.width.saturating_sub(1)));
-                    return Some((x, filter.y));
-                }
-                // Show cursor in the numeric value field if on an assigned numeric category row.
-                let cat_list = regions.categories_inner?;
-                let row = self.input_panel_selected_category_row_for(panel)?.row;
-                if !panel.categories.contains(&row.id)
-                    || row.value_kind != CategoryValueKind::Numeric
-                {
-                    return None;
-                }
-                let buf = panel.numeric_buffers.get(&row.id)?;
-                // Value field is right-aligned: "[value_]"; the cursor sits
-                // within it, after the "[".
-                let value_text_len = buf.text().chars().count() + 2;
-                let x = cat_list
-                    .x
-                    .saturating_add(cat_list.width)
-                    .saturating_sub(value_text_len as u16)
-                    .saturating_add(1)
-                    .saturating_add(buf.cursor().min(u16::MAX as usize) as u16)
-                    .min(cat_list.x.saturating_add(cat_list.width.saturating_sub(1)));
-                let scroll =
-                    list_scroll_for_selected_line(cat_list, Some(panel.category_cursor)) as usize;
-                let visible_row = panel.category_cursor.saturating_sub(scroll);
-                let y = cat_list
-                    .y
-                    .saturating_add(visible_row.min(u16::MAX as usize) as u16)
-                    .min(cat_list.y.saturating_add(cat_list.height.saturating_sub(1)));
-                Some((x, y))
-            }
-            // tui-textarea renders its own styled cursor for the note, which
-            // handles word wrapping; no terminal cursor needed.
-            InputPanelFocus::Note | InputPanelFocus::TypePicker => None,
-        }
-    }
-
-    /// Context row under the When field of Add Item: what the buffer
-    /// will be stored as, or the parse error, before the panel is saved.
-    fn input_panel_when_preview(panel: &InputPanel) -> Option<(String, Style)> {
-        let raw = panel.when_buffer.trimmed();
-        match Self::parse_when_datetime_input(raw) {
-            Ok(Some((dt, rule))) => {
-                let mut text = format!(
-                    "  \u{21B3} When: {}",
-                    when_echo_with_interpretation(raw, dt)
-                );
-                if let Some(rule) = panel.parsed_recurrence_rule.as_ref().or(rule.as_ref()) {
-                    text.push_str(&format!("  \u{21BB} {}", rule.display()));
-                }
-                Some((text, MUTED))
-            }
-            Ok(None) => None,
-            Err(e) => Some((format!("  \u{21B3} When: {e}"), fg(Color::LightRed))),
+            InputPanelFocus::TypePicker => None,
         }
     }
 
@@ -167,12 +94,11 @@ impl App {
         &self,
         frame: &mut ratatui::Frame<'_>,
         area: Rect,
-        panel: &mut InputPanel,
+        panel: &InputPanel,
     ) {
         frame.render_widget(Clear, area);
 
         let title = match panel.kind {
-            InputPanelKind::AddItem => "Add Item",
             InputPanelKind::NameInput => "Name",
             InputPanelKind::WhenDate => "Edit When",
             InputPanelKind::NumericValue => "Set Value",
@@ -196,7 +122,7 @@ impl App {
         let text_spans = field_spans(text_prefix, text_focused, &panel.text, regions.text.width);
         frame.render_widget(Paragraph::new(Line::from(text_spans)), regions.text);
 
-        // Context row: the target label, or the live When parse preview.
+        // Context row: what the value is for.
         if let Some(context_rect) = regions.context {
             let context = match panel.kind {
                 InputPanelKind::NumericValue if !panel.preview_context.is_empty() => {
@@ -205,91 +131,11 @@ impl App {
                 InputPanelKind::WhenDate => {
                     Some((format!("Item: {}", panel.preview_context), MUTED))
                 }
-                InputPanelKind::AddItem => Self::input_panel_when_preview(panel),
                 _ => None,
             };
             if let Some((text, style)) = context {
                 frame.render_widget(Paragraph::new(text).style(style), context_rect);
             }
-        }
-
-        // When-date field (AddItem only)
-        if let Some(when_rect) = regions.when {
-            let when_focused = panel.focus == InputPanelFocus::When;
-            let when_prefix = format!("{}When: ", row_marker(when_focused));
-            let buffer = &panel.when_buffer;
-            let mut when_spans = field_spans(when_prefix, when_focused, buffer, when_rect.width);
-            if !when_focused && buffer.text().is_empty() {
-                when_spans[1] =
-                    Span::styled("(none — today, tomorrow, every monday, daily, …)", MUTED);
-            }
-            // Show recurrence annotation (↻ rule → next date) when the buffer
-            // holds a normalized date. While the user is actively typing new raw
-            // text the buffer won't parse as a datetime, so the annotation
-            // naturally hides until the next Enter/Tab resolves it.
-            if let Some(ref rule) = panel.parsed_recurrence_rule {
-                let trimmed = panel.when_buffer.text().trim().replace(' ', "T");
-                let parsed = trimmed.parse::<jiff::civil::DateTime>().or_else(|_| {
-                    trimmed
-                        .parse::<jiff::civil::Date>()
-                        .map(|date| date.at(0, 0, 0, 0))
-                });
-                if let Ok(dt) = parsed {
-                    let next = rule.next_date(dt);
-                    let annotation =
-                        format!("  \u{21BB} {} \u{2192} {}", rule.display(), next.date());
-                    when_spans.push(Span::styled(annotation, fg(Color::Cyan)));
-                }
-            }
-            frame.render_widget(Paragraph::new(Line::from(when_spans)), when_rect);
-        }
-
-        // Note (not shown for NameInput)
-        if let Some(note_rect) = regions.note {
-            let note_focused = panel.focus == InputPanelFocus::Note;
-            let note_widget = panel.note.widget_mut();
-            note_widget.set_placeholder_text(ITEM_NOTE_PLACEHOLDER_TEXT);
-            note_widget.set_placeholder_style(MUTED);
-            note_widget.set_style(Style::default());
-            note_widget.set_cursor_line_style(Style::default());
-            note_widget.set_cursor_style(if note_focused {
-                Style::new()
-                    .fg(Color::Black)
-                    .bg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            });
-            note_widget.set_block(focus_pane("Note", note_focused));
-            frame.render_widget(panel.note.widget(), note_rect);
-            let note_scroll =
-                list_scroll_for_selected_line(note_rect, Some(panel.note.line_col().0));
-            Self::render_vertical_scrollbar(
-                frame,
-                note_rect,
-                panel.note.text().lines().count().max(1),
-                note_scroll as usize,
-            );
-        }
-
-        // Inline categories list (bordered, scrollable)
-        if let Some(cat_rect) = regions.categories {
-            let cat_focused = panel.focus == InputPanelFocus::Categories;
-            frame.render_widget(focus_pane("Categories", cat_focused), cat_rect);
-            let mut cat_inner = regions.categories_inner.unwrap_or(cat_rect);
-            if panel.category_filter_editing {
-                // The filter takes the first row; matches narrow below it.
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        format!("{FILTER_PREFIX}{}", panel.category_filter.text()),
-                        fg(Color::Yellow),
-                    ))),
-                    regions.categories_filter.unwrap_or(cat_inner),
-                );
-                cat_inner.y = cat_inner.y.saturating_add(1);
-                cat_inner.height = cat_inner.height.saturating_sub(1);
-            }
-            self.render_input_panel_category_list(frame, cat_inner, panel, cat_focused);
         }
 
         // Type picker (CategoryCreate only)
@@ -321,27 +167,12 @@ impl App {
             (InputPanelFocus::Text, InputPanelKind::NameInput) => {
                 "Type name  Enter/Ctrl-S:save  Esc:cancel"
             }
-            (InputPanelFocus::Text, InputPanelKind::WhenDate) => {
-                "Enter natural language or ISO datetime  Enter/Ctrl-S:save  Esc:cancel"
-            }
+            (InputPanelFocus::Text, InputPanelKind::WhenDate) => "Enter/Ctrl-S:save  Esc:cancel",
             (InputPanelFocus::Text, InputPanelKind::CategoryCreate) => {
                 "Type name  Enter/Ctrl-S:save  Esc:cancel  Tab:next"
             }
-            (InputPanelFocus::Text, _) => "Type title  Enter/Ctrl-S:save  Esc:cancel  Tab:when",
-            (InputPanelFocus::Note, _) => {
-                "Type note  Enter:new line  Ctrl-S:save  Tab:categories  Esc:cancel"
-            }
-            (InputPanelFocus::Categories, _) if panel.category_filter_editing => {
-                "Type filter  Enter:keep  Esc:done  Tab:next"
-            }
-            (InputPanelFocus::Categories, _) => {
-                "j/k:move  Space:toggle  /:filter  S/Ctrl-S:save  Tab:text  Esc:close"
-            }
             (InputPanelFocus::TypePicker, _) => {
                 "Space or Left/Right:type  Enter:save  Tab:name  Esc:cancel"
-            }
-            (InputPanelFocus::When, _) => {
-                "tomorrow, every monday, monthly on the 15th  Enter:save  Tab:next  Esc:cancel"
             }
         };
         let when_error = panel.kind == InputPanelKind::WhenDate
@@ -349,11 +180,6 @@ impl App {
                 || self.status.starts_with("When edit failed:"));
         let (help_text, help_style) = if when_error {
             (self.status.clone(), fg(Color::LightRed))
-        } else if panel.kind == InputPanelKind::AddItem && !panel.preview_context.is_empty() {
-            (
-                format!("{} | {base_help}", panel.preview_context),
-                Style::default(),
-            )
         } else {
             (base_help.to_string(), Style::default())
         };
@@ -365,107 +191,12 @@ impl App {
             let (hint_text, hint_style) = if when_error {
                 ("", fg(Color::LightRed))
             } else {
-                ("today | tomorrow | <weekday> | this/next <weekday> | next/last week/month | next year | in N days/weeks/months | end of week/month | YYYY-MM-DD", MUTED)
+                (
+                    "tomorrow, next friday, in 2 weeks, every monday, YYYY-MM-DD",
+                    MUTED,
+                )
             };
             frame.render_widget(Paragraph::new(hint_text).style(hint_style), help2_rect);
-        }
-    }
-
-    /// The (optionally filtered) category checklist of Add Item.
-    fn render_input_panel_category_list(
-        &self,
-        frame: &mut ratatui::Frame<'_>,
-        list_rect: Rect,
-        panel: &InputPanel,
-        cat_focused: bool,
-    ) {
-        let mut lines: Vec<Line<'_>> = Vec::new();
-
-        let visible_indices = self.input_panel_visible_category_row_indices_for(panel);
-        // Filtered lists render flat with a breadcrumb suffix instead of
-        // orphaned indentation (P2-5).
-        let filtered_flat = !panel.category_filter.text().trim().is_empty();
-        if visible_indices.is_empty() && !filtered_flat {
-            lines.push(muted_line("(no categories)"));
-        } else if visible_indices.is_empty() {
-            lines.push(muted_line("(no matching categories)"));
-        }
-        for (i, row_index) in visible_indices.iter().enumerate() {
-            let row = &self.category_rows[*row_index];
-            let is_assigned = panel.categories.contains(&row.id);
-            let is_numeric = row.value_kind == CategoryValueKind::Numeric;
-            let is_cursor = cat_focused && i == panel.category_cursor;
-
-            let check = match (is_assigned, is_numeric) {
-                (true, true) => "[#] ",
-                (true, false) => "[x] ",
-                _ => "[ ] ",
-            };
-            let indent = "  ".repeat(if filtered_flat { 0 } else { row.depth });
-            let base_style = if is_cursor {
-                Style::new().fg(Color::Black).bg(Color::Cyan)
-            } else if row.is_reserved {
-                fg(Color::DarkGray).add_modifier(Modifier::DIM)
-            } else {
-                Style::default()
-            };
-            let suffix_style = if is_cursor {
-                Style::new().fg(Color::DarkGray).bg(Color::Cyan)
-            } else {
-                MUTED
-            };
-            let type_suffix = if row.is_reserved {
-                " [reserved]"
-            } else if is_numeric {
-                " [numeric]"
-            } else {
-                ""
-            };
-
-            let main_prefix = format!("{check}{indent}{}", row.name);
-            let left_len = main_prefix.chars().count() + type_suffix.chars().count();
-            let mut spans = vec![Span::styled(main_prefix, base_style)];
-            if !type_suffix.is_empty() {
-                spans.push(Span::styled(type_suffix, suffix_style));
-            }
-            match panel.numeric_buffers.get(&row.id) {
-                // Assigned numeric rows end with a right-aligned value field.
-                Some(buf) if is_assigned && is_numeric => {
-                    let value_text = match buf.text() {
-                        "" => "________",
-                        text => text,
-                    };
-                    let total_needed = left_len + 1 + value_text.chars().count();
-                    let padding = " ".repeat(
-                        (list_rect.width as usize)
-                            .saturating_sub(total_needed)
-                            .max(1),
-                    );
-                    let value_style = if is_cursor {
-                        Style::new().fg(Color::Black).bg(Color::LightCyan)
-                    } else {
-                        fg(Color::Cyan)
-                    };
-                    spans.push(Span::styled(padding, base_style));
-                    spans.push(Span::styled(value_text, value_style));
-                }
-                _ => {
-                    if let Some(crumb) = filtered_flat
-                        .then(|| category_breadcrumb(row.id, &self.categories))
-                        .flatten()
-                    {
-                        spans.push(Span::styled(format!("  \u{2014} {crumb}"), suffix_style));
-                    }
-                }
-            }
-            lines.push(Line::from(spans));
-        }
-
-        let cat_scroll = list_scroll_for_selected_line(list_rect, Some(panel.category_cursor));
-        let item_count = lines.len();
-        if list_rect.width > 0 && list_rect.height > 0 {
-            frame.render_widget(Paragraph::new(lines).scroll((cat_scroll, 0)), list_rect);
-            Self::render_vertical_scrollbar(frame, list_rect, item_count, cat_scroll as usize);
         }
     }
 }

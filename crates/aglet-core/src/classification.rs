@@ -11,11 +11,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::dates::{BasicDateParser, DateParser};
+use crate::dates::{BasicDateParser, DateParseResult};
 use crate::error::{AgletError, Result};
 use crate::matcher::{Classifier, ImplicitMatchSource};
 use crate::model::{
     is_reserved_category_name, AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId,
+    RecurrenceRule,
 };
 use crate::store::Store;
 
@@ -316,6 +317,8 @@ pub struct ClassificationCandidate {
     pub confidence: Option<f32>,
     pub rationale: Option<String>,
     pub context_hash: String,
+    /// The repeat a date phrase asks for ("every monday"), with a `When`.
+    pub recurrence: Option<RecurrenceRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -685,6 +688,7 @@ fn literal_candidate(
         confidence: Some(1.0),
         rationale: Some(rationale),
         context_hash: "request:v1".to_string(),
+        recurrence: None,
     }
 }
 
@@ -699,8 +703,11 @@ impl ClassificationProvider for WhenParserProvider {
     }
 
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
-        let Some(parsed) = self.parser.parse(&request.text, self.reference_date) else {
-            return Ok(ProviderClassificationResult::default());
+        let (parsed, recurrence) = match self.parser.parse_title(&request.text, self.reference_date)
+        {
+            Some(DateParseResult::OneTime(parsed)) => (parsed, None),
+            Some(DateParseResult::Recurring { first_date, rule }) => (first_date, Some(rule)),
+            None => return Ok(ProviderClassificationResult::default()),
         };
         let matched_text = request
             .text
@@ -708,13 +715,17 @@ impl ClassificationProvider for WhenParserProvider {
             .unwrap_or("")
             .to_string();
 
+        let candidate = literal_candidate(
+            request,
+            self.id(),
+            CandidateAssignment::When(parsed.datetime),
+            format!("parsed date expression '{}'", matched_text),
+        );
         Ok(ProviderClassificationResult {
-            candidates: vec![literal_candidate(
-                request,
-                self.id(),
-                CandidateAssignment::When(parsed.datetime),
-                format!("parsed date expression '{}'", matched_text),
-            )],
+            candidates: vec![ClassificationCandidate {
+                recurrence,
+                ..candidate
+            }],
             debug_summary: None,
         })
     }
@@ -1027,6 +1038,7 @@ fn parse_semantic_suggestions(
             confidence,
             rationale,
             context_hash: "request:v1".to_string(),
+            recurrence: None,
         });
     }
 

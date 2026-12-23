@@ -59,9 +59,9 @@ fn a_paste_replaces_the_date_and_narrows_the_filters() {
     paste(&mut f.h, "gutter\n");
     assert_eq!(f.h.app.mode, Mode::SearchBarFocused);
     assert_eq!(f.h.app.search_buffer.text(), "gutter");
-    f.h.keys("<Esc> <Esc> n <Tab> <Tab> <Tab> /");
-    paste(&mut f.h, "norm");
-    assert!(f.h.screen().contains("[ ] Normal"), "{}", f.h.screen());
+    f.h.keys("<Esc> <Esc> n");
+    paste(&mut f.h, "Clean gutter\nevery monday");
+    assert!(f.h.screen().contains("every Monday"), "{}", f.h.screen());
 }
 
 #[test]
@@ -96,16 +96,6 @@ fn control_letters_do_not_run_commands_on_the_board() {
     f.h.keys("<C-d> <C-x> <C-n>");
     assert_eq!(f.h.app.mode, Mode::Normal);
     assert!(!f.item().is_done);
-}
-
-#[test]
-fn the_add_form_refuses_a_number_it_cannot_read() {
-    let mut f = fixture();
-    f.h.keys("n P a i n t <Tab> <Tab> <Tab> / C o s t <Enter> <Space> 4 x <C-s>");
-    assert_eq!(f.h.app.mode, Mode::InputPanel);
-    assert_eq!(f.h.app.status, "Cost: \"4x\" is not a number");
-    f.h.keys("<Backspace> <C-s>");
-    assert_eq!(f.h.app.mode, Mode::Normal);
 }
 
 #[test]

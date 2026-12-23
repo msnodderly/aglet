@@ -2,6 +2,7 @@
 //! in place. Each field saves on its own when it is finished, as one undo
 //! step. `render/item_pane.rs` draws both layouts.
 
+use aglet_core::dates::{BasicDateParser, DateParseResult};
 use aglet_core::error::AgletError;
 use rust_decimal::Decimal;
 
@@ -11,6 +12,8 @@ use crate::undo::ItemSnapshot;
 use crate::*;
 
 const SCROLL_STEP: usize = 5;
+/// Status when a field is left as it was.
+const NOT_CHANGED: &str = "Not changed";
 
 /// The item open in `Mode::ItemPane`. With no `edit` it is being read, which
 /// only happens full screen: the side pane shows the selected item without
@@ -18,6 +21,8 @@ const SCROLL_STEP: usize = 5;
 #[derive(Clone, Debug)]
 pub(crate) struct ItemPane {
     pub(crate) item_id: ItemId,
+    /// A new item (`n`) while its title is typed. Saving the title stores it.
+    pub(crate) draft: Option<Box<Item>>,
     pub(crate) full_screen: bool,
     pub(crate) edit: Option<FieldEdit>,
 }
@@ -29,6 +34,14 @@ pub(crate) enum PaneField {
     Categories,
     Note,
 }
+
+/// The order Tab goes through.
+const FIELDS: [PaneField; 4] = [
+    PaneField::Title,
+    PaneField::When,
+    PaneField::Categories,
+    PaneField::Note,
+];
 
 #[derive(Clone, Debug)]
 pub(crate) struct FieldEdit {
@@ -75,6 +88,15 @@ pub(crate) enum MatchAction {
     Create,
 }
 
+/// `2026-12-28, every Monday`, or nothing without a date.
+fn when_label(item: &Item) -> Option<String> {
+    let date = aglet_core::dates::format_human_datetime(item.when_date?);
+    Some(match &item.recurrence_rule {
+        Some(rule) => format!("{date}, {}", rule.display()),
+        None => date,
+    })
+}
+
 /// Splits `cost 300` into its name and number. `$` and `,` are ignored.
 fn split_trailing_number(query: &str) -> Option<(&str, Decimal)> {
     let (name, number) = query.rsplit_once(' ')?;
@@ -95,7 +117,7 @@ impl App {
     /// The item the pane shows: the one being edited or read, else the selection.
     pub(crate) fn pane_item(&self) -> Option<&Item> {
         match &self.item_pane {
-            Some(pane) => self.item_by_id(pane.item_id),
+            Some(pane) => pane.draft.as_deref().or(self.item_by_id(pane.item_id)),
             None => self.selected_item(),
         }
     }
@@ -134,6 +156,7 @@ impl App {
             self.pane_info = false;
             self.item_pane = Some(ItemPane {
                 item_id,
+                draft: None,
                 full_screen: true,
                 edit: None,
             });
@@ -142,12 +165,163 @@ impl App {
         }
     }
 
+    /// `n`: types the title of a new item in the pane, which shows the date
+    /// and categories the item will get.
+    pub(crate) fn begin_new_item(&mut self) {
+        let mut draft = Item::new(String::new());
+        draft.when_date = self.datebook_slot_start();
+        for category_id in self.new_item_categories() {
+            let assignment = Assignment {
+                assigned_at: draft.created_at,
+                sticky: true,
+                origin: None,
+                explanation: AssignmentExplanation::Manual { origin: None },
+                numeric_value: None,
+            };
+            draft.assignments.insert(category_id, assignment);
+        }
+        let section = self
+            .current_slot()
+            .map(|slot| format!(" in {}", slot.title))
+            .unwrap_or_default();
+        self.status = format!("New item{section}. Dates in the title count: friday, every monday");
+        self.item_pane = Some(ItemPane {
+            item_id: draft.id,
+            draft: Some(Box::new(draft)),
+            full_screen: false,
+            edit: Some(FieldEdit {
+                field: PaneField::Title,
+                replace_on_type: false,
+                buffer: TextBuffer::empty(),
+                match_index: None,
+            }),
+        });
+        self.mode = Mode::ItemPane;
+    }
+
+    /// Categories the current section gives an item added to it. A datebook
+    /// places items by date and gives none.
+    fn new_item_categories(&self) -> HashSet<CategoryId> {
+        let Some(view) = self.current_view() else {
+            return HashSet::new();
+        };
+        if view.datebook_config.is_some() {
+            return HashSet::new();
+        }
+        let section = self
+            .current_slot()
+            .and_then(|slot| Self::section_for_context(view, &slot.context).ok()?);
+        match section {
+            Some(section) => Aglet::section_insert_targets(view, &section),
+            None => view.criteria.and_category_ids().collect(),
+        }
+    }
+
+    /// Shows the date typed in a new item's title, as saving will read it.
+    fn update_draft_date(&mut self) {
+        let config = &self.classification.ui.config;
+        let reads_dates = config.should_run_continuously() && config.run_on_item_save;
+        let default_date = self.datebook_slot_start();
+        let Some(pane) = &mut self.item_pane else {
+            return;
+        };
+        let (Some(draft), Some(edit)) = (&mut pane.draft, &pane.edit) else {
+            return;
+        };
+        let found = BasicDateParser::default()
+            .parse_title(edit.buffer.text(), jiff::Zoned::now().date())
+            .filter(|_| reads_dates);
+        (draft.when_date, draft.recurrence_rule) = match found {
+            Some(DateParseResult::OneTime(date)) => (Some(date.datetime), None),
+            Some(DateParseResult::Recurring { first_date, rule }) => {
+                (Some(first_date.datetime), Some(rule))
+            }
+            None => (default_date, None),
+        };
+    }
+
+    /// Stores the new item, in the section it was started in. An empty title
+    /// cancels.
+    fn commit_new_item(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
+        let title = self.pane_edit().and_then(|edit| pane_title(edit).ok());
+        let (Some(title), Some(pane)) = (title, &self.item_pane) else {
+            self.close_item_pane();
+            self.status = "Canceled".to_string();
+            return Ok(());
+        };
+        let item_id = pane.item_id;
+        let item = Item {
+            id: item_id,
+            ..Item::new(title)
+        };
+        let slot_date = self.datebook_slot_start();
+        let place = self
+            .current_view()
+            .filter(|view| view.datebook_config.is_none())
+            .zip(self.current_slot());
+        let added = aglet.transaction(|| -> TuiResult<_> {
+            let options = SaveOptions::on(jiff::Zoned::now().date()).without_semantic();
+            let result = aglet.create_item_with(&item, options)?;
+            // A date in the title wins over the datebook section's.
+            if slot_date.is_some() && aglet.store().get_item(item_id)?.when_date.is_none() {
+                let origin = Some("manual:tui.add".to_string());
+                aglet.set_item_when_date(item_id, slot_date, origin)?;
+            }
+            if let Some((view, slot)) = place {
+                self.insert_into_context(aglet, item_id, view, &slot.context)?;
+            }
+            Ok(result)
+        });
+        let result = match added {
+            Ok(result) => result,
+            Err(err) => {
+                self.status = format!("Not added: {err}");
+                return Ok(());
+            }
+        };
+        let categories: Vec<CategoryId> = self.new_item_categories().into_iter().collect();
+        self.push_undo(UndoEntry::ItemCreated { item_id });
+        self.refresh(aglet.store())?;
+        self.set_item_selection_by_id(item_id);
+        self.close_item_pane();
+
+        let mut status = "Item added.".to_string();
+        if let Some(date) = self.item_by_id(item_id).and_then(when_label) {
+            status.push_str(&format!(" When {date}."));
+        }
+        if !categories.is_empty() {
+            let names = self.category_names_joined(&categories);
+            status.push_str(&format!(" Categories: {names}."));
+        }
+        let known: Vec<String> = self.categories.iter().map(|c| c.name.clone()).collect();
+        let unknown = unknown_hashtag_tokens(&item.text, &known);
+        if !unknown.is_empty() {
+            status.push_str(&format!(" No category named {}.", unknown.join(", ")));
+        }
+        if self.selected_item_id() != Some(item_id) {
+            status.push_str(" It is not in this view.");
+        }
+        self.status = match self.classification_feedback_for_saved_item(item_id, &result) {
+            Some((suffix, true)) => format!("{status} {suffix}. Press C to review."),
+            Some((suffix, false)) => format!("{status} {suffix}."),
+            None => format!("{status}  Ctrl-Z undo"),
+        };
+        let _ = self.submit_background_classification(aglet, item_id);
+        Ok(())
+    }
+
     pub(crate) fn begin_pane_edit(&mut self, field: PaneField) {
-        let Some(item) = self.pane_item() else {
+        let Some(item_id) = self.pane_item().map(|item| item.id) else {
             self.status = "No selected item to edit".to_string();
             return;
         };
-        let item_id = item.id;
+        self.open_pane_field(item_id, field, self.item_open_full_screen());
+    }
+
+    fn open_pane_field(&mut self, item_id: ItemId, field: PaneField, full_screen: bool) {
+        let Some(item) = self.item_by_id(item_id) else {
+            return;
+        };
         let text = match field {
             PaneField::Title => item.text.clone(),
             PaneField::When => item
@@ -173,9 +347,9 @@ impl App {
             buffer: TextBuffer::new(text),
             match_index: None,
         };
-        let full_screen = self.item_open_full_screen();
         self.item_pane = Some(ItemPane {
             item_id,
+            draft: None,
             full_screen,
             edit: Some(edit),
         });
@@ -203,6 +377,7 @@ impl App {
         if edit.field == PaneField::Categories {
             self.preselect_category_match();
         }
+        self.update_draft_date();
         true
     }
 
@@ -337,6 +512,9 @@ impl App {
             KeyCode::Esc => return self.leave_pane_field(field, aglet),
             KeyCode::Enter if !is_note => return self.commit_pane_field(aglet),
             _ if is_ctrl_s(key) => return self.commit_pane_field(aglet),
+            // In the note, Tab types a tab.
+            KeyCode::Tab if !is_note => return self.step_pane_field(field, 1, aglet),
+            KeyCode::BackTab => return self.step_pane_field(field, -1, aglet),
             KeyCode::Char('g') if ctrl => {
                 if is_note || field == PaneField::Title {
                     self.edit_pane_externally();
@@ -359,8 +537,49 @@ impl App {
         edit.replace_on_type = false;
         let before = edit.buffer.text().to_string();
         edit.buffer.handle_key_event(key, is_note);
-        if field == PaneField::Categories && edit.buffer.text() != before {
-            self.preselect_category_match();
+        if edit.buffer.text() != before {
+            match field {
+                PaneField::Categories => self.preselect_category_match(),
+                PaneField::Title => self.update_draft_date(),
+                PaneField::When | PaneField::Note => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Tab and Shift-Tab: saves the field and opens the next or previous one.
+    /// If it cannot be saved it stays open. An empty category search has
+    /// nothing to save.
+    fn step_pane_field(
+        &mut self,
+        field: PaneField,
+        delta: i32,
+        aglet: &Aglet<'_>,
+    ) -> TuiResult<()> {
+        let (Some(pane), Some(edit)) = (&self.item_pane, self.pane_edit()) else {
+            return Ok(());
+        };
+        let (item_id, full_screen) = (pane.item_id, pane.full_screen);
+        let mut saved = None;
+        if field != PaneField::Categories || !edit.buffer.trimmed().is_empty() {
+            self.commit_pane_field(aglet)?;
+            if self.pane_edit().is_some() {
+                return Ok(());
+            }
+            // An empty title canceled the new item.
+            if self.item_by_id(item_id).is_none() {
+                return Ok(());
+            }
+            saved = Some(std::mem::take(&mut self.status)).filter(|status| status != NOT_CHANGED);
+        }
+        let index = FIELDS.iter().position(|f| *f == field).unwrap_or(0);
+        self.open_pane_field(
+            item_id,
+            FIELDS[next_index(index, FIELDS.len(), delta)],
+            full_screen,
+        );
+        if let Some(saved) = saved {
+            self.status = saved;
         }
         Ok(())
     }
@@ -381,6 +600,9 @@ impl App {
     /// only a search. A title or date that is not valid is dropped, so Esc
     /// always leaves.
     fn leave_pane_field(&mut self, field: PaneField, aglet: &Aglet<'_>) -> TuiResult<()> {
+        if self.adding_item() {
+            return self.commit_new_item(aglet);
+        }
         let invalid = match self.pane_edit() {
             Some(edit) if field == PaneField::Title => pane_title(edit).err(),
             Some(edit) if field == PaneField::When => {
@@ -403,11 +625,21 @@ impl App {
 
     fn end_unchanged_pane_edit(&mut self) -> TuiResult<()> {
         self.end_pane_edit();
-        self.status = "Not changed".to_string();
+        self.status = NOT_CHANGED.to_string();
         Ok(())
     }
 
+    /// The pane holds a new item whose title is being typed.
+    pub(crate) fn adding_item(&self) -> bool {
+        self.item_pane
+            .as_ref()
+            .is_some_and(|pane| pane.draft.is_some())
+    }
+
     fn commit_pane_title(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
+        if self.adding_item() {
+            return self.commit_new_item(aglet);
+        }
         let (Some(item), Some(edit)) = (self.pane_item(), self.pane_edit()) else {
             return self.end_unchanged_pane_edit();
         };
@@ -743,6 +975,9 @@ impl App {
         expected: &[CategoryId],
         change: impl FnOnce() -> Result<(), AgletError>,
     ) -> TuiResult<bool> {
+        let title_edited = self
+            .pane_edit()
+            .is_some_and(|edit| edit.field == PaneField::Title);
         let before = ItemSnapshot::capture(aglet.store(), item_id, &[])?;
         if let Err(err) = aglet.transaction(change) {
             self.status = format!("Not saved: {err}");
@@ -764,6 +999,11 @@ impl App {
                 .collect()
         };
         let mut status = format!("Saved. {what}.");
+        let (old_when, new_when) = (when_label(&before.item), when_label(&after.item));
+        if title_edited && old_when != new_when {
+            let date = new_when.unwrap_or("none".to_string());
+            status.push_str(&format!(" When {date}."));
+        }
         for (verb, ids) in [
             ("added", only_in(&new, &old)),
             ("removed", only_in(&old, &new)),
@@ -777,10 +1017,7 @@ impl App {
             status.push_str(" The item is no longer in this view.");
         }
         self.status = format!("{status}  Ctrl-Z undo");
-        self.push_undo(UndoEntry::ItemEdited {
-            before: Box::new(before),
-            after: Box::new(after),
-        });
+        self.push_undo(UndoEntry::ItemsEdited(vec![(before, after)]));
         Ok(true)
     }
 }
