@@ -1,12 +1,18 @@
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use aglet_core::aglet::{Aglet, SaveOptions};
+use aglet_core::classification::SuggestionStatus;
+use aglet_core::error::AgletError;
 use aglet_core::model::{
     Assignment, AssignmentExplanation, AssignmentSource, CategoryId, Item, ItemId,
 };
+use aglet_core::store::Store;
 use jiff::Timestamp;
 use rust_decimal::Decimal;
+use uuid::Uuid;
 
+use crate::modes::board::exclusive_siblings_to_clear;
 use crate::{truncate_str, App, TransientStatus, TuiResult};
 
 const UNDO_STACK_MAX: usize = 50;
@@ -41,16 +47,53 @@ impl UndoState {
     }
 }
 
+/// Everything one save of the item editor can change on an item.
+#[derive(Clone, Debug)]
+pub(crate) struct ItemSnapshot {
+    item: Item,
+    vetoes: HashSet<CategoryId>,
+    /// Status of the suggestions the editor offered for review.
+    suggestions: Vec<(Uuid, SuggestionStatus)>,
+}
+
+impl ItemSnapshot {
+    pub(crate) fn capture(
+        store: &Store,
+        item_id: ItemId,
+        suggestion_ids: &[Uuid],
+    ) -> TuiResult<Self> {
+        let mut suggestions = Vec::new();
+        for id in suggestion_ids {
+            if let Some(suggestion) = store.get_classification_suggestion(*id)? {
+                suggestions.push((*id, suggestion.status));
+            }
+        }
+        Ok(Self {
+            item: store.get_item(item_id)?,
+            vetoes: store.get_vetoes_for_item(item_id)?,
+            suggestions,
+        })
+    }
+}
+
+/// Sets `current` back to `before` if the edit changed it.
+fn revert_field<T: Clone + PartialEq>(current: &mut T, before: &T, after: &T) {
+    if before != after {
+        current.clone_from(before);
+    }
+}
+
 /// Captures enough state to reverse a single TUI mutation.
 #[derive(Clone, Debug)]
 pub(crate) enum UndoEntry {
     ItemCreated {
         item_id: ItemId,
     },
+    /// Undo puts back whatever differs between the two snapshots; swapping
+    /// them gives the redo.
     ItemEdited {
-        item_id: ItemId,
-        old_text: String,
-        old_note: Option<String>,
+        before: Box<ItemSnapshot>,
+        after: Box<ItemSnapshot>,
     },
     ItemDeleted {
         item: Box<Item>,
@@ -118,6 +161,73 @@ impl App {
         self.undo.push(entry);
     }
 
+    /// Puts back what an edit changed, and only that: anything changed since
+    /// by another process (a CLI `claim`, background classification) stays.
+    /// Rows are restored as they were, provenance included, so category rules
+    /// and actions do not run again.
+    fn revert_item_edit(
+        &self,
+        aglet: &Aglet<'_>,
+        before: &ItemSnapshot,
+        after: &ItemSnapshot,
+    ) -> TuiResult<()> {
+        let store = aglet.store();
+        let item_id = before.item.id;
+        aglet.transaction(|| -> Result<(), AgletError> {
+            let mut item = store.get_item(item_id)?;
+            let (old, new) = (&before.item, &after.item);
+            revert_field(&mut item.text, &old.text, &new.text);
+            revert_field(&mut item.note, &old.note, &new.note);
+            revert_field(&mut item.when_date, &old.when_date, &new.when_date);
+            revert_field(&mut item.is_done, &old.is_done, &new.is_done);
+            revert_field(&mut item.done_date, &old.done_date, &new.done_date);
+            revert_field(
+                &mut item.recurrence_rule,
+                &old.recurrence_rule,
+                &new.recurrence_rule,
+            );
+            item.modified_at = Timestamp::now();
+            store.update_item(&item)?;
+
+            for category_id in new.assignments.keys() {
+                if !old.assignments.contains_key(category_id) {
+                    store.unassign_item(item_id, *category_id)?;
+                }
+            }
+            for (category_id, assignment) in &old.assignments {
+                if new.assignments.get(category_id) == Some(assignment) {
+                    continue;
+                }
+                // Skip a category deleted since the edit.
+                let Some(row) = self
+                    .category_rows
+                    .iter()
+                    .position(|row| row.id == *category_id)
+                else {
+                    continue;
+                };
+                for sibling_id in exclusive_siblings_to_clear(&self.category_rows, row) {
+                    store.unassign_item(item_id, sibling_id)?;
+                }
+                store.assign_item(item_id, *category_id, assignment)?;
+            }
+
+            for category_id in after.vetoes.difference(&before.vetoes) {
+                store.remove_assignment_veto(item_id, *category_id)?;
+            }
+            for category_id in before.vetoes.difference(&after.vetoes) {
+                store.add_assignment_veto(item_id, *category_id, Some("undo:restore"))?;
+            }
+            for (id, status) in &before.suggestions {
+                if !after.suggestions.contains(&(*id, *status)) {
+                    store.set_suggestion_status(*id, *status)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Apply an undo/redo entry, returning the inverse entry that can reverse it.
     fn apply_entry(&mut self, entry: UndoEntry, aglet: &Aglet<'_>) -> TuiResult<UndoEntry> {
         let reference_date = jiff::Zoned::now().date();
@@ -131,20 +241,13 @@ impl App {
                     item: Box::new(item),
                 }
             }
-            UndoEntry::ItemEdited {
-                item_id,
-                old_text,
-                old_note,
-            } => {
-                let mut item = aglet.store().get_item(item_id)?;
-                let inverse = UndoEntry::ItemEdited {
-                    item_id,
-                    old_text: std::mem::replace(&mut item.text, old_text),
-                    old_note: std::mem::replace(&mut item.note, old_note),
-                };
-                item.modified_at = Timestamp::now();
-                aglet.update_item_with(&item, SaveOptions::on(reference_date))?;
-                inverse
+            UndoEntry::ItemEdited { before, after } => {
+                self.revert_item_edit(aglet, &before, &after)?;
+                select = Some(before.item.id);
+                UndoEntry::ItemEdited {
+                    before: after,
+                    after: before,
+                }
             }
             UndoEntry::ItemDeleted { item } => {
                 aglet.create_item_with(&item, SaveOptions::on(reference_date))?;

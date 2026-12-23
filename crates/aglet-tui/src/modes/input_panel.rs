@@ -1,5 +1,6 @@
 use super::board::exclusive_siblings_to_clear;
 use crate::text_buffer::TextBuffer;
+use crate::undo::ItemSnapshot;
 use crate::*;
 use aglet_core::model::RecurrenceRule;
 use input_panel::{InputPanelAction, InputPanelFocus, InputPanelKind};
@@ -126,7 +127,7 @@ impl App {
         let Some(panel) = self.input_panel.as_mut() else {
             return false;
         };
-        if panel.kind != InputPanelKind::AddItem || panel.focus != InputPanelFocus::Categories {
+        if !panel.kind.is_item_editor() || panel.focus != InputPanelFocus::Categories {
             return false;
         }
         let status = match key.code {
@@ -252,6 +253,7 @@ impl App {
             numeric_originals,
         );
         panel.parsed_recurrence_rule = item.recurrence_rule.clone();
+        panel.original_recurrence_rule = item.recurrence_rule.clone();
         // Populate pending classification suggestions for inline review.
         if let Some(review_item) = self
             .classification
@@ -727,7 +729,7 @@ impl App {
             (!panel.note.trimmed().is_empty()).then(|| panel.note.text().to_string());
         let mut item = aglet.store().get_item(item_id)?;
         let when_text = panel.when_buffer.trimmed().to_string();
-        let when_changed = when_text != panel.original_when;
+        let when_changed = panel.when_changed();
         let pending_suggestions = panel.pending_suggestions.clone();
         let (categories_added, categories_removed) = panel.category_changes();
         let numeric_changes = panel.numeric_value_changes();
@@ -767,8 +769,10 @@ impl App {
         };
 
         // Update text and note.
-        let undo_old_text = std::mem::replace(&mut item.text, updated_text);
-        let undo_old_note = std::mem::replace(&mut item.note, updated_note);
+        let suggestion_ids: Vec<_> = pending_suggestions.iter().map(|(s, _)| s.id).collect();
+        let before = ItemSnapshot::capture(aglet.store(), item_id, &suggestion_ids)?;
+        item.text = updated_text;
+        item.note = updated_note;
         item.modified_at = Timestamp::now();
         let reference_date = jiff::Zoned::now().date();
         let process_result =
@@ -838,10 +842,10 @@ impl App {
                 "{status} ({suggestion_accepted} accepted, {suggestion_rejected} rejected)"
             );
         }
+        let after = ItemSnapshot::capture(aglet.store(), item_id, &suggestion_ids)?;
         let undo = UndoEntry::ItemEdited {
-            item_id,
-            old_text: undo_old_text,
-            old_note: undo_old_note,
+            before: Box::new(before),
+            after: Box::new(after),
         };
         self.finish_item_panel_save(aglet, item_id, undo, status, &process_result)
     }
