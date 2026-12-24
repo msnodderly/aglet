@@ -279,11 +279,17 @@ fn process_item_inner(
     let match_text = item_match_text(&item);
 
     // Live (non-sticky) rule and subsumption assignments are re-derived on
-    // every run; everything else is kept as-is.
+    // every run. A name match is kept only while the text still matches.
+    // Everything else is kept as-is.
     let original_assignments = item.assignments.clone();
     let assignments: HashMap<CategoryId, Assignment> = original_assignments
         .iter()
-        .filter(|(_, assignment)| {
+        .filter(|(category_id, assignment)| {
+            if assignment.is_name_match() {
+                return categories_by_id.get(category_id).is_some_and(|category| {
+                    name_match_holds(classifier, &match_text, category, assignment)
+                });
+            }
             assignment.sticky
                 || !matches!(
                     assignment.source(),
@@ -353,6 +359,28 @@ fn process_item_inner(
             "rule processing exceeded {MAX_PASSES} passes for item {item_id}; possible cycle"
         ),
     })
+}
+
+/// Whether `text` still gives the item this name match: by the category's
+/// terms now, or by the name it had when it matched, so that renaming a
+/// category keeps its items.
+fn name_match_holds(
+    classifier: &dyn Classifier,
+    text: &str,
+    category: &Category,
+    assignment: &Assignment,
+) -> bool {
+    let by_name = category.match_category_name;
+    let matches = |name: &str, also_match: &[String]| {
+        classifier
+            .classify(text, name, by_name, also_match)
+            .is_some()
+    };
+    category.enable_implicit_string
+        && (matches(&category.name, &category.also_match)
+            || assignment
+                .matched_category_name()
+                .is_some_and(|name| matches(name, &[])))
 }
 
 fn item_match_text(item: &crate::model::Item) -> String {
@@ -446,9 +474,10 @@ impl<'a> Run<'a> {
                 explanation: intent.explanation.clone(),
                 numeric_value: intent.numeric_value,
             };
-            if already_assigned {
-                // Provenance/value upgrade of an existing assignment: sync only
-                // diffs key sets, so write the changed row directly.
+            if intent.upgrade_existing && self.original_assignments.contains_key(&category_id) {
+                // Provenance/value upgrade of an existing assignment, including
+                // a live one set aside for this run: sync only diffs key sets,
+                // so write the changed row directly.
                 store.assign_item(item_id, category_id, &assignment)?;
             }
             self.assignments.insert(category_id, assignment);

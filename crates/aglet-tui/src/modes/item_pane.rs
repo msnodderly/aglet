@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 
 use crate::modes::board::exclusive_siblings_to_clear;
 use crate::text_buffer::{clean_paste, TextBuffer};
-use crate::undo::ItemSnapshot;
+use crate::undo::{undo_key, ItemSnapshot};
 use crate::*;
 
 const SCROLL_STEP: usize = 5;
@@ -411,16 +411,13 @@ impl App {
     fn handle_item_reading_key(&mut self, key: KeyEvent, aglet: &Aglet<'_>) -> TuiResult<()> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Char('z') if ctrl => {
-                self.apply_undo(aglet)?;
-                self.follow_selection();
-            }
-            KeyCode::Char('Z') if ctrl => {
-                self.apply_redo(aglet)?;
-                self.follow_selection();
-            }
             KeyCode::Char('g') if ctrl => self.edit_pane_externally(),
-            _ if ctrl => {}
+            _ if ctrl => {
+                if let Some(redo) = undo_key(key) {
+                    self.apply_history(aglet, redo)?;
+                    self.follow_selection();
+                }
+            }
             KeyCode::Esc => {
                 self.close_item_pane();
                 self.status.clear();

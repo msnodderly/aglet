@@ -6,11 +6,13 @@ use aglet_core::classification::SuggestionStatus;
 use aglet_core::error::AgletError;
 use aglet_core::model::{AssignmentSource, CategoryId, Item, ItemId};
 use aglet_core::store::Store;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::Timestamp;
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::modes::board::exclusive_siblings_to_clear;
+use crate::modes::confirm_delete::plural;
 use crate::{truncate_str, App, TransientStatus, TuiResult};
 
 const UNDO_STACK_MAX: usize = 50;
@@ -26,6 +28,17 @@ fn push_capped(stack: &mut Vec<UndoEntry>, entry: UndoEntry) {
     stack.push(entry);
     if stack.len() > UNDO_STACK_MAX {
         stack.remove(0);
+    }
+}
+
+/// `Some(false)` for the undo key, `Some(true)` for redo. Many terminals send
+/// Ctrl-Shift-Z as plain Ctrl-Z, so redo is Ctrl-Y too, as in text fields.
+/// `key` must have Ctrl held.
+pub(crate) fn undo_key(key: KeyEvent) -> Option<bool> {
+    match key.code {
+        KeyCode::Char('z') => Some(key.modifiers.contains(KeyModifiers::SHIFT)),
+        KeyCode::Char('Z' | 'y') => Some(true),
+        _ => None,
     }
 }
 
@@ -95,6 +108,41 @@ fn revert_field<T: Clone + PartialEq>(current: &mut T, before: &T, after: &T) {
     }
 }
 
+/// An item whose done state was switched.
+#[derive(Clone, Debug)]
+pub(crate) struct DoneToggle {
+    item_id: ItemId,
+    /// The next occurrence this added, if the item repeats.
+    pub(crate) next: Option<Box<ItemSnapshot>>,
+}
+
+impl DoneToggle {
+    /// Switches the item's done state.
+    pub(crate) fn apply(aglet: &Aglet<'_>, item_id: ItemId) -> TuiResult<Self> {
+        let next = match aglet.toggle_item_done(item_id)?.successor_item_id {
+            Some(id) => Some(Box::new(ItemSnapshot::capture(aglet.store(), id, &[])?)),
+            None => None,
+        };
+        Ok(Self { item_id, next })
+    }
+
+    /// Switches it back, and removes the next occurrence unless it has been
+    /// changed or deleted since.
+    fn revert(&self, aglet: &Aglet<'_>) -> TuiResult<Self> {
+        aglet.transaction(|| {
+            if let Some(next) = &self.next {
+                let next_id = next.item.id;
+                let unchanged = ItemSnapshot::capture(aglet.store(), next_id, &[])
+                    .is_ok_and(|now| !next.differs_from(&now));
+                if unchanged {
+                    aglet.delete_item(next_id, "undo")?;
+                }
+            }
+            Self::apply(aglet, self.item_id)
+        })
+    }
+}
+
 /// Captures enough state to reverse a single TUI mutation.
 #[derive(Clone, Debug)]
 pub(crate) enum UndoEntry {
@@ -108,7 +156,7 @@ pub(crate) enum UndoEntry {
         item: Box<Item>,
     },
     ItemDoneToggled {
-        item_id: ItemId,
+        toggle: DoneToggle,
         was_done: bool,
     },
     NumericValueSet {
@@ -117,7 +165,7 @@ pub(crate) enum UndoEntry {
         old_value: Option<Decimal>,
     },
     BatchDone {
-        item_ids: Vec<ItemId>,
+        toggles: Vec<DoneToggle>,
     },
 }
 
@@ -137,7 +185,13 @@ impl UndoEntry {
                 was_done: false, ..
             } => "mark done".to_string(),
             Self::NumericValueSet { .. } => "numeric value change".to_string(),
-            Self::BatchDone { item_ids } => format!("batch done ({} items)", item_ids.len()),
+            Self::BatchDone { toggles } => {
+                format!(
+                    "batch done ({} item{})",
+                    toggles.len(),
+                    plural(toggles.len())
+                )
+            }
         }
     }
 }
@@ -326,11 +380,10 @@ impl App {
                 select = Some(item.id);
                 UndoEntry::ItemCreated { item_id: item.id }
             }
-            UndoEntry::ItemDoneToggled { item_id, was_done } => {
-                aglet.toggle_item_done(item_id)?;
-                select = Some(item_id);
+            UndoEntry::ItemDoneToggled { toggle, was_done } => {
+                select = Some(toggle.item_id);
                 UndoEntry::ItemDoneToggled {
-                    item_id,
+                    toggle: toggle.revert(aglet)?,
                     was_done: !was_done,
                 }
             }
@@ -356,12 +409,13 @@ impl App {
                     old_value: current_value,
                 }
             }
-            UndoEntry::BatchDone { item_ids } => {
-                for item_id in &item_ids {
-                    let _ = aglet.toggle_item_done(*item_id);
-                }
-                UndoEntry::BatchDone { item_ids }
-            }
+            UndoEntry::BatchDone { toggles } => UndoEntry::BatchDone {
+                // An item deleted since is skipped.
+                toggles: toggles
+                    .iter()
+                    .filter_map(|toggle| toggle.revert(aglet).ok())
+                    .collect(),
+            },
         };
         self.refresh(aglet.store())?;
         if let Some(item_id) = select {
@@ -370,17 +424,9 @@ impl App {
         Ok(inverse)
     }
 
-    pub(crate) fn apply_undo(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        self.apply_history(aglet, false)
-    }
-
-    pub(crate) fn apply_redo(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
-        self.apply_history(aglet, true)
-    }
-
     /// Pops the newest undo (or redo) entry, applies it, and files its
     /// inverse on the opposite stack.
-    fn apply_history(&mut self, aglet: &Aglet<'_>, redo: bool) -> TuiResult<()> {
+    pub(crate) fn apply_history(&mut self, aglet: &Aglet<'_>, redo: bool) -> TuiResult<()> {
         let (popped, empty_status, verb) = if redo {
             (self.undo.redo_stack.pop(), "Nothing to redo", "Redid")
         } else {
@@ -390,8 +436,10 @@ impl App {
             self.status = empty_status.to_string();
             return Ok(());
         };
-        let desc = entry.description();
+        let undone = entry.description();
         let inverse = self.apply_entry(entry, aglet)?;
+        // Both name the action itself, not its reverse.
+        let desc = if redo { inverse.description() } else { undone };
         let opposite = if redo {
             &mut self.undo.undo_stack
         } else {

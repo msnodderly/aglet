@@ -264,7 +264,7 @@ impl App {
                 }
             }
             KeyCode::Char('d') | KeyCode::Char('D') => {
-                if self.selected_count() > 1 {
+                if self.has_selected_items() {
                     self.batch_toggle_selected_items_done(aglet, DoneToggleOrigin::NormalMode)?;
                 } else if let Some(item_id) = self.selected_item_id() {
                     self.begin_done_toggle_or_confirm(
@@ -402,8 +402,9 @@ impl App {
         origin: DoneToggleOrigin,
         clear_blocked_item_ids: &[ItemId],
     ) -> TuiResult<()> {
-        self.push_undo(UndoEntry::ItemDoneToggled { item_id, was_done });
-        let result = aglet.toggle_item_done(item_id)?;
+        let toggle = DoneToggle::apply(aglet, item_id)?;
+        let next_when = toggle.next.as_ref().map(|next| next.item.when_date);
+        self.push_undo(UndoEntry::ItemDoneToggled { toggle, was_done });
 
         let mut removed_blocker_links = 0usize;
         if !was_done {
@@ -418,15 +419,9 @@ impl App {
         self.mode = Self::done_toggle_return_mode(origin);
         self.status = Self::done_toggle_status_message(origin, was_done, removed_blocker_links);
 
-        // Append successor info for recurring items
-        if let Some(successor_id) = result.successor_item_id {
-            if let Ok(successor) = aglet.store().get_item(successor_id) {
-                let when_str = successor
-                    .when_date
-                    .map(|dt| dt.date().to_string())
-                    .unwrap_or_else(|| "no date".to_string());
-                self.status = format!("{}. Next one: {}", self.status, when_str);
-            }
+        if let Some(when) = next_when {
+            let when = when.map_or("no date".to_string(), |dt| dt.date().to_string());
+            self.status = format!("{}. Next one: {when}", self.status);
         }
 
         Ok(())
@@ -541,7 +536,7 @@ impl App {
         let anchor_id = self.selected_item_id().unwrap_or(item_ids[0]);
         let (mut changed, mut skipped, mut failed, mut removed_links) = (0usize, 0, 0, 0);
         let mut first_error = None;
-        let mut toggled_ids: Vec<ItemId> = Vec::new();
+        let mut toggles: Vec<DoneToggle> = Vec::new();
 
         for item_id in item_ids {
             let error = match self.item_by_id(*item_id) {
@@ -556,10 +551,10 @@ impl App {
                         truncate_board_cell(&item.text, 24)
                     ))
                 }
-                Some(_) => match aglet.toggle_item_done(*item_id) {
-                    Ok(_) => {
+                Some(_) => match DoneToggle::apply(aglet, *item_id) {
+                    Ok(toggle) => {
                         changed += 1;
-                        toggled_ids.push(*item_id);
+                        toggles.push(toggle);
                         if mark_done && remove_blocking_links {
                             for blocked_id in self.blocked_item_ids(*item_id) {
                                 aglet.unlink_items_blocks(*item_id, blocked_id)?;
@@ -577,10 +572,8 @@ impl App {
             }
         }
 
-        if !toggled_ids.is_empty() {
-            self.push_undo(UndoEntry::BatchDone {
-                item_ids: toggled_ids,
-            });
+        if !toggles.is_empty() {
+            self.push_undo(UndoEntry::BatchDone { toggles });
         }
 
         self.refresh(aglet.store())?;
@@ -883,11 +876,13 @@ impl App {
                 self.refresh(aglet.store())?;
                 self.status = "Reloaded view from store".to_string();
             }
-            KeyCode::Char('z') if ctrl_only => self.apply_undo(aglet)?,
-            KeyCode::Char('Z') if ctrl_only => self.apply_redo(aglet)?,
             KeyCode::Char('g') if ctrl_only => self.edit_pane_externally(),
             // A stray text-editing chord (Ctrl-D, Ctrl-X) is not the plain key.
-            KeyCode::Char(_) if ctrl_only => {}
+            KeyCode::Char(_) if ctrl_only => {
+                if let Some(redo) = undo_key(key) {
+                    self.apply_history(aglet, redo)?;
+                }
+            }
             _ => return self.handle_normal_key(key, aglet),
         }
         Ok(false)

@@ -115,8 +115,8 @@ cargo run --bin aglet -- --db getting-started.ag
 ```
 
 The first screen is a view over your items. If the database is new, aglet
-creates the built-in categories and the `All Items` view for you. Press `?` at
-any time to open the full in-app help panel.
+creates the built-in categories and the `All Items` view for you. Press `?` on
+the board to open the in-app help panel.
 
 ### Add items
 
@@ -143,14 +143,13 @@ when the category name appears in an item's text or note.
 3. Enter names like `Work`, `Personal`, and `Urgent`.
 4. Use the details pane to adjust category settings such as exclusivity,
    implicit matching, and notes.
-5. Press `S` or `Ctrl-S` to save category edits, then `Esc` to return to the
+5. Press `Esc` to save and go back to the tree, and again to return to the
    main view.
 
 To assign a category manually, return to the main view, select an item, press
-`a`, choose a category, and press `Space` to toggle the assignment without
-closing. Press `Enter` to apply the current result and close the picker. Press
-`/` to filter categories; from the filter box, `Tab`, `Shift-Tab`, `Up`, or
-`Down` returns focus to the narrowed list.
+`a`, type part of the category name, and press `Enter`. For several items, select
+them with `Space` first; `a` then opens a picker, where `Space` toggles a
+category, `/` filters the list, and `Enter` closes it.
 
 Category manager:
 ![Aglet Category Manager with a category tree, category flags, matching rules, actions, and notes](docs/images/aglet-category-manager.png)
@@ -220,7 +219,7 @@ appointments, renewals, and deadlines visible together.
 | Items | `a` | Set categories (assign picker for a selection) |
 | Items | `o` | Write in the note |
 | Items | `d / D` | Toggle done on selected item(s) |
-| Items | `r / x` | Remove from view / delete selected item(s) |
+| Items | `r / x` | Remove current item from view / delete selected item(s) |
 | Items | `b / B` | Link: blocked by / blocks another item |
 | Items | `=` | Classify selected item(s) now |
 | Items | `p / i` | Toggle the side pane / switch it to info |
@@ -240,7 +239,7 @@ appointments, renewals, and deadlines visible together.
 | Columns | `+/-` | Add / remove board column |
 | Columns | `H/L` | Move board column left / right |
 | Columns | `f` | Cycle numeric column format |
-| Columns | `F` | Cycle numeric column summary (Sum/Avg/Min/Max) |
+| Columns | `F` | Cycle numeric column summary (Sum/Avg/Min/Max/Count) |
 | Columns | `s/S or </>` | Sort section by column (asc / desc) |
 | Views | `v/V/F8 ,/. ga` | Views, previous/next view, All Items |
 | Datebook | `{/} (/) 0` | Step previous / next bucket; (/) step window; 0 today |
@@ -251,7 +250,7 @@ appointments, renewals, and deadlines visible together.
 | Global | `Ctrl-G` | Edit the note or title in $EDITOR |
 | Global | `Ctrl-L` | Reload data from disk |
 | Global | `Ctrl-Z` | Undo |
-| Global | `C-S-Z` | Redo |
+| Global | `Ctrl-Y` | Redo |
 | Global | `?` | Toggle this help panel |
 | Global | `q` | Quit |
 <!-- END GENERATED KEYMAP -->

@@ -39,6 +39,9 @@ pub fn append_classification_debug_log(message: &str) {
     }
 }
 pub const PROVIDER_ID_IMPLICIT_STRING: &str = "implicit_string";
+/// Starts the stored rationale of a match on a category's name; the name and a
+/// closing quote follow. `Assignment::matched_category_name` reads it back.
+pub(crate) const MATCHED_NAME_PREFIX: &str = "matched category name '";
 pub const PROVIDER_ID_WHEN_PARSER: &str = "when_parser";
 pub const PROVIDER_ID_OLLAMA_OPENAI_COMPAT: &str = "ollama_openai_compat";
 pub const PROVIDER_ID_OPENROUTER: &str = "openrouter";
@@ -654,11 +657,11 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
             ) else {
                 continue;
             };
-            let term_kind = match matched.source {
-                ImplicitMatchSource::CategoryName => "category name",
-                ImplicitMatchSource::AlsoMatch => "also-match term",
+            let prefix = match matched.source {
+                ImplicitMatchSource::CategoryName => MATCHED_NAME_PREFIX,
+                ImplicitMatchSource::AlsoMatch => "matched also-match term '",
             };
-            let rationale = format!("matched {term_kind} '{}'", matched.matched_term);
+            let rationale = format!("{prefix}{}'", matched.matched_term);
             out.push(literal_candidate(
                 request,
                 self.id(),

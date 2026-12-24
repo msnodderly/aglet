@@ -1157,6 +1157,15 @@ fn update_category_triggers_reclassification() {
     let existing_after = store.get_assignments_for_item(existing.id).unwrap();
     assert!(existing_after.contains_key(&foo.id));
 
+    // The old name still counts for that item, until it leaves the text.
+    let mut existing = store.get_item(existing.id).unwrap();
+    for (text, matches) in [("lunch with Foo", true), ("lunch", false)] {
+        existing.text = text.to_string();
+        aglet.update_item(&existing).unwrap();
+        let after = store.get_assignments_for_item(existing.id).unwrap();
+        assert_eq!(after.contains_key(&foo.id), matches, "{text}");
+    }
+
     let new_item = Item::new("meeting with Bar".to_string());
     aglet.create_item(&new_item).unwrap();
     let new_assignments = store.get_assignments_for_item(new_item.id).unwrap();
@@ -3510,6 +3519,79 @@ fn mark_item_done_rejects_non_actionable_only_items() {
 }
 
 #[test]
+fn a_name_match_ends_when_the_text_or_the_category_stops_matching() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let mut status = category("Status", false);
+    status.is_exclusive = true;
+    aglet.create_category(&status).unwrap();
+    let high = child_category("High", status.id, true);
+    let low = child_category("Low", status.id, true);
+    aglet.create_category(&high).unwrap();
+    aglet.create_category(&low).unwrap();
+    let kept = category("Kept", false);
+    aglet.create_category(&kept).unwrap();
+
+    let mut item = Item::new("High ladder".to_string());
+    aglet.create_item(&item).unwrap();
+    aglet.assign_item_manual(item.id, kept.id, None).unwrap();
+    let names = || -> HashSet<CategoryId> {
+        let assignments = store.get_assignments_for_item(item.id).unwrap();
+        assignments.into_keys().collect()
+    };
+    assert_eq!(names(), HashSet::from([high.id, status.id, kept.id]));
+
+    item.text = "Low ladder".to_string();
+    let result = aglet.update_item(&item).unwrap();
+    assert!(result.removed_assignments.contains(&high.id));
+    assert_eq!(names(), HashSet::from([low.id, status.id, kept.id]));
+
+    // Review mode adds no matches by itself, but keeps the ones that hold.
+    let mut config = store.get_classification_config().unwrap();
+    config.literal_mode = LiteralClassificationMode::SuggestReview;
+    store.set_classification_config(&config).unwrap();
+    item.note = Some("Six steps".to_string());
+    aglet.update_item(&item).unwrap();
+    assert_eq!(names(), HashSet::from([low.id, status.id, kept.id]));
+
+    let mut low = store.get_category(low.id).unwrap();
+    low.enable_implicit_string = false;
+    aglet.update_category(&low).unwrap();
+    assert_eq!(names(), HashSet::from([kept.id]));
+}
+
+#[test]
+fn a_manual_assignment_or_value_replaces_a_derived_one() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let money = category("Money", false);
+    aglet.create_category(&money).unwrap();
+    let finance = child_category("Finance", money.id, false);
+    aglet.create_category(&finance).unwrap();
+    let mut cost = category("Cost", true);
+    cost.value_kind = CategoryValueKind::Numeric;
+    aglet.create_category(&cost).unwrap();
+
+    let item = Item::new("Review Cost".to_string());
+    aglet.create_item(&item).unwrap();
+    for id in [finance.id, money.id] {
+        aglet.assign_item_manual(item.id, id, None).unwrap();
+    }
+    let value = Decimal::new(1200, 0);
+    aglet
+        .assign_item_numeric_manual(item.id, cost.id, value, None)
+        .unwrap();
+
+    let stored = store.get_assignments_for_item(item.id).unwrap();
+    assert_eq!(stored[&cost.id].numeric_value, Some(value));
+    for id in [money.id, cost.id] {
+        assert_eq!(stored[&id].source(), AssignmentSource::Manual);
+    }
+}
+
+#[test]
 fn an_item_without_its_own_categories_can_be_done() {
     let store = Store::open_memory().unwrap();
     let classifier = SubstringClassifier;
@@ -4159,6 +4241,22 @@ fn mark_recurring_item_done_generates_successor() {
     let completed = store.get_item(item.id).unwrap();
     assert!(completed.is_done);
     assert!(completed.done_date.is_some());
+}
+
+#[test]
+fn a_reopened_recurring_item_can_be_done_again_without_a_second_successor() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let item = recurring_item("Weekly standup");
+    aglet.create_item(&item).unwrap();
+    aglet.mark_item_done(item.id).unwrap();
+    aglet.mark_item_not_done(item.id).unwrap();
+
+    let result = aglet.mark_item_done(item.id).unwrap();
+    assert!(result.successor_item_id.is_none());
+    assert!(store.get_item(item.id).unwrap().is_done);
+    assert_eq!(store.list_items().unwrap().len(), 2);
 }
 
 #[test]
