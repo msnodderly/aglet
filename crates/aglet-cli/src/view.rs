@@ -364,7 +364,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 period: period.into_model(),
                 interval: interval.into_model(),
                 anchor: anchor.into_model(),
-                date_source: date_source.into_model(),
+                date_source: date_source_by_name(&store.get_hierarchy()?, &date_source)?,
                 ..Default::default()
             };
             if !config.is_valid() {

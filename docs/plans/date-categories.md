@@ -1,8 +1,9 @@
 ---
 title: Date Categories
-status: active
+status: shipped
 created: 2026-12-23
 updated: 2026-12-24
+shipped: 2026-12-24
 ---
 
 # Date Categories
@@ -91,8 +92,9 @@ Each one is usable without the next.
    Adding an item in a day sets that date, as it does for `When`.
 
 Phase 1 is built (2026-12-23, branch `date-categories`), phase 2 (2026-12-24,
-branch `date-categories-tui`), and phase 3 (2026-12-24, branch
-`date-categories-conditions`).
+branch `date-categories-tui`), phase 3 (2026-12-24, branch
+`date-categories-conditions`), and phase 4 (2026-12-24, branch
+`date-categories-datebook`).
 
 Schema 23 followed with phase 3; it is about the deletion log, not dates
 (`docs/decisions/product-decisions.md` 51).
