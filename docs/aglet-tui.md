@@ -319,7 +319,8 @@ When an item is saved, aglet scans its text and note against category names.
 Categories whose names appear are assigned automatically (see Automatic
 assignment), and recognizable dates are parsed into the When date. "Every
 monday" also makes the item repeat (see Recurrence). The CLI
-prints the new item id, then `parsed_when=` and
+prints the new item id, then `parsed_when=`,
+`recurrence=`, and
 `new_assignments=` lines when there are any.
 
 Note  
@@ -447,10 +448,12 @@ so recurring chores, bills, and maintenance reappear without re-entry.
 
 How to set it  
 Write it in the title ("Take out the trash every monday", "Pay rent
-monthly on the 1st") or in the date field (`w`), which also
-takes `daily` and `weekly`. In a title those two
-words alone are not read as a repeat. From the CLI, use
-`aglet edit <ITEM> --recurrence "every friday"`.
+monthly on the 1st", "Water the plants every 2 weeks") or in the date
+field (`w`), which also takes `daily` and
+`weekly`. In a title those two words alone are not read as a
+repeat. From the CLI, use
+`aglet edit <ITEM> --when "every friday"`, or
+`--recurrence` to keep the date as it is.
 Clearing the date in the TUI also clears the repeat; from the CLI, use
 `--clear-recurrence`.
 

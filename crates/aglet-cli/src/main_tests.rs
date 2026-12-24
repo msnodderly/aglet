@@ -95,7 +95,7 @@ fn parsed_when_feedback_line_omits_output_when_absent() {
 #[test]
 fn parse_when_datetime_input_supports_date_only_at_midnight() {
     let parsed = parse_when_datetime_input("2026-02-20").expect("parse date-only");
-    assert_eq!(parsed, date(2026, 2, 20).at(0, 0, 0, 0));
+    assert_eq!(parsed, (date(2026, 2, 20).at(0, 0, 0, 0), None));
 }
 
 #[test]

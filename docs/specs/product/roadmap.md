@@ -1,6 +1,6 @@
 ---
 title: Product Roadmap
-updated: 2026-03-21
+updated: 2026-12-23
 ---
 
 # Roadmap (Current Reality)
@@ -26,7 +26,6 @@ Therefore, roadmap emphasis shifts from "build from scratch" to "close targeted 
 ## R1. Spec/Reality Alignment
 
 - Rewrite product docs to match shipped model and behavior.
-- Mark recurrence/suggestions/typed-value-columns as deferred until implemented.
 - Keep acceptance criteria tied to current parser and UI capability.
 - Add scenario-to-capability mapping for `product-spec-complete` NLSpec scenarios.
 
@@ -72,17 +71,11 @@ Exit criteria:
 - A sequenced experiment plan exists in `docs/specs/product/tasks.md` (`T077-T083`).
 - Team has a clear decision path for "UI-only vs model extension" for column workflows.
 
-## R4. Safety Contract (v1)
+## R4. Safety Contract (Completed)
 
-- Chosen contract: ship **no-undo** for v1 with strong explicit recovery UX.
-- Prioritize:
-  - destructive-action confirmation and clear status messaging
-  - deletion-log visibility and fast restore workflows
-  - CLI/TUI help text and docs that make the no-undo contract explicit
-
-Exit criteria:
-
-- A documented and implemented no-undo recovery model for accidental edits.
+- The TUI has undo and redo, which replaced the no-undo contract planned here
+  (`docs/decisions/product-decisions.md` 33).
+- The CLI has the deletion log and `restore`.
 
 ## 4. Next (Hardening)
 
@@ -101,10 +94,10 @@ Exit criteria:
 
 ## R7. Advanced Intelligence + Model Expansion
 
-- Recurrence model and next-instance generation.
-- Suggestion queue/review workflow and rejection memory.
-- Classification mode thresholds and assisted/manual review paths.
-- Typed value columns and advanced computed views.
+Recurrence, suggestion review, classification modes, numeric values, and column
+totals have shipped. What is left:
+
+- Date values on categories (`docs/plans/date-categories.md`).
 
 ## 6. Evidence Anchors
 

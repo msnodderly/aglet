@@ -164,7 +164,18 @@ pub(crate) fn append_markdown_items(
         writeln!(out, "- Status: `{}`", item.status_label())?;
         writeln!(out, "- When: `{when}`")?;
 
-        let categories = item_categories(item, category_names);
+        let mut categories: Vec<String> = item
+            .assignments
+            .iter()
+            .filter_map(|(id, assignment)| {
+                let name = category_names.get(id)?;
+                Some(match assignment.numeric_value {
+                    Some(value) => format!("{name} = {value}"),
+                    None => name.clone(),
+                })
+            })
+            .collect();
+        categories.sort_by_key(|name| name.to_ascii_lowercase());
         if categories.is_empty() {
             out.push_str("- Categories: (none)\n");
         } else {

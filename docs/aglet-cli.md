@@ -291,7 +291,7 @@ How it works
 An action fires when its owning category is assigned to an item. An Assign
 action adds another category; a Remove action removes one. An action can
 also set a number (`--assign-numeric`), set the When date
-(`--set-when`), mark the item done (`--mark-done`), or
+(`--set-when today`, `+7`, or a date), mark the item done (`--mark-done`), or
 delete it (`--delete`, which needs
 `set-allow-delete`). Actions are
 event-driven: adding or editing an action does not retroactively fire for

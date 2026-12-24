@@ -535,3 +535,70 @@ fn a_datebook_takes_columns_a_total_and_a_saved_sort_but_no_sections() {
         refused.stderr
     );
 }
+
+#[test]
+fn when_sets_the_repeat_that_the_date_names() {
+    let env = AgletEnv::new();
+    let item = create_item(&env, "Pay the gardener");
+    let edited = env.run(["edit", &item, "--when", "every friday"]);
+    edited.assert_success();
+    assert!(
+        edited.stdout.contains("recurrence=every Friday"),
+        "{}",
+        edited.stdout
+    );
+    // A plain date moves the item and keeps its repeat.
+    env.run(["edit", &item, "--when", "2027-01-05"])
+        .assert_success();
+    let shown = env.run(["show", &item]).stdout;
+    assert!(shown.contains("recurrence: every Friday"), "{shown}");
+    assert!(shown.contains("2027-01-05"), "{shown}");
+
+    let added = env.run(["add", "Call the bank", "--when", "monthly on the 15th"]);
+    added.assert_success();
+    assert!(
+        added.stdout.contains("recurrence=monthly on the 15th"),
+        "{}",
+        added.stdout
+    );
+}
+
+#[test]
+fn export_includes_numeric_values() {
+    let env = AgletEnv::new();
+    env.run(["category", "create", "Amount", "--type", "numeric"])
+        .assert_success();
+    env.run(["add", "Rent", "--value", "Amount=-1500.25"])
+        .assert_success();
+    let exported = env.run(["export"]).stdout;
+    assert!(
+        exported.contains("- Categories: Amount = -1500.25\n"),
+        "{exported}"
+    );
+}
+
+#[test]
+fn set_when_takes_a_number_of_days() {
+    let env = AgletEnv::new();
+    create_category(&env, "Later");
+    for (days, shown) in [
+        ("+7", "SetWhen 7 days from today"),
+        ("-2", "SetWhen 2 days ago"),
+    ] {
+        env.run(["category", "add-action", "Later", "--set-when", days])
+            .assert_success();
+        let category = env.run(["category", "show", "Later"]).stdout;
+        assert!(category.contains(shown), "{category}");
+    }
+}
+
+#[test]
+fn entry_and_done_are_refused_as_columns() {
+    let env = AgletEnv::new();
+    env.run(["view", "create", "Log"]).assert_success();
+    for name in ["Entry", "done"] {
+        let run = env.run(["view", "column", "add", "Log", "0", name]);
+        run.assert_failure();
+        assert!(run.stderr.contains("cannot be a column"), "{}", run.stderr);
+    }
+}

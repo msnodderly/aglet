@@ -275,7 +275,8 @@ aglet add "Pay insurance" --note "Renews annually in March"</code></pre>
       Categories whose names appear are assigned automatically (see Automatic
       assignment), and recognizable dates are parsed into the When date. "Every
       monday" also makes the item repeat (see Recurrence). The CLI
-      prints the new item id, then <code>parsed_when=</code> and
+      prints the new item id, then <code>parsed_when=</code>,
+      <code>recurrence=</code>, and
       <code>new_assignments=</code> lines when there are any.</dd>
   <dt>Note</dt>
   <dd>Short item-id prefixes returned by <code>aglet add</code> can be used
@@ -401,10 +402,12 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
       so recurring chores, bills, and maintenance reappear without re-entry.</dd>
   <dt>How to set it</dt>
   <dd>Write it in the title ("Take out the trash every monday", "Pay rent
-      monthly on the 1st") or in the date field (<code>w</code>), which also
-      takes <code>daily</code> and <code>weekly</code>. In a title those two
-      words alone are not read as a repeat. From the CLI, use
-      <code>aglet edit &lt;ITEM&gt; --recurrence "every friday"</code>.
+      monthly on the 1st", "Water the plants every 2 weeks") or in the date
+      field (<code>w</code>), which also takes <code>daily</code> and
+      <code>weekly</code>. In a title those two words alone are not read as a
+      repeat. From the CLI, use
+      <code>aglet edit &lt;ITEM&gt; --when "every friday"</code>, or
+      <code>--recurrence</code> to keep the date as it is.
       Clearing the date in the TUI also clears the repeat; from the CLI, use
       <code>--clear-recurrence</code>.</dd>
   <dt>Examples</dt>

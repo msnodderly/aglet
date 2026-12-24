@@ -859,6 +859,8 @@ Policy:
 
 **Date**: 2026-02-16
 **Relevant tasks**: T020, T024, T025
+**Status**: superseded. The TUI has had undo and redo (`Ctrl-Z`, `Ctrl-Y`, 50
+steps) since 2026-05. The CLI has no undo; `deleted` and `restore` still apply.
 
 For v1, the product will **not** ship `Ctrl-Z`/single-step undo semantics.
 The chosen contract is:

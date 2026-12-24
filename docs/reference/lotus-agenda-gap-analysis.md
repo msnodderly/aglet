@@ -8,7 +8,7 @@ updated: 2026-12-23
 
 Sources: "Applied Self Management Using Lotus Agenda" (cited as ASM 5.8) and the general "Lotus Agenda" course (cited as LA 7.4). Aglet was tested with the installed binary built from `main` at 2be114d, on scratch databases, through the CLI and through the TUI in a 130x36 terminal. "Today" in the tests was Wednesday 23 December 2026.
 
-The first four gaps have been closed since those tests. The tables below describe Aglet after that; the step-by-step notes for the exercises that were affected say so.
+Some of the gaps have been closed since those tests. The tables below describe Aglet after that; the step-by-step notes for the exercises that were affected say so.
 
 ## Closed since the tests
 
@@ -23,6 +23,11 @@ The first four gaps have been closed since those tests. The tables below describ
 | An empty category could not be a column in the TUI | It can; a name typed in a cell becomes its first child |
 | Column width only from the CLI | `W` in the TUI. The narrowest is still 8 |
 | `view section add` on a datebook did nothing | Refused, with what to use |
+| "every month", "every day", "in two weeks", "23 November" were not dates | They are, in titles too. So are "November 23rd" and "every 2 weeks on friday" |
+| `export` left out numeric values | "Amount = 1500" |
+| `edit --when "every friday"` set the date but not the repeat | It sets both. So do `add --when` and a CSV date column |
+| `--set-when +7` was refused | It works, as does `-2` |
+| `view column add` took Entry and Done, then showed empty cells | Refused |
 
 ## Summary
 
@@ -41,9 +46,8 @@ The general course has procedures, not named exercises. Entering items, categori
 
 ### Recommended order
 
-1. **More date phrases** ("every month", "every day", "in two weeks", "23 November").
-2. **User date categories.** This is the largest gap in the model, but also the most work, and tags with ISO dates cover memos and most of projplan until then. The datebook End category depends on it.
-3. **Date display format** on a When column (relative, day of week).
+1. **User date categories.** This is the largest gap in the model, but also the most work, and tags with ISO dates cover memos and most of projplan until then. The datebook End category depends on it. Plan: `docs/plans/date-categories.md`.
+2. **Date display format** on a When column (relative, day of week).
 
 I would not build printing, passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
 
@@ -67,7 +71,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 | Matching symbols ; , ! " ^ ~ ? * | LA 6.2 | Not possible, by decision | `;` as Also Match lines; `,` and `!` as profile conditions | Nothing | Medium |
 | Item or category from marked note text | LA 4.5 | Not possible | Retype it, or cut and paste | Nothing | Medium |
 | Note files: import, export, external | LA 4.6, 10.1 | Partly | `Ctrl-G` opens `$EDITOR`; CLI `edit --note-stdin` | Nothing | Small |
-| Printing views, categories, notes | LA 9.1, 9.2 | Not possible, by decision | `view show`, `export`. Export leaves out numeric values | Nothing | Small to put values in the export |
+| Printing views, categories, notes | LA 9.1, 9.2 | Not possible, by decision | `view show`, `export` | Nothing | None planned |
 | Unindexed categories | LA 3.3 | Not possible | A normal category with Auto-match off | Nothing | Medium |
 | Collapse one section | LA 2.13 | Not possible. Empty sections can be collapsed or hidden for the whole view | - | Nothing | Small to medium |
 | Last view key, hop to next occurrence | LA 2.12, 2.13 | Not possible. `,` and `.` step in list order | View picker | Nothing | Small |
@@ -78,11 +82,11 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 
 | Result | Phrases |
 |---|---|
-| Correct | today, tomorrow, yesterday, next Monday, last Friday, next month, each Thursday, beginning of next month, end of month, November 23, in 2 weeks, every weekday, every friday, every 2 weeks, monthly on the 15th, Friday at 3pm |
+| Correct | today, tomorrow, yesterday, next Monday, last Friday, next month, each Thursday, beginning of next month, end of month, November 23, 23 November, the 23rd November, in 2 weeks, in two weeks, every day, every week, every month, every year, every weekday, every friday, every 2 weeks, monthly on the 15th, Friday at 3pm |
 | **Wrong date, no warning** | 1/3/92 (3 Jan 2092, by decision) |
-| Not recognised, no date set | one week from today, the day before yesterday, first Saturday of November, end of next month, in five working days from Wednesday, every month last Friday, 14/06/89, 14-Jun-1989, 23 November, the 23rd November, the second of the month, the fourth of July, tonight, tmorow, 1 day ago, two weeks ago, in two weeks, in a fortnight, last April, two weeks after the first of June, this week, this month, this year, end of next March, every day, every week, every month, every year |
+| Not recognised, no date set | one week from today, the day before yesterday, first Saturday of November, end of next month, in five working days from Wednesday, every month last Friday, 14/06/89, 14-Jun-1989, the second of the month, the fourth of July, tonight, tmorow, 1 day ago, two weeks ago, in a fortnight, last April, two weeks after the first of June, this week, this month, this year, end of next March |
 
-"Every month" and "every day" matter most, because ASM 5.8 and 8.4 are about recurring items. "monthly on the 1st" works in a title. `daily`, `weekly` and `monthly` work in `edit --recurrence`.
+`daily`, `weekly` and `monthly` alone work in a date field but not in a title, where they usually describe the item.
 
 ## Exercises
 
@@ -279,7 +283,7 @@ A recurring item exists once, at its next date. Marking it done creates the next
 | Views, several sections, filters | LA 5.1 to 5.5 | Works. Each section is added separately, or all children at once with Section layout |
 | Hide column heads, number items, view protection | LA 5.1 | No such settings in the view editor or CLI |
 | Done date | LA 7.2 | Works: `d`. The date is always now |
-| Entry and Done date columns | LA 7.3 | Not possible. The CLI accepts the column but every cell is empty |
+| Entry and Done date columns | LA 7.3 | Not possible. Refused in the CLI and not offered in the TUI |
 | Count, total, average, minimum, maximum | LA 7.6 | Works, one per column. Percent of total and negative style are missing |
 | Save, autosave, abandon | LA 8.1, 8.2 | Not needed. Each change is saved; `Ctrl-Z` and the deletion log undo |
 | Conditions | LA 10.1 | Profile and date conditions work. Text conditions only as Also Match terms |
@@ -308,18 +312,6 @@ A recurring item exists once, at its next date. Marking it done creates the next
 | Two-digit years are 20xx | `product-decisions.md` 20 |
 | Removing a date phrase does not clear When | `product-decisions.md` 22 |
 | Chains of dependencies get a separate viewer, not built yet | `docs/decisions/implementation-decisions.md`, "Dependency tree browsing" |
-
-## Bugs still open
-
-1. **`category add-action --set-when +7` is refused**, although the help lists `+N`. `"7 days from today"` works.
-2. **`export` leaves out numeric values**: "Categories: Amount" with no number.
-3. **`edit --when "every friday"` sets the date but not the repeat.** The item keeps its old rule.
-
-## Existing docs that are out of date
-
-- `docs/specs/product/gaps.md` lists recurrence, numeric values, column summaries, condition modes, suggestion review and undo as missing. All have shipped. Typed date values and richer date phrases are still missing.
-- `docs/specs/product/tasks.md` still has recurrence (T050) and undo (T021 to T023) open.
-- `product-decisions.md` 33 says there is no undo.
 
 ## Not verified
 

@@ -5,15 +5,17 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use aglet_core::aglet::{Aglet, SaveOptions};
-use aglet_core::date_rules::{parse_date_value_expr, render_date_condition};
-use aglet_core::dates::{BasicDateParser, DateParser};
+use aglet_core::date_rules::{
+    parse_date_value_expr, render_date_condition, render_date_value_expr,
+};
+use aglet_core::dates::BasicDateParser;
 use aglet_core::error::AgletError;
 use aglet_core::matcher::{unknown_hashtag_tokens, SubstringClassifier};
 use aglet_core::model::{
-    Action, Category, CategoryId, CategoryValueKind, Column, ColumnKind, Condition,
-    ConditionMatchMode, Criterion, CriterionMode, DateCompareOp, DateMatcher, DateSource,
-    DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query, Section,
-    SummaryFn, View,
+    is_reserved_category_name, Action, Category, CategoryId, CategoryValueKind, Column, ColumnKind,
+    Condition, ConditionMatchMode, Criterion, CriterionMode, DateCompareOp, DateMatcher,
+    DateSource, DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId,
+    Query, RecurrenceRule, Section, SummaryFn, View,
 };
 use aglet_core::numeric_format::NumericAggregate;
 use aglet_core::query::{
@@ -26,7 +28,7 @@ use aglet_core::workflow::{
     retain_items_by_dependency_state, workflow_setup_error_message, READY_QUEUE_VIEW_NAME,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use jiff::civil::{Date, DateTime};
+use jiff::civil::DateTime;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use uuid::Uuid;

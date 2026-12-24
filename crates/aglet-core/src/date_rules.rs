@@ -57,6 +57,12 @@ pub fn parse_date_value_expr(input: &str) -> Result<DateValueExpr, String> {
         _ => {}
     }
 
+    if let Some(days) = lower.strip_prefix('+').and_then(|n| n.parse().ok()) {
+        return Ok(DateValueExpr::DaysFromToday(days));
+    }
+    if let Some(days) = lower.strip_prefix('-').and_then(|n| n.parse().ok()) {
+        return Ok(DateValueExpr::DaysAgo(days));
+    }
     if let Some(days) = parse_relative_day_count(&lower, "days from today") {
         return Ok(DateValueExpr::DaysFromToday(days));
     }
@@ -315,6 +321,14 @@ mod tests {
         );
         assert_eq!(
             parse_date_value_expr("2 days ago").unwrap(),
+            DateValueExpr::DaysAgo(2)
+        );
+        assert_eq!(
+            parse_date_value_expr("+7").unwrap(),
+            DateValueExpr::DaysFromToday(7)
+        );
+        assert_eq!(
+            parse_date_value_expr("-2").unwrap(),
             DateValueExpr::DaysAgo(2)
         );
     }

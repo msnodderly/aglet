@@ -111,13 +111,12 @@ impl DateParser for BasicDateParser {
         let mut hits = Vec::new();
         for start in word_starts(bytes) {
             let weekday = weekday_phrase(bytes, start, reference_date, self.weekday_policy);
-            let at_start: [(PhraseKind, DateHit); 9] = [
+            let at_start: [(PhraseKind, DateHit); 8] = [
                 (Day, relative_day(bytes, start, reference_date)),
                 (Weekday, weekday),
                 (Period, period_phrase(bytes, start, reference_date)),
                 (InUnits, in_n_units(bytes, start, reference_date)),
-                (Calendar, month_day_year(bytes, start)),
-                (Calendar, month_day(bytes, start, reference_date)),
+                (Calendar, named_month_date(bytes, start, reference_date)),
                 (Calendar, fixed_width_date(bytes, start, "-")),
                 (Calendar, fixed_width_date(bytes, start, "")),
                 (Calendar, numeric_mdy(bytes, start)),
@@ -247,6 +246,22 @@ const WEEKDAYS: [(&str, Weekday); 7] = [
     ("sunday", Weekday::Sunday),
 ];
 
+/// Counts written as words. "a" is left out: "once in a week" is no date.
+const NUMBER_WORDS: [(&str, u16); 12] = [
+    ("one", 1),
+    ("two", 2),
+    ("three", 3),
+    ("four", 4),
+    ("five", 5),
+    ("six", 6),
+    ("seven", 7),
+    ("eight", 8),
+    ("nine", 9),
+    ("ten", 10),
+    ("eleven", 11),
+    ("twelve", 12),
+];
+
 /// Units for "in N <unit>" (the first six rows) and "every N <unit>" (all rows).
 const UNITS: [(&str, RecurrenceFrequency); 8] = [
     ("day", RecurrenceFrequency::Daily),
@@ -368,46 +383,94 @@ fn period_phrase(bytes: &[u8], start: usize, reference: Date) -> DateHit {
     Some((resolve(reference)?, end))
 }
 
+/// A count in digits or as a word ("two").
+fn count(bytes: &[u8], start: usize) -> Option<(u16, usize)> {
+    parse_number(bytes, start).or_else(|| match_word(bytes, start, &NUMBER_WORDS))
+}
+
 /// "in N days", "in N weeks", "in N months".
 fn in_n_units(bytes: &[u8], start: usize, reference: Date) -> DateHit {
-    let (n, num_end) = parse_digits(bytes, after_word_space(bytes, start, "in")?, 1, 4)?;
+    let (n, num_end) = count(bytes, after_word_space(bytes, start, "in")?)?;
     let (unit, end) = match_word(bytes, after_space(bytes, num_end)?, &UNITS[..6])?;
-    Some((advance(reference, unit, n as u16)?, end))
+    Some((advance(reference, unit, n)?, end))
 }
 
-/// `<month name> <day>`: the month, the day, and the end of the day digits.
+/// A day of a named month, "May 25th" or "25 May": the month, the day, and the
+/// end of the match.
 fn month_and_day(bytes: &[u8], start: usize) -> Option<(i8, i8, usize)> {
+    month_then_day(bytes, start).or_else(|| day_then_month(bytes, start))
+}
+
+/// "May 25", "may 25th".
+fn month_then_day(bytes: &[u8], start: usize) -> Option<(i8, i8, usize)> {
     let (month, pos) = month_names()
         .find_map(|(name, month)| Some((month, after_word_space(bytes, start, name)?)))?;
-    let (day, day_end) = parse_digits(bytes, pos, 1, 2)?;
-    (1..=31)
-        .contains(&day)
-        .then_some((month, day as i8, day_end))
+    let (day, end) = day_number(bytes, pos)?;
+    Some((month, day, end))
 }
 
-/// "May 25, 2026", "may 25 2026".
-fn month_day_year(bytes: &[u8], start: usize) -> DateHit {
-    let (month, day, day_end) = month_and_day(bytes, start)?;
-    let had_comma = bytes.get(day_end) == Some(&b',');
-    let after_comma = day_end + usize::from(had_comma);
-    let year_start = skip_whitespace(bytes, after_comma);
-    if !had_comma && year_start == after_comma {
+/// "25 May", "25th of May".
+fn day_then_month(bytes: &[u8], start: usize) -> Option<(i8, i8, usize)> {
+    let (day, day_end) = day_number(bytes, start)?;
+    // "10-12 May" and "1.5 May" are more than a day.
+    let stands_alone = start == 0
+        || bytes[start - 1].is_ascii_whitespace()
+        || matches!(bytes[start - 1], b'(' | b'"' | b'\'');
+    // "10 to 12 May" starts on the 10th.
+    let (before, before_start) = word_before(bytes, start);
+    let ends_a_range = ["to", "and", "or", "through", "until"]
+        .iter()
+        .any(|word| before.eq_ignore_ascii_case(word))
+        && word_before(bytes, before_start)
+            .0
+            .starts_with(|c: char| c.is_ascii_digit());
+    if !stands_alone || ends_a_range {
         return None;
     }
-    let (year, year_end) = parse_digits(bytes, year_start, 4, 4)?;
-    let year_end = word_end(bytes, year_end)?;
-    Some((Date::new(year as i16, month, day).ok()?, year_end))
+    let pos = after_space(bytes, day_end)?;
+    let month_start = after_word_space(bytes, pos, "of").unwrap_or(pos);
+    let (month, end) = month_names()
+        .find_map(|(name, month)| Some((month, word_at(bytes, month_start, name)?)))?;
+    let (next, next_end) = word_after(bytes, end);
+    // In "chapter 5 May 3" the month belongs to the second number.
+    let has_later_day = next.parse::<u8>().is_ok() && bytes.get(next_end) != Some(&b':');
+    // "The top 3 may change", "5 march in the parade".
+    let is_verb = [&b"may"[..], b"march"].contains(&&bytes[month_start..end])
+        && !next.is_empty()
+        && !next.eq_ignore_ascii_case("at")
+        && year_after(bytes, end).is_none();
+    (!has_later_day && !is_verb).then_some((month, day, end))
 }
 
-/// "May 25": the next May 25 on or after the reference date.
-fn month_day(bytes: &[u8], start: usize, reference: Date) -> DateHit {
-    let (month, day, day_end) = month_and_day(bytes, start)?;
-    let day_end = word_end(bytes, day_end)?;
+/// A day of the month, "25" or "25th", and its end.
+fn day_number(bytes: &[u8], start: usize) -> Option<(i8, usize)> {
+    let (day, end) = parse_digits(bytes, start, 1, 2)?;
+    let end = word_end(bytes, skip_ordinal_suffix(bytes, end))?;
+    (1..=31).contains(&day).then_some((day as i8, end))
+}
+
+/// The four-digit year after a day and month ending at `pos`, and its end.
+fn year_after(bytes: &[u8], pos: usize) -> Option<(i16, usize)> {
+    let year_start = skip_comma(bytes, pos);
+    if year_start == pos {
+        return None;
+    }
+    let (year, end) = parse_digits(bytes, year_start, 4, 4)?;
+    Some((year as i16, word_end(bytes, end)?))
+}
+
+/// "May 25, 2026", "25 May 2026", or without a year the next such day on or
+/// after the reference date.
+fn named_month_date(bytes: &[u8], start: usize, reference: Date) -> DateHit {
+    let (month, day, end) = month_and_day(bytes, start)?;
+    if let Some((year, year_end)) = year_after(bytes, end) {
+        return Some((Date::new(year, month, day).ok()?, year_end));
+    }
     let this_year = Date::new(reference.year(), month, day).ok()?;
     if this_year < reference {
-        Some((Date::new(reference.year() + 1, month, day).ok()?, day_end))
+        Some((Date::new(reference.year() + 1, month, day).ok()?, end))
     } else {
-        Some((this_year, day_end))
+        Some((this_year, end))
     }
 }
 
@@ -706,8 +769,27 @@ impl BasicDateParser {
         if let Some((first_date, rule)) = scan_recurrence(bytes, reference_date, frequency_words) {
             return Some(DateParseResult::Recurring { first_date, rule });
         }
+        // "every month on the last Friday" is a repeat this parser does not
+        // know, not a date.
+        if word_starts(bytes).any(|start| every_units(bytes, start).is_some()) {
+            return None;
+        }
         self.parse(text, reference_date)
             .map(DateParseResult::OneTime)
+    }
+}
+
+/// Reads what was typed as an item's date: an ISO date or date and time, or a
+/// phrase, with the repeat that the phrase names.
+pub fn parse_when(input: &str, reference_date: Date) -> Option<(DateTime, Option<RecurrenceRule>)> {
+    let input = input.trim();
+    // A date alone also parses, as its midnight.
+    if let Ok(datetime) = input.replace(' ', "T").parse() {
+        return Some((datetime, None));
+    }
+    match BasicDateParser::default().parse_with_recurrence(input, reference_date)? {
+        DateParseResult::OneTime(parsed) => Some((parsed.datetime, None)),
+        DateParseResult::Recurring { first_date, rule } => Some((first_date.datetime, Some(rule))),
     }
 }
 
@@ -812,12 +894,18 @@ fn after_every(bytes: &[u8], start: usize) -> Option<usize> {
     after(bytes, start, "every ").or_else(|| after(bytes, start, "each "))
 }
 
-/// "every Monday", "every friday", "every other tuesday"
+/// "every Monday", "every other tuesday", "every 2 weeks on friday", "weekly on
+/// friday"
 fn every_weekday(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
-    let pos = after_every(bytes, start)?;
-    let (pos, interval) = match after(bytes, pos, "other ") {
-        Some(pos) => (pos, 2),
-        None => (pos, 1),
+    let weeks = match every_units(bytes, start) {
+        Some((RecurrenceFrequency::Weekly, n, end)) => Some((n, end)),
+        _ => word_at(bytes, start, "weekly").map(|end| (1, end)),
+    };
+    let (interval, pos) = if let Some((n, end)) = weeks {
+        (n, after_word_space(bytes, after_space(bytes, end)?, "on")?)
+    } else {
+        let pos = after_every(bytes, start)?;
+        after(bytes, pos, "other ").map_or((1, pos), |pos| (2, pos))
     };
     let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
     let first = add_days(
@@ -847,13 +935,31 @@ fn every_business_day(bytes: &[u8], start: usize, reference: Date) -> Recurrence
     Some((first, end, rule))
 }
 
-/// "every 2 weeks", "every 3 months", "every 5 days"
+/// "every day", "every other week", "every 3 months", "every two years": the
+/// unit, how many, and the end of the match.
+fn every_units(bytes: &[u8], start: usize) -> Option<(RecurrenceFrequency, u16, usize)> {
+    let pos = after_every(bytes, start)?;
+    let counted = count(bytes, pos).or_else(|| Some((2, word_at(bytes, pos, "other")?)));
+    let (n, pos) = match counted {
+        Some((n, end)) => (n, after_space(bytes, end)?),
+        None => (1, pos),
+    };
+    let (frequency, end) = match_word(bytes, pos, &UNITS)?;
+    (n > 0).then_some((frequency, n, end))
+}
+
+/// A repeat of [`every_units`], unless the next words narrow it down to a day
+/// ("every month on the last Friday", "every year in June").
 fn every_n_units(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
-    let (n, num_end) = parse_number::<u16>(bytes, after_every(bytes, start)?)?;
-    if n == 0 || bytes.get(num_end) != Some(&b' ') {
+    let (frequency, n, end) = every_units(bytes, start)?;
+    let (next, _) = word_after(bytes, end);
+    let narrowed = ["on", "in", "the", "first", "last", "except"]
+        .into_iter()
+        .chain(WEEKDAYS.map(|(name, _)| name))
+        .any(|word| next.eq_ignore_ascii_case(word));
+    if narrowed {
         return None;
     }
-    let (frequency, end) = match_word(bytes, num_end + 1, &UNITS)?;
     Some((advance(reference, frequency, n)?, end, rule(frequency, n)))
 }
 
@@ -900,10 +1006,9 @@ fn monthly_on_day(reference: Date, day: u8, end: usize) -> RecurrenceHit {
     Some((first, end, rule))
 }
 
-/// "every january 1", "every mar 15", "every march 15th"
+/// "every january 1", "every march 15th", "every 15 march"
 fn every_month_date(bytes: &[u8], start: usize, reference: Date) -> RecurrenceHit {
-    let (month, day, day_end) = month_and_day(bytes, after_every(bytes, start)?)?;
-    let end = word_end(bytes, skip_ordinal_suffix(bytes, day_end))?;
+    let (month, day, end) = month_and_day(bytes, after_every(bytes, start)?)?;
     let (month, day) = (month as u8, day as u8);
     // This year if not yet past, else next year; the day is clamped to the month.
     let in_year = |year: i16| {
@@ -1825,9 +1930,84 @@ mod tests {
             "next week on friday",
             "next month on the 5th",
             "Friday the 8th",
-            "Friday 8 January",
+            "in two weeks from friday",
+            "10-12 November",
+            "10 to 12 November",
+            "The top 3 may change",
+            "Lesson 5 march in step",
         ] {
             assert_eq!(on_wednesday(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_day_can_come_before_the_month() {
+        for (text, year, month, day) in [
+            ("23 November", 2027, 11, 23),
+            ("Lunch on 24 Dec at noon", 2026, 12, 24),
+            ("the 23rd of November", 2027, 11, 23),
+            ("23 nov 2028", 2028, 11, 23),
+            ("2 may", 2027, 5, 2),
+            ("November 23rd", 2027, 11, 23),
+            ("November 23rd, 2028", 2028, 11, 23),
+        ] {
+            assert_eq!(on_wednesday(text), Some(date(year, month, day)), "{text}");
+        }
+    }
+
+    #[test]
+    fn counts_can_be_words() {
+        assert_eq!(on_wednesday("in two weeks"), Some(date(2027, 1, 6)));
+        assert_eq!(
+            on_wednesday("Call back in Ten days"),
+            Some(date(2027, 1, 2))
+        );
+    }
+
+    #[test]
+    fn every_unit_repeats_in_titles() {
+        for (text, first, shown) in [
+            ("Stretch every day at 7am", date(2026, 12, 24), "daily"),
+            ("Water the plants each week", date(2026, 12, 30), "weekly"),
+            ("Pay the gardener every month", date(2027, 1, 23), "monthly"),
+            ("Renew every year", date(2027, 12, 23), "yearly"),
+            ("Bins every other week", date(2027, 1, 6), "every 2 weeks"),
+            ("Bins every two weeks", date(2027, 1, 6), "every 2 weeks"),
+            (
+                "Team call weekly on friday",
+                date(2026, 12, 25),
+                "every Friday",
+            ),
+            (
+                "Team call every 2 weeks on friday",
+                date(2026, 12, 25),
+                "every 2 weeks on Friday",
+            ),
+            (
+                "Card every 23 November",
+                date(2027, 11, 23),
+                "every November 23",
+            ),
+        ] {
+            let parsed = BasicDateParser::default().parse_title(text, date(2026, 12, 23));
+            let Some(DateParseResult::Recurring { first_date, rule }) = parsed else {
+                panic!("{text}: {parsed:?}");
+            };
+            assert_eq!(first_date.datetime.date(), first, "{text}");
+            assert_eq!(rule.display(), shown, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_repeat_on_a_day_this_parser_does_not_know_sets_nothing() {
+        for text in [
+            "every month on the last friday",
+            "every month last Friday",
+            "every year in June",
+            "every day except Sunday",
+        ] {
+            let parsed = BasicDateParser::default().parse_with_recurrence(text, date(2026, 12, 23));
+            assert_eq!(parsed, None, "{text}");
         }
     }
 
@@ -1841,6 +2021,8 @@ mod tests {
             ("Friday 2 pm", 12, 25),
             ("First Monday club meets on Jan 4", 1, 4),
             ("Café friday", 12, 25),
+            ("Friday 8 January", 1, 8),
+            ("Read chapter 5 May 3", 5, 3),
         ] {
             let found = on_wednesday(text).map(|found| (found.month(), found.day()));
             assert_eq!(found, Some((month, day)), "{text}");

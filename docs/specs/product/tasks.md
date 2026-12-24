@@ -1,6 +1,6 @@
 ---
 title: Backlog Tasks
-updated: 2026-03-21
+updated: 2026-12-23
 ---
 
 # Tasks: Aglet (Current Roadmap)
@@ -97,11 +97,9 @@ Checkpoint:
 Goal: define and implement v1 mistake-recovery model.
 
 - [x] T020 Record decision note: `minimal-undo` vs `no-undo + explicit recovery UX`.
-- [ ] T021 If `minimal-undo`: add mutation journal primitives in core. (inactive path for v1)
-- [ ] T022 If `minimal-undo`: implement depth-1 undo for key operations (create/delete/assign/unassign/move/edit). (inactive path for v1)
-- [ ] T023 If `minimal-undo`: wire TUI `Ctrl-Z` with status feedback and tests. (inactive path for v1)
-- [ ] T024 If `no-undo`: strengthen recovery UX (confirmations + deletion-log visibility + fast restore path).
-- [ ] T025 Update docs and CLI/TUI help text to match the chosen safety contract.
+- [x] T021-T023 Undo. Shipped as a 50-step undo and redo in the TUI (`crates/aglet-tui/src/undo.rs`), not as a journal in core.
+- [x] T024 Not needed: this was the `no-undo` path.
+- [x] T025 Update docs and CLI/TUI help text to match the chosen safety contract.
 
 Checkpoint:
 
@@ -138,11 +136,11 @@ Checkpoint:
 
 Goal: close major v0.6 deferred capability gaps.
 
-- [ ] T050 Implement recurrence data model + next-instance generation on done.
-- [ ] T051 Implement suggestion queue/review flow and rejected-suggestion memory behavior.
-- [ ] T052 Implement classification thresholds and assignment modes (`automatic` / `assisted` / `manual`).
-- [ ] T053 Implement typed value columns (`value_type`, item values, invariants).
-- [ ] T054 Implement advanced view computations (post-MVP analytics).
+- [x] T050 Implement recurrence data model + next-instance generation on done.
+- [x] T051 Implement suggestion queue/review flow and rejected-suggestion memory behavior.
+- [x] T052 Implement assignment modes (off / suggest and review / auto-apply).
+- [~] T053 Implement typed value columns. Numeric values shipped; dates are planned in `docs/plans/date-categories.md`.
+- [x] T054 Implement view computations: a sum, average, minimum, maximum, or count per column.
 
 Checkpoint:
 

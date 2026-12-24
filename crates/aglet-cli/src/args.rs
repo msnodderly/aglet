@@ -592,7 +592,11 @@ pub(crate) enum CategoryCommand {
         #[arg(long = "value", value_name = "NUMBER")]
         value: Option<String>,
         /// Stamp the item's When date (today, tomorrow, +N, -N, or YYYY-MM-DD).
-        #[arg(long = "set-when", value_name = "DATE_EXPR")]
+        #[arg(
+            long = "set-when",
+            value_name = "DATE_EXPR",
+            allow_negative_numbers = true
+        )]
         set_when: Option<String>,
         /// Mark the item done when assigned here.
         #[arg(long = "mark-done")]
