@@ -151,6 +151,8 @@ pub(crate) struct NumericEditTarget {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WhenEditTarget {
     pub(crate) item_id: ItemId,
+    /// The date category being set, or None for When.
+    pub(crate) category_id: Option<CategoryId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

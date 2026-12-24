@@ -593,14 +593,25 @@ fn set_when_takes_a_number_of_days() {
 }
 
 #[test]
-fn entry_and_done_are_refused_as_columns() {
+fn entry_and_done_columns_show_their_day() {
     let env = AgletEnv::new();
+    let item = create_item(&env, "Buy paper");
     env.run(["view", "create", "Log"]).assert_success();
+    env.run(["view", "section", "add", "Log", "All"])
+        .assert_success();
     for name in ["Entry", "done"] {
-        let run = env.run(["view", "column", "add", "Log", "0", name]);
-        run.assert_failure();
-        assert!(run.stderr.contains("cannot be a column"), "{}", run.stderr);
+        env.run(["view", "column", "add", "Log", "0", name])
+            .assert_success();
     }
+    let today = jiff::Zoned::now().date().to_string();
+    let days = || {
+        let view = env.run(["view", "show", "Log", "--sort", "done"]);
+        view.assert_success();
+        view.stdout.matches(&today).count()
+    };
+    assert_eq!(days(), 1);
+    env.run(["done", &item]).assert_success();
+    assert_eq!(days(), 2);
 }
 
 #[test]

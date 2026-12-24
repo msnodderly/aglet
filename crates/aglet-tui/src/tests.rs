@@ -6817,10 +6817,9 @@ fn when_input_panel_surfaces_parse_feedback_inside_popup() {
     let mut app = App {
             mode: Mode::InputPanel,
             status: "Could not parse 'next weem'. Try: today, tomorrow, next week, in 3 days, end of month, YYYY-MM-DD, M/D/YY".to_string(),
-            input_panel: Some(input_panel::InputPanel::new_when_date_input(
+            input_panel: Some(input_panel::InputPanel::new_date_input(
                 "next weem",
-                "When date for: Demo",
-            )),
+                "When date for: Demo", "When")),
             ..App::default()
         };
 
@@ -6840,9 +6839,10 @@ fn when_input_panel_shows_full_item_context_text() {
     let long_item_text = "change auto-refresh timer default from none to 1 sec END-CONTEXT-TOKEN";
     let mut app = App {
         mode: Mode::InputPanel,
-        input_panel: Some(input_panel::InputPanel::new_when_date_input(
+        input_panel: Some(input_panel::InputPanel::new_date_input(
             "tomorrow",
             long_item_text,
+            "When",
         )),
         ..App::default()
     };

@@ -117,7 +117,7 @@ impl App {
                     use input_panel::{InputPanelFocus, InputPanelKind};
                     let kind = match panel.kind {
                         InputPanelKind::NameInput => "Name input",
-                        InputPanelKind::WhenDate => "When editor",
+                        InputPanelKind::WhenDate => "Date editor",
                         InputPanelKind::NumericValue => "Set value",
                         InputPanelKind::CategoryCreate => "Create category",
                     };

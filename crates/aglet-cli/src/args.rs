@@ -90,7 +90,7 @@ pub(crate) enum Command {
 
     /// List items that are eligible to be claimed
     Ready {
-        /// Sort key(s): item, when, or category name. Repeat for multi-key sorting.
+        /// Sort key(s): item, when, entry, done, or category name. Repeat for multi-key sorting.
         /// Optional suffix `:asc` or `:desc` (default: asc).
         #[arg(long = "sort", value_name = "COLUMN[:asc|desc]")]
         sort: Vec<String>,
@@ -298,7 +298,7 @@ pub(crate) struct ListArgs {
     /// Numeric max filter (repeat for AND): category value must be <= VALUE.
     #[arg(long = "value-max", value_names = ["CATEGORY", "VALUE"], num_args = 2)]
     pub(crate) value_max: Vec<String>,
-    /// Sort key(s): item, when, or category name. Repeat for multi-key sorting.
+    /// Sort key(s): item, when, entry, done, or category name. Repeat for multi-key sorting.
     /// Optional suffix `:asc` or `:desc` (default: asc).
     #[arg(long = "sort", value_name = "COLUMN[:asc|desc]")]
     pub(crate) sort: Vec<String>,
@@ -328,7 +328,7 @@ pub(crate) enum ItemCommand {
         mut_arg("value_eq", |arg| arg.help("Numeric equality filter: category value must equal VALUE")),
         mut_arg("value_in", |arg| arg.help("Numeric membership filter: category value must be in CSV_VALUES")),
         mut_arg("value_max", |arg| arg.help("Numeric max filter: category value must be <= VALUE")),
-        mut_arg("sort", |arg| arg.help("Sort key(s): item, when, or category name")),
+        mut_arg("sort", |arg| arg.help("Sort key(s): item, when, entry, done, or category name")),
     )]
     List(ListArgs),
 
@@ -632,7 +632,7 @@ pub(crate) enum ViewCommand {
     Show {
         /// View name (case-insensitive).
         name: String,
-        /// Sort key(s): item, when, or category name. Repeat for multi-key sorting.
+        /// Sort key(s): item, when, entry, done, or category name. Repeat for multi-key sorting.
         /// Optional suffix `:asc` or `:desc` (default: asc).
         #[arg(long = "sort", value_name = "COLUMN[:asc|desc]")]
         sort: Vec<String>,

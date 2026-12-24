@@ -1,6 +1,6 @@
 ---
 title: Feature Parity Gaps
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Domain and Product Gaps
@@ -15,8 +15,8 @@ All of those have shipped.
 
 ## Model
 
-- **Date values on categories.** They have storage and CLI. The TUI cannot set
-  one, and conditions and datebooks cannot use one. Plan:
+- **Date values on categories.** Set in the CLI and TUI. Conditions and
+  datebooks cannot use one yet. Plan:
   `docs/plans/date-categories.md`.
 - **Text values on categories.** `target.md` lists them; nothing has needed them.
 

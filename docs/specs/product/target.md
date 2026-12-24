@@ -1,6 +1,6 @@
 ---
 title: NLSpec v0.6 Product Specification
-updated: 2026-04-02
+updated: 2026-12-24
 ---
 
 # Aglet — NLSpec v0.6
@@ -1452,7 +1452,8 @@ Chandler-style scope creep.
 - **Collaboration / multi-user** — Local, single-user only.
 - **Sync / cloud** — Local file only. No server.
 - **Mobile app** — TUI works over SSH if needed.
-- **Printing** — Not in 2026.
+- **Printing to paper** — Aglet does not talk to printers. PDF output is on the roadmap
+  (`docs/specs/product/roadmap.md`, R8).
 
 ### Phase 2 (Deferred but Planned)
 - **LLM-powered categorization** — MVP uses rule-based string matching and produces

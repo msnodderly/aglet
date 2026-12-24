@@ -899,6 +899,8 @@ impl App {
                 let column = match key.field {
                     SortField::ItemText => "Item",
                     SortField::WhenDate => "When",
+                    SortField::EntryDate => "Entry",
+                    SortField::DoneDate => "Done",
                     SortField::Category(id) => self.category_name(id).unwrap_or("(deleted)"),
                 };
                 let direction = match key.direction {

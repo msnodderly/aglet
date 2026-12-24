@@ -43,11 +43,11 @@ pub(super) fn text_field_cursor(
 }
 
 /// Label before the main text field, e.g. `"> Name> "` or `"  Description: "`.
-fn text_field_prefix(kind: InputPanelKind, focused: bool) -> String {
-    let label = match kind {
+fn text_field_prefix(panel: &InputPanel, focused: bool) -> String {
+    let label = match panel.kind {
         InputPanelKind::NameInput | InputPanelKind::CategoryCreate => "Name>",
         InputPanelKind::NumericValue => "Value>",
-        InputPanelKind::WhenDate => "When:",
+        InputPanelKind::WhenDate => return format!("{}{}: ", row_marker(focused), panel.date_name),
     };
     format!("{}{label} ", row_marker(focused))
 }
@@ -82,7 +82,7 @@ impl App {
         match panel.focus {
             InputPanelFocus::Text => Some(text_field_cursor(
                 regions.text,
-                text_field_prefix(panel.kind, false).chars().count(),
+                text_field_prefix(panel, false).chars().count(),
                 panel.text.text(),
                 panel.text.cursor(),
             )),
@@ -100,7 +100,7 @@ impl App {
 
         let title = match panel.kind {
             InputPanelKind::NameInput => "Name",
-            InputPanelKind::WhenDate => "Edit When",
+            InputPanelKind::WhenDate => &format!("Edit {}", panel.date_name),
             InputPanelKind::NumericValue => "Set Value",
             InputPanelKind::CategoryCreate => "Create Category",
         };
@@ -118,7 +118,7 @@ impl App {
         };
         // Text field
         let text_focused = panel.focus == InputPanelFocus::Text;
-        let text_prefix = text_field_prefix(panel.kind, text_focused);
+        let text_prefix = text_field_prefix(panel, text_focused);
         let text_spans = field_spans(text_prefix, text_focused, &panel.text, regions.text.width);
         frame.render_widget(Paragraph::new(Line::from(text_spans)), regions.text);
 
@@ -178,7 +178,7 @@ impl App {
         };
         let when_error = panel.kind == InputPanelKind::WhenDate
             && (self.status.starts_with("Could not parse")
-                || self.status.starts_with("When edit failed:"));
+                || self.status.starts_with("Only When can repeat"));
         let (help_text, help_style) = if when_error {
             (self.status.clone(), fg(Color::LightRed))
         } else {
@@ -193,7 +193,11 @@ impl App {
                 ("", fg(Color::LightRed))
             } else {
                 (
-                    "tomorrow, next friday, in 2 weeks, every monday, YYYY-MM-DD",
+                    if panel.date_name == "When" {
+                        "tomorrow, next friday, in 2 weeks, every monday, YYYY-MM-DD"
+                    } else {
+                        "tomorrow, next friday, in 2 weeks, YYYY-MM-DD. Empty clears it"
+                    },
                     MUTED,
                 )
             };

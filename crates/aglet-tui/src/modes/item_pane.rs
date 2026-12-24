@@ -85,6 +85,8 @@ pub(crate) enum MatchAction {
     Remove(CategoryId),
     SetNumber(CategoryId, Decimal),
     NeedsNumber,
+    SetDate(CategoryId, DateTime),
+    NeedsDate,
     Create,
 }
 
@@ -772,7 +774,8 @@ impl App {
     }
 
     /// Rows under the category input. Empty input lists what is assigned, then
-    /// the rest; text narrows all of them by name, and `cost 300` sets a number.
+    /// the rest; text narrows all of them by name. `cost 300` sets a number and
+    /// `due friday` a date.
     pub(crate) fn pane_category_matches(&self) -> Vec<CategoryMatch> {
         let (Some(item), Some(edit)) = (self.pane_item(), self.pane_edit()) else {
             return Vec::new();
@@ -807,6 +810,30 @@ impl App {
             .into_iter()
             .map(|index| self.category_match(item, index))
             .collect();
+        // The longest name first, so `due date friday` is not read as `due`.
+        for (space, _) in query.rmatch_indices(' ') {
+            let today = jiff::Zoned::now().date();
+            let phrase = &query[space + 1..];
+            let Some((date, None)) = aglet_core::dates::parse_when(phrase, today) else {
+                continue;
+            };
+            for index in
+                self.filter_category_row_indices_by_query(assignable.clone(), &query[..space])
+            {
+                let row = &self.category_rows[index];
+                let action = MatchAction::SetDate(row.id, date);
+                if row.value_kind == CategoryValueKind::Date
+                    && !matches.iter().any(|m| m.name == row.name)
+                {
+                    let date = aglet_core::dates::format_human_datetime(date);
+                    matches.push(CategoryMatch {
+                        name: row.name.clone(),
+                        detail: format!("set to {date}"),
+                        action,
+                    });
+                }
+            }
+        }
         if let Some((name, value)) = split_trailing_number(query) {
             let numeric = self
                 .filter_category_row_indices_by_query(assignable, name)
@@ -819,10 +846,13 @@ impl App {
                 });
             matches.extend(numeric);
         }
-        let sets_number = matches
-            .iter()
-            .any(|m| matches!(m.action, MatchAction::SetNumber(..)));
-        if !sets_number && !self.category_name_exists_elsewhere(query, None) {
+        let sets_value = matches.iter().any(|m| {
+            matches!(
+                m.action,
+                MatchAction::SetNumber(..) | MatchAction::SetDate(..)
+            )
+        });
+        if !sets_value && !self.category_name_exists_elsewhere(query, None) {
             matches.push(CategoryMatch {
                 name: format!("create \"{query}\""),
                 detail: String::new(),
@@ -854,6 +884,13 @@ impl App {
                 None => "type a number".to_string(),
             };
             (effect, MatchAction::NeedsNumber)
+        } else if row.value_kind == CategoryValueKind::Date {
+            let current = assigned.and_then(|assignment| assignment.date_value);
+            let effect = match current.map(aglet_core::dates::format_human_datetime) {
+                Some(date) => format!("{date}, type a date to change it"),
+                None => "type a date".to_string(),
+            };
+            (effect, MatchAction::NeedsDate)
         } else if assigned.is_some() {
             ("remove".to_string(), MatchAction::Remove(row.id))
         } else {
@@ -945,6 +982,23 @@ impl App {
                 }
                 self.preselect_category_match();
                 self.status = format!("Type a number for {name}");
+            }
+            MatchAction::SetDate(id, date) => {
+                let label = aglet_core::dates::format_human_datetime(date);
+                let what = format!("{name} set to {label}");
+                let value = CategoryValue::Date(date);
+                self.save_pane_change(aglet, item_id, &what, &[id], || {
+                    aglet
+                        .assign_item_value_manual(item_id, id, value, origin())
+                        .map(|_| ())
+                })?;
+            }
+            MatchAction::NeedsDate => {
+                if let Some(edit) = self.item_pane.as_mut().and_then(|pane| pane.edit.as_mut()) {
+                    edit.buffer.set(format!("{name} "));
+                }
+                self.preselect_category_match();
+                self.status = format!("Type a date for {name}: tomorrow, next friday, 2027-01-29");
             }
             MatchAction::Create => {
                 let mut category = Category::new(query.clone());

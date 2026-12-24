@@ -13,13 +13,13 @@ use aglet_core::matcher::{unknown_hashtag_tokens, SubstringClassifier};
 use aglet_core::model::is_reserved_category_name;
 use aglet_core::model::{
     Action, Assignment, AssignmentExplanation, BoardDisplayMode, Category, CategoryId,
-    CategoryValueKind, Column, ColumnKind, Condition, CriterionMode, DateCompareOp, DateSource,
-    DatebookConfig, EmptySections, Item, ItemId, ItemLinksForItem, NumericFormat, Query, Section,
-    SectionFlow, SummaryFn, View, WhenBucket,
+    CategoryValue, CategoryValueKind, Column, ColumnKind, Condition, CriterionMode, DateCompareOp,
+    DateSource, DatebookConfig, EmptySections, Item, ItemId, ItemLinksForItem, NumericFormat,
+    Query, Section, SectionFlow, SummaryFn, View, WhenBucket,
 };
 use aglet_core::query::{
-    category_name_map, compare_items_by_sort_keys, evaluate_query, generate_datebook_sections,
-    resolve_view, SortDirection, SortField, SortKey,
+    category_name_map, compare_items_by_sort_keys, evaluate_query, extract_item_date,
+    generate_datebook_sections, resolve_view, SortDirection, SortField, SortKey,
 };
 use aglet_core::store::Store;
 use aglet_core::workflow::WorkflowConfig;

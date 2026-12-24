@@ -12,10 +12,10 @@ use aglet_core::dates::BasicDateParser;
 use aglet_core::error::AgletError;
 use aglet_core::matcher::{unknown_hashtag_tokens, SubstringClassifier};
 use aglet_core::model::{
-    is_reserved_category_name, Action, Category, CategoryId, CategoryValue, CategoryValueKind,
-    Column, ColumnKind, Condition, ConditionMatchMode, Criterion, CriterionMode, DateCompareOp,
-    DateMatcher, DateSource, DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod,
-    Item, ItemId, Query, RecurrenceRule, Section, SummaryFn, View,
+    Action, Category, CategoryId, CategoryValue, CategoryValueKind, Column, ColumnKind, Condition,
+    ConditionMatchMode, Criterion, CriterionMode, DateCompareOp, DateMatcher, DateSource,
+    DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query,
+    RecurrenceRule, Section, SummaryFn, View,
 };
 use aglet_core::numeric_format::NumericAggregate;
 use aglet_core::query::{

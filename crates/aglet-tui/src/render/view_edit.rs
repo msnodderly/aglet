@@ -1000,29 +1000,11 @@ impl App {
                         }
                         _ => false,
                     });
-                    let invalid = target == CategoryEditTarget::SectionColumns
-                        && self
-                            .categories
-                            .iter()
-                            .find(|cat| cat.id == row.id)
-                            .and_then(column_heading_ineligibility_reason)
-                            .is_some();
-                    let checkbox = if invalid {
-                        "-"
-                    } else if checked {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let text_style = if invalid && !is_selected {
-                        fg(DIM)
-                    } else {
-                        Style::default()
-                    };
+                    let checkbox = if checked { "x" } else { " " };
                     ListItem::new(Line::from(vec![
                         Span::raw(indent),
-                        Span::styled(format!("[{checkbox}] "), text_style),
-                        Span::styled(row.name.clone(), text_style),
+                        Span::raw(format!("[{checkbox}] ")),
+                        Span::raw(row.name.clone()),
                     ]))
                     .style(selected_style)
                 }

@@ -32,7 +32,7 @@ pub(crate) enum InputPanelAction {
     Save,
     /// Close the panel without saving.
     Cancel,
-    /// Toggle the value kind between Tag/Numeric (CategoryCreate).
+    /// Toggle the value kind between Tag, Numeric, and Date (CategoryCreate).
     ToggleType,
     /// The panel used the key itself, or ignored it.
     Handled,
@@ -46,6 +46,8 @@ pub(crate) struct InputPanel {
     pub(crate) focus: InputPanelFocus,
     /// What the value is for, shown above the field.
     pub(crate) preview_context: String,
+    /// Which date WhenDate sets.
+    pub(crate) date_name: String,
     /// Parent category for CategoryCreate (None = root).
     pub(crate) parent_id: Option<CategoryId>,
     /// Display name for the parent (cached for rendering).
@@ -75,8 +77,12 @@ impl InputPanel {
         Self::single_field(InputPanelKind::NumericValue, current_value, label)
     }
 
-    pub(crate) fn new_when_date_input(current_value: &str, label: &str) -> Self {
-        Self::single_field(InputPanelKind::WhenDate, current_value, label)
+    /// `name` is When or the date category being set.
+    pub(crate) fn new_date_input(current_value: &str, label: &str, name: &str) -> Self {
+        Self {
+            date_name: name.to_string(),
+            ..Self::single_field(InputPanelKind::WhenDate, current_value, label)
+        }
     }
 
     pub(crate) fn new_category_create(parent_id: Option<CategoryId>, parent_label: &str) -> Self {

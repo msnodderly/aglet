@@ -433,10 +433,12 @@ impl App {
                 .assignments
                 .get(&column.heading_id)
                 .and_then(|assignment| assignment.date_value)
-                .map_or_else(
-                    || "\u{2013}".to_string(),
-                    aglet_core::dates::format_human_datetime,
-                ),
+                .map_or_else(|| "\u{2013}".to_string(), |date| date.date().to_string()),
+            ColumnKind::Entry | ColumnKind::Done => column
+                .kind
+                .date_source()
+                .and_then(|source| extract_item_date(item, source))
+                .map_or_else(|| "\u{2013}".to_string(), |date| date.date().to_string()),
             ColumnKind::Standard => standard_column_value(item, &column.child_ids, category_names),
         };
         if multi_line

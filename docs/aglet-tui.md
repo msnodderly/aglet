@@ -238,7 +238,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `Enter` | Open the item full screen, then write in its note |
 | `e` | Edit the title; `Enter` or `Esc` saves |
 | `w` | Type a date over the old one; empty clears it. `Enter` or `Esc` saves |
-| `a` | Type part of a category name, or press `Down` to browse; `Enter` adds it, or removes it if assigned. `cost 300` sets a number. `Esc` leaves without a change |
+| `a` | Type part of a category name, or press `Down` to browse; `Enter` adds it, or removes it if assigned. `cost 300` sets a number and `due friday` a date. `Esc` leaves without a change |
 | `o` | Write in the note; `Esc` saves |
 | `d` | Toggle done |
 | `i` | Switch to info: id, times, and why the item has each category |
@@ -768,6 +768,27 @@ item for the first time.
 [Column summaries](#column-summaries),
 [Add a column](#add-a-column)
 
+### Set a Date Under a Category
+
+Purpose  
+Give an item a date besides When, under a date category such as Due.
+
+TUI steps  
+On a date column cell, press `Enter` and type a date, or empty the
+field to clear it. Or press `a` on the item and type the name and
+the date, such as `due next friday`.
+
+CLI steps  
+    aglet edit <ITEM> --value "Due=next friday"
+
+Note  
+To make a date category, press `n` in the category manager, then
+`Tab`, and choose Date. Only When can repeat.
+
+**See also**  
+[Date categories](aglet-manual.md#date-categories),
+[Add a column](#add-a-column)
+
 ### Format a Numeric Column
 
 Purpose  
@@ -965,10 +986,12 @@ CLI steps
     aglet view column remove <VIEW> 0 Cost
 
 How it works  
-A column heading is a numeric category, When, or any other category, such as
-Status. The last kind shows which subcategory each item has; a name typed in
+A column heading is a numeric or date category, When, or any other category,
+such as Status. The last kind shows which subcategory each item has; a name typed in
 a cell becomes a new subcategory, so the heading can start empty. A numeric
-column can carry a summary function shown in the section footer.
+column can carry a summary function shown in the section footer. Entry and
+Done columns show the day the item was added and the day it was marked done;
+they cannot be edited.
 
 Width  
 A column with no width of its own shares the space the item text does not
@@ -1029,7 +1052,7 @@ CLI steps
     aglet view section update <VIEW> 0 --clear-sort
 
 How it works  
-A numeric column sorts by its value and When by date. An exclusive category,
+A numeric column sorts by its value and a date column by date. An exclusive category,
 such as Priority, sorts in the order of its subcategories in the category
 manager; any other category sorts by name. Items with no value come last.
 
