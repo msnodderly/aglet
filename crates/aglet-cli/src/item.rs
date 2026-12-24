@@ -24,8 +24,7 @@ pub(crate) fn cmd_add(
     item.note = note;
     let result = aglet.create_item_with(&item, SaveOptions::on(jiff::Zoned::now().date()))?;
     if let Some(explicit_when) = parsed_when {
-        let origin = Some("manual:cli.when".to_string());
-        aglet.set_item_when_date(item.id, Some(explicit_when), origin)?;
+        set_item_when(aglet, item.id, explicit_when)?;
     }
     apply_assignments(aglet, item.id, tags, values)?;
 
@@ -37,13 +36,16 @@ pub(crate) fn cmd_add(
     Ok(())
 }
 
-/// Prints `{verb} {item_id}`, then `parsed_when=...` when the stored item
-/// has a when date.
+/// Prints `{verb} {item_id}`, then `parsed_when=...` and `recurrence=...` when
+/// the stored item has them.
 fn print_saved(store: &Store, verb: &str, item_id: ItemId) -> CliResult {
-    let when_date = store.get_item(item_id)?.when_date;
+    let item = store.get_item(item_id)?;
     println!("{verb} {item_id}");
-    if let Some(line) = parsed_when_feedback_line(when_date) {
+    if let Some(line) = parsed_when_feedback_line(item.when_date) {
         println!("{line}");
+    }
+    if let Some(rule) = item.recurrence_rule {
+        println!("recurrence={}", rule.display());
     }
     Ok(())
 }
@@ -161,8 +163,7 @@ pub(crate) fn cmd_edit(
     }
 
     if let Some(explicit_when) = when {
-        let parsed = parse_when_datetime_input(&explicit_when)?;
-        aglet.set_item_when_date(item_id, Some(parsed), Some("manual:cli.when".to_string()))?;
+        set_item_when(aglet, item_id, parse_when_datetime_input(&explicit_when)?)?;
         print_saved(aglet.store(), "updated", item_id)?;
     } else if clear_when {
         aglet.set_item_when_date(item_id, None, Some("manual:cli.when-clear".to_string()))?;
@@ -232,7 +233,7 @@ pub(crate) fn cmd_done(aglet: &Aglet<'_>, item_id_strs: Vec<String>) -> CliResul
     Ok(())
 }
 
-fn parse_recurrence_rule(text: &str) -> CliResult<aglet_core::model::RecurrenceRule> {
+fn parse_recurrence_rule(text: &str) -> CliResult<RecurrenceRule> {
     let parser = BasicDateParser::default();
     match parser.parse_with_recurrence(text, jiff::Zoned::now().date()) {
         Some(aglet_core::dates::DateParseResult::Recurring { rule, .. }) => Ok(rule),

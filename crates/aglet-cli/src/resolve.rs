@@ -36,6 +36,9 @@ pub(crate) fn describe_category_action(
     action: &Action,
     category_names: &HashMap<CategoryId, String>,
 ) -> String {
+    if let Action::SetWhen { value } = action {
+        return format!("SetWhen {}", render_date_value_expr(value));
+    }
     let Some(targets) = action.category_targets() else {
         return action.kind_label().to_string();
     };
@@ -143,27 +146,34 @@ pub(crate) fn parse_decimal_value(input: &str) -> CliResult<Decimal> {
         .map_err(|e| format!("invalid decimal value '{input}': {e}").into())
 }
 
-pub(crate) fn parse_when_datetime_input(input: &str) -> CliResult<DateTime> {
+/// The date that `--when` or a CSV date column names, and its repeat if any.
+pub(crate) fn parse_when_datetime_input(
+    input: &str,
+) -> CliResult<(DateTime, Option<RecurrenceRule>)> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("date/time cannot be empty".into());
     }
 
-    if let Ok(value) = trimmed.replace(' ', "T").parse::<DateTime>() {
-        return Ok(value);
-    }
-    if let Ok(date_only) = trimmed.parse::<Date>() {
-        return Ok(date_only.at(0, 0, 0, 0));
-    }
+    aglet_core::dates::parse_when(trimmed, jiff::Zoned::now().date()).ok_or_else(|| {
+        format!(
+            "could not parse date/time from '{trimmed}'. Supported: today/tomorrow/yesterday, this|next <weekday>, in 2 weeks, month day[, year], YYYY-MM-DD, YYYYMMDD, M/D/YY (+ optional time like 'at 3pm'), or a repeat such as 'every friday'."
+        )
+        .into()
+    })
+}
 
-    let parser = BasicDateParser::default();
-    if let Some(parsed) = parser.parse(trimmed, jiff::Zoned::now().date()) {
-        return Ok(parsed.datetime);
+/// Sets the item's date, and its repeat when the date names one.
+pub(crate) fn set_item_when(
+    aglet: &Aglet<'_>,
+    item_id: ItemId,
+    (when, rule): (DateTime, Option<RecurrenceRule>),
+) -> CliResult {
+    aglet.set_item_when_date(item_id, Some(when), Some("manual:cli.when".to_string()))?;
+    if rule.is_some() {
+        aglet.set_item_recurrence_rule(item_id, rule)?;
     }
-
-    Err(format!(
-        "could not parse date/time from '{trimmed}'. Supported: today/tomorrow/yesterday, this|next <weekday>, month day[, year], YYYY-MM-DD, YYYYMMDD, M/D/YY (+ optional time like 'at 3pm')."
-    ).into())
+    Ok(())
 }
 
 /// Resolves `--category` names to `(id, name)` tag assignments, skipping

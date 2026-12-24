@@ -239,8 +239,15 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                     summary,
                 } => {
                     let heading = category_id_by_name(&categories, &column)?;
+                    let is_when = column.eq_ignore_ascii_case("When");
+                    if is_reserved_category_name(&column) && !is_when {
+                        return Err(format!(
+                            "{column} cannot be a column; When is the only date column"
+                        )
+                        .into());
+                    }
                     let mut view = mutable_view_by_name(store, &name)?;
-                    let default_kind = if column.eq_ignore_ascii_case("When") {
+                    let default_kind = if is_when {
                         ColumnKind::When
                     } else {
                         ColumnKind::Standard

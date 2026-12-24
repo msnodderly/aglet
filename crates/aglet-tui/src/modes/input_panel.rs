@@ -74,26 +74,12 @@ impl App {
         input: &str,
         reference_date: Date,
     ) -> TuiResult<Option<(DateTime, Option<RecurrenceRule>)>> {
-        use aglet_core::dates::DateParseResult;
-
         let trimmed = input.trim();
         if trimmed.is_empty() {
             return Ok(None);
         }
-
-        if let Ok(value) = trimmed.replace(' ', "T").parse::<DateTime>() {
-            return Ok(Some((value, None)));
-        }
-        if let Ok(date_only) = trimmed.parse::<Date>() {
-            return Ok(Some((date_only.at(0, 0, 0, 0), None)));
-        }
-
-        let parser = aglet_core::dates::BasicDateParser::default();
-        match parser.parse_with_recurrence(trimmed, reference_date) {
-            Some(DateParseResult::OneTime(parsed)) => Ok(Some((parsed.datetime, None))),
-            Some(DateParseResult::Recurring { first_date, rule }) => {
-                Ok(Some((first_date.datetime, Some(rule))))
-            }
+        match aglet_core::dates::parse_when(trimmed, reference_date) {
+            Some(parsed) => Ok(Some(parsed)),
             None => Err(format!(
                 "Could not parse '{trimmed}'. Try: today, tomorrow, next week, every monday, daily, YYYY-MM-DD",
             )

@@ -95,9 +95,8 @@ pub(crate) fn cmd_import(aglet: &Aglet<'_>, store: &Store, command: ImportComman
             let mut item = Item::new(title);
             item.note = note;
             aglet.create_item_with(&item, SaveOptions::on(today).without_semantic())?;
-            if let Some(when_date) = parsed_when {
-                let origin = Some("manual:cli.when".to_string());
-                aglet.set_item_when_date(item.id, Some(when_date), origin)?;
+            if let Some(when) = parsed_when {
+                set_item_when(aglet, item.id, when)?;
             }
             apply_assignments(aglet, item.id, tags, values)?;
             created.push(item.id);
