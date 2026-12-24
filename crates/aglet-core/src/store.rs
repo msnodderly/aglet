@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::workflow::{WorkflowConfig, READY_QUEUE_VIEW_NAME, WORKFLOW_CONFIG_KEY};
 
-const SCHEMA_VERSION: i32 = 21;
+const SCHEMA_VERSION: i32 = 22;
 /// App setting that marks a file whose done times are all in local time.
 const DONE_DATES_LOCAL_KEY: &str = "done_dates_local";
 pub const DEFAULT_VIEW_NAME: &str = "All Items";
@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     origin      TEXT,
     explanation_json TEXT NOT NULL,
     numeric_value TEXT,
+    date_value  TEXT,
     PRIMARY KEY (item_id, category_id)
 );
 
@@ -193,7 +194,8 @@ const DELETION_LOG_COLUMNS: &str =
     "id, item_id, text, note, when_date, done_date, is_done, assignments_json, deleted_at, deleted_by";
 /// `explanation_json` must stay at index 5: decode errors report that index.
 const ASSIGNMENT_COLUMNS: &str =
-    "item_id, category_id, assigned_at, sticky, origin, explanation_json, numeric_value";
+    "item_id, category_id, assigned_at, sticky, origin, explanation_json, numeric_value,
+    date_value";
 const CATEGORY_COLUMNS: &str = "id, name, parent_id, is_exclusive, is_actionable,
     enable_implicit_string, enable_semantic_classification, match_category_name, also_match_json,
     note, created_at, modified_at, condition_match_mode, conditions_json, actions_json, sort_order,
@@ -727,10 +729,11 @@ impl Store {
             return Ok(());
         };
         let parent = self.get_category(parent_id)?;
-        if parent.value_kind == CategoryValueKind::Numeric {
+        if parent.value_kind != CategoryValueKind::Tag {
+            let kind = parent.value_kind.label().to_ascii_lowercase();
             return Err(AgletError::InvalidOperation {
                 message: format!(
-                    "cannot add child under numeric category '{}'; numeric categories must be leaves",
+                    "cannot add child under {kind} category '{}'; {kind} categories must be leaves",
                     parent.name
                 ),
             });
@@ -1105,6 +1108,7 @@ impl Store {
                 sticky: row.get("sticky")?,
                 origin: row.get("origin")?,
                 numeric_value: opt_text::<Decimal>(row, "numeric_value")?,
+                date_value: opt_text(row, "date_value")?,
             },
         ))
     }
@@ -1398,7 +1402,7 @@ impl Store {
         self.conn.execute(
             &format!(
                 "INSERT OR REPLACE INTO assignments ({ASSIGNMENT_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
             ),
             params![
                 item_id.to_string(),
@@ -1408,6 +1412,7 @@ impl Store {
                 assignment.origin,
                 serde_json::to_string(&assignment.explanation)?,
                 assignment.numeric_value.map(|v| v.to_string()),
+                assignment.date_value.map(|v| v.to_string()),
             ],
         )?;
         Ok(())
@@ -1593,9 +1598,10 @@ impl Store {
     }
 
     fn validate_category_type_shape(category: &Category) -> Result<()> {
-        if category.value_kind == CategoryValueKind::Numeric && !category.children.is_empty() {
+        if category.value_kind != CategoryValueKind::Tag && !category.children.is_empty() {
+            let kind = category.value_kind.label().to_ascii_lowercase();
             return Err(AgletError::InvalidOperation {
-                message: format!("numeric category '{}' cannot have children", category.name),
+                message: format!("{kind} category '{}' cannot have children", category.name),
             });
         }
         Ok(())
@@ -1606,17 +1612,21 @@ impl Store {
         existing: &Category,
         updated: &Category,
     ) -> Result<()> {
-        use CategoryValueKind::{Numeric, Tag};
         let name = &existing.name;
-        let message = match (existing.value_kind, updated.value_kind) {
-            (Tag, Numeric) if !existing.children.is_empty() => {
-                format!("cannot convert category '{name}' to Numeric while it has children")
-            }
-            (Tag, Numeric) if self.category_assignment_count(existing.id)? > 0 => format!(
-                "cannot convert category '{name}' to Numeric after assignments already exist"
-            ),
-            (Numeric, Tag) => format!("cannot convert numeric category '{name}' back to Tag"),
-            _ => return Ok(()),
+        let (from, to) = (existing.value_kind, updated.value_kind);
+        let message = if from == to {
+            return Ok(());
+        } else if from != CategoryValueKind::Tag {
+            let from = from.label().to_ascii_lowercase();
+            format!("cannot convert {from} category '{name}' to {}", to.label())
+        } else if !existing.children.is_empty() {
+            let to = to.label();
+            format!("cannot convert category '{name}' to {to} while it has children")
+        } else if self.category_assignment_count(existing.id)? > 0 {
+            let to = to.label();
+            format!("cannot convert category '{name}' to {to} after assignments already exist")
+        } else {
+            return Ok(());
         };
         Err(AgletError::InvalidOperation { message })
     }
@@ -1721,7 +1731,8 @@ impl Store {
             if existing_id.flatten().is_some() {
                 continue;
             }
-            self.conn
+            let added = self
+                .conn
                 .execute(
                     "INSERT INTO categories (
                     id, name, parent_id, is_exclusive, is_actionable, enable_implicit_string, note,
@@ -1735,7 +1746,8 @@ impl Store {
                         self.next_category_sort_order(None)?
                     ],
                 )
-                .map_err(|err| map_write_error(err, name, "categories.name"))?;
+                .map_err(|err| map_write_error(err, name, "categories.name"));
+            unless_just_added(added.map(drop))?;
         }
         Ok(())
     }
@@ -1750,7 +1762,7 @@ impl Store {
             )
             .optional()?;
         if exists.is_none() {
-            self.insert_view(&View::new(DEFAULT_VIEW_NAME.to_string()))?;
+            unless_just_added(self.insert_view(&View::new(DEFAULT_VIEW_NAME.to_string())))?;
         }
         Ok(())
     }
@@ -1762,9 +1774,12 @@ impl Store {
 
         // Decide before any persistent change, so a refused file is left
         // byte-for-byte as it was.
+        // The table is looked for first: if another process creates the schema
+        // in between, the version is then already current.
+        let has_items = self.has_items_table()?;
         let version = self.user_version()?;
-        let fresh = version == 0 && !self.has_items_table()?;
-        if !fresh && version != SCHEMA_VERSION && version != 20 {
+        let fresh = version == 0 && !has_items;
+        if !fresh && !(20..=SCHEMA_VERSION).contains(&version) {
             return Err(unsupported_schema_version(version));
         }
 
@@ -1775,9 +1790,8 @@ impl Store {
 
         if fresh {
             self.create_schema()?;
-        } else if version == 20 {
-            let snapshot = self.backup_v20()?;
-            self.upgrade_v20_to_v21(snapshot)?;
+        } else if version < SCHEMA_VERSION {
+            self.upgrade()?;
         }
 
         self.ensure_reserved_categories()?;
@@ -1837,7 +1851,7 @@ impl Store {
             .pragma_query_value(None, "user_version", |row| row.get(0))?)
     }
 
-    /// Create the v21 schema and stamp its version in one transaction,
+    /// Create the current schema and stamp its version in one transaction,
     /// rechecking under the write lock in case another process got there
     /// first.
     fn create_schema(&self) -> Result<()> {
@@ -1857,33 +1871,60 @@ impl Store {
         })
     }
 
-    /// Write `<file>.v20-backup.ag` (never overwriting one) and return the
-    /// backup path with the `data_version` it was taken at, so the upgrade
-    /// can tell whether another connection committed since. In-memory
-    /// databases get no backup.
-    fn backup_v20(&self) -> Result<Option<(String, i64)>> {
+    /// Upgrade a v20 file (aglet v0.1.0) or a v21 file (v0.2) to the current
+    /// schema in one transaction, writing `<file>.v<version>-backup.ag` first.
+    /// Both happen under the write lock, so the backup holds every committed
+    /// write, and a process that opens the file meanwhile waits and then finds
+    /// it upgraded. On failure the file keeps its version and the backup is
+    /// deleted.
+    fn upgrade(&self) -> Result<()> {
+        let mut backup = None;
+        let upgraded = self.with_immediate_transaction(|store| -> Result<()> {
+            let version = store.user_version()?;
+            if version == SCHEMA_VERSION {
+                return Ok(());
+            }
+            backup = store.backup_before_upgrade(version)?;
+            if version == 20 {
+                store.upgrade_v20_to_v21()?;
+            }
+            // v22 adds dates under categories.
+            store
+                .conn
+                .execute_batch("ALTER TABLE assignments ADD COLUMN date_value TEXT")?;
+            store
+                .conn
+                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            Ok(())
+        });
+        if let (Err(_), Some(backup)) = (&upgraded, backup) {
+            // The file is unchanged, and a retry needs the name free.
+            let _ = std::fs::remove_file(backup);
+        }
+        upgraded
+    }
+
+    /// Copy the file as last committed to `<file>.v<version>-backup.ag`, never
+    /// overwriting one, and return that path. In-memory databases get none.
+    fn backup_before_upgrade(&self, version: i32) -> Result<Option<String>> {
         let Some(path) = self.conn.path().filter(|path| !path.is_empty()) else {
             return Ok(None);
         };
-        let backup = format!("{path}.v20-backup.ag");
+        let backup = format!("{path}.v{version}-backup.ag");
         if Path::new(&backup).exists() {
             return Err(AgletError::InvalidOperation {
                 message: format!(
-                    "upgrading this database to schema v21 needs a backup at {backup}, \
+                    "upgrading this database to schema v{SCHEMA_VERSION} needs a backup at {backup}, \
                      but that file already exists; move it aside and try again"
                 ),
             });
         }
-        let data_version = self.data_version()?;
-        self.conn.execute("VACUUM INTO ?1", params![backup])?;
-        Ok(Some((backup, data_version)))
-    }
-
-    /// Changes whenever another connection commits to this database.
-    fn data_version(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .pragma_query_value(None, "data_version", |row| row.get(0))?)
+        // VACUUM cannot run inside this connection's transaction.
+        if let Err(err) = Connection::open(path)?.execute("VACUUM INTO ?1", params![backup]) {
+            let _ = std::fs::remove_file(&backup);
+            return Err(err.into());
+        }
+        Ok(Some(backup))
     }
 
     fn has_items_table(&self) -> Result<bool> {
@@ -1894,17 +1935,12 @@ impl Store {
         )?)
     }
 
-    /// Upgrade a v20 file (written by aglet v0.1.0) to v21 in one transaction,
-    /// after `backup_v20`. If another connection committed between the backup
-    /// and this transaction's write lock, the backup would miss that write,
-    /// so the upgrade aborts, deletes the backup, and leaves the file at v20.
-    /// See `docs/plans/schema-squash-v21.md`.
-    ///
     /// v21 drops `assignments.source`: the explanation is the provenance.
     /// Rows whose explanation is null or unreadable become
     /// `AssignmentExplanation::Legacy { source }`, which is how they already
     /// behaved. Deletion-log JSON is rewritten to the new assignment shape.
-    fn upgrade_v20_to_v21(&self, snapshot: Option<(String, i64)>) -> Result<()> {
+    /// See `docs/plans/schema-squash-v21.md`.
+    fn upgrade_v20_to_v21(&self) -> Result<()> {
         /// An assignment as v20 stored it in deletion-log JSON.
         #[derive(serde::Deserialize)]
         struct V20Assignment {
@@ -1918,103 +1954,92 @@ impl Store {
             numeric_value: Option<Decimal>,
         }
 
-        let upgraded = self.with_immediate_transaction(|store| -> Result<()> {
-            if let Some((_, data_version)) = &snapshot {
-                if store.data_version()? != *data_version {
-                    return Err(AgletError::InvalidOperation {
-                        message: "another process wrote to this database during its \
-                                  v21 upgrade; open it again to retry"
-                            .to_string(),
-                    });
-                }
+        let rows: Vec<(String, String, String, String)> = self
+            .conn
+            .prepare("SELECT item_id, category_id, source, explanation_json FROM assignments")?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (item_id, category_id, source, explanation_json) in rows {
+            if serde_json::from_str::<AssignmentExplanation>(&explanation_json).is_ok() {
+                continue;
             }
-            let rows: Vec<(String, String, String, String)> = store
-                .conn
-                .prepare("SELECT item_id, category_id, source, explanation_json FROM assignments")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (item_id, category_id, source, explanation_json) in rows {
-                if serde_json::from_str::<AssignmentExplanation>(&explanation_json).is_ok() {
-                    continue;
-                }
-                let source = serde_json::from_value::<AssignmentSource>(source.into())
-                    .unwrap_or(AssignmentSource::Manual);
-                store.conn.execute(
-                    "UPDATE assignments SET explanation_json = ?1 WHERE item_id = ?2 AND category_id = ?3",
-                    params![
-                        serde_json::to_string(&AssignmentExplanation::Legacy { source })?,
-                        item_id,
-                        category_id
-                    ],
-                )?;
-            }
-
-            store.conn.execute_batch(
-                "CREATE TABLE assignments_v21 (
-                    item_id     TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-                    category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-                    assigned_at TEXT NOT NULL,
-                    sticky      INTEGER NOT NULL DEFAULT 1,
-                    origin      TEXT,
-                    explanation_json TEXT NOT NULL,
-                    numeric_value TEXT,
-                    PRIMARY KEY (item_id, category_id)
-                );
-                INSERT INTO assignments_v21
-                    SELECT item_id, category_id, assigned_at, sticky, origin, explanation_json, numeric_value
-                    FROM assignments;
-                DROP TABLE assignments;
-                ALTER TABLE assignments_v21 RENAME TO assignments;
-                CREATE INDEX idx_assignments_item ON assignments(item_id);
-                CREATE INDEX idx_assignments_category ON assignments(category_id);",
+            let source = serde_json::from_value::<AssignmentSource>(source.into())
+                .unwrap_or(AssignmentSource::Manual);
+            self.conn.execute(
+                "UPDATE assignments SET explanation_json = ?1 WHERE item_id = ?2 AND category_id = ?3",
+                params![
+                    serde_json::to_string(&AssignmentExplanation::Legacy { source })?,
+                    item_id,
+                    category_id
+                ],
             )?;
-
-            let entries: Vec<(String, String)> = store
-                .conn
-                .prepare("SELECT id, assignments_json FROM deletion_log")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (id, assignments_json) in entries {
-                let Ok(old) =
-                    serde_json::from_str::<BTreeMap<CategoryId, V20Assignment>>(&assignments_json)
-                else {
-                    continue;
-                };
-                let new: BTreeMap<CategoryId, Assignment> = old
-                    .into_iter()
-                    .map(|(category_id, old)| {
-                        let explanation = old
-                            .explanation
-                            .unwrap_or(AssignmentExplanation::Legacy { source: old.source });
-                        let assignment = Assignment {
-                            explanation,
-                            assigned_at: old.assigned_at,
-                            sticky: old.sticky,
-                            origin: old.origin,
-                            numeric_value: old.numeric_value,
-                        };
-                        (category_id, assignment)
-                    })
-                    .collect();
-                store.conn.execute(
-                    "UPDATE deletion_log SET assignments_json = ?1 WHERE id = ?2",
-                    params![serde_json::to_string(&new)?, id],
-                )?;
-            }
-
-            store
-                .conn
-                .pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            Ok(())
-        });
-        if upgraded.is_err() {
-            // The file is still v20; drop the backup so a retry can take a
-            // fresh one.
-            if let Some((backup, _)) = &snapshot {
-                let _ = std::fs::remove_file(backup);
-            }
         }
-        upgraded
+
+        self.conn.execute_batch(
+            "CREATE TABLE assignments_v21 (
+                item_id     TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+                assigned_at TEXT NOT NULL,
+                sticky      INTEGER NOT NULL DEFAULT 1,
+                origin      TEXT,
+                explanation_json TEXT NOT NULL,
+                numeric_value TEXT,
+                PRIMARY KEY (item_id, category_id)
+            );
+            INSERT INTO assignments_v21
+                SELECT item_id, category_id, assigned_at, sticky, origin, explanation_json, numeric_value
+                FROM assignments;
+            DROP TABLE assignments;
+            ALTER TABLE assignments_v21 RENAME TO assignments;
+            CREATE INDEX idx_assignments_item ON assignments(item_id);
+            CREATE INDEX idx_assignments_category ON assignments(category_id);",
+        )?;
+
+        let entries: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, assignments_json FROM deletion_log")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, assignments_json) in entries {
+            let Ok(old) =
+                serde_json::from_str::<BTreeMap<CategoryId, V20Assignment>>(&assignments_json)
+            else {
+                continue;
+            };
+            let new: BTreeMap<CategoryId, Assignment> = old
+                .into_iter()
+                .map(|(category_id, old)| {
+                    let explanation = old
+                        .explanation
+                        .unwrap_or(AssignmentExplanation::Legacy { source: old.source });
+                    let assignment = Assignment {
+                        explanation,
+                        assigned_at: old.assigned_at,
+                        sticky: old.sticky,
+                        origin: old.origin,
+                        numeric_value: old.numeric_value,
+                        date_value: None,
+                    };
+                    (category_id, assignment)
+                })
+                .collect();
+            self.conn.execute(
+                "UPDATE deletion_log SET assignments_json = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&new)?, id],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Every open adds the built-in categories and view that are missing. Another
+/// process opening the same new file may have added one since the check.
+fn unless_just_added(added: Result<()>) -> Result<()> {
+    match added {
+        Err(AgletError::DuplicateName { .. }) => Ok(()),
+        added => added,
     }
 }
 

@@ -75,6 +75,8 @@ pub mod origin {
     pub const MANUAL_DONE: &str = "manual:done";
     /// User entered a numeric value for a category.
     pub const MANUAL_NUMERIC: &str = "manual:numeric";
+    /// User entered a date for a category.
+    pub const MANUAL_DATE: &str = "manual:date";
     /// User created an item link.
     pub const MANUAL_LINK: &str = "manual:link";
     /// User explicitly edited the When datetime.
@@ -338,11 +340,36 @@ pub struct Assignment {
     /// canonical values. Carries detail `explanation` lacks, such as
     /// `manual:done`, `recurrence:carry`, and the category name an LLM chose.
     pub origin: Option<String>,
+    /// Only under a Numeric category.
     #[serde(default)]
     pub numeric_value: Option<Decimal>,
+    /// Always set under a Date category, and only there.
+    #[serde(default)]
+    pub date_value: Option<jiff::civil::DateTime>,
+}
+
+/// What a user enters for an item under a Numeric or Date category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryValue {
+    Number(Decimal),
+    Date(jiff::civil::DateTime),
+}
+
+impl std::fmt::Display for CategoryValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Number(number) => number.fmt(f),
+            Self::Date(date) => f.write_str(&crate::dates::format_human_datetime(*date)),
+        }
+    }
 }
 
 impl Assignment {
+    pub fn value(&self) -> Option<CategoryValue> {
+        let number = self.numeric_value.map(CategoryValue::Number);
+        number.or(self.date_value.map(CategoryValue::Date))
+    }
+
     pub fn source(&self) -> AssignmentSource {
         self.explanation.source()
     }
@@ -770,6 +797,8 @@ cycling_enum! {
         #[default]
         Tag => "Tag",
         Numeric => "Numeric",
+        /// An item under it has a date there. See `docs/plans/date-categories.md`.
+        Date => "Date",
     }
 }
 

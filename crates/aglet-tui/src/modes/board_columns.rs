@@ -491,15 +491,23 @@ impl App {
             self.open_when_column_editor(&meta);
             return;
         }
-        let (is_numeric, is_exclusive) = self
+        let (value_kind, is_exclusive) = self
             .category_by_id(meta.parent_id)
-            .map_or((false, false), |c| {
-                (c.value_kind == CategoryValueKind::Numeric, c.is_exclusive)
-            });
-        // Numeric column → open numeric value editor instead of category picker.
-        if is_numeric {
-            self.open_numeric_column_editor(&meta);
-            return;
+            .map_or_else(Default::default, |c| (c.value_kind, c.is_exclusive));
+        match value_kind {
+            CategoryValueKind::Numeric => {
+                self.open_numeric_column_editor(&meta);
+                return;
+            }
+            CategoryValueKind::Date => {
+                self.status = format!(
+                    "Set this date with: aglet edit {} --value \"{}=friday\"",
+                    &meta.item_id.to_string()[..8],
+                    meta.parent_name
+                );
+                return;
+            }
+            CategoryValueKind::Tag => {}
         }
 
         let selected_ids = self

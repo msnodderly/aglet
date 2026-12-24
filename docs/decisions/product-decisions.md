@@ -1293,3 +1293,23 @@ own title or filter would ever be shown.
 A sort is stored on the section it orders. An exclusive category sorts in the
 order of its children, which is how a priority is ranked; other categories hold
 several values per item and sort by name.
+
+---
+
+## 50. A date category means the item has that date
+
+**Date**: 2026-12-23
+
+A category of type `date` gives an item a second date, such as `Due`. An item is
+under it exactly when it has a date there. The other choice was to allow a date
+category without a date, so that the word "due" in a title could assign it. Then
+"has no Due" would have two meanings, and filters could not say "not answered".
+
+So only the user can assign one, by giving a date. Name matches, the LLM,
+conditions, actions, and inserting into a section all skip it. An action that
+targets one is refused when it is added.
+
+The date is in its own column, `assignments.date_value`, next to
+`numeric_value`. This makes the schema v22. Matt decided the rest: a repeat moves
+these dates by as many days as `When`, and the CLI sets them with the same
+`--value` that sets numbers. Plan: `docs/plans/date-categories.md`.

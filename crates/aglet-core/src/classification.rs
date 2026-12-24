@@ -1183,12 +1183,10 @@ impl<'a> ClassificationService<'a> {
                 value_kind: category.value_kind,
                 note: category.note,
             };
-            if descriptor.value_kind != CategoryValueKind::Numeric
-                && category.enable_implicit_string
-            {
+            if descriptor.value_kind == CategoryValueKind::Tag && category.enable_implicit_string {
                 literal_candidate_categories.push(descriptor.clone());
             }
-            if descriptor.value_kind != CategoryValueKind::Numeric
+            if descriptor.value_kind == CategoryValueKind::Tag
                 && category.enable_semantic_classification
                 && !item.assignments.contains_key(&descriptor.id)
             {
@@ -1814,6 +1812,7 @@ mod tests {
                     origin: Some("manual:test".to_string()),
                     explanation: crate::model::AssignmentExplanation::Manual { origin: None },
                     numeric_value: None,
+                    date_value: None,
                 },
             )
             .expect("assign category");

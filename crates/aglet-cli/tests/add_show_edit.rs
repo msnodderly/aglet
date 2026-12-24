@@ -602,3 +602,109 @@ fn entry_and_done_are_refused_as_columns() {
         assert!(run.stderr.contains("cannot be a column"), "{}", run.stderr);
     }
 }
+
+#[test]
+fn a_date_category_holds_a_date_next_to_when() {
+    let env = AgletEnv::new();
+    env.run(["category", "create", "Due", "--type", "date"])
+        .assert_success();
+    let added = env.run([
+        "add",
+        "Write the report 2027-01-04",
+        "--value",
+        "Due=2027-01-08 17:00",
+    ]);
+    added.assert_success();
+    let report = common::extract_created_id(&added.stdout);
+    let shown = env.run(["show", &report]).stdout;
+    assert!(shown.contains("2027-01-04"), "{shown}");
+    assert!(shown.contains("Due = 2027-01-08 17:00"), "{shown}");
+
+    let slides = create_item(&env, "Draw the slides");
+    env.run(["category", "set-value", &slides, "due", "Jan 6, 2027"])
+        .assert_success();
+    create_item(&env, "Tidy the desk");
+
+    env.run(["view", "create", "Deadlines"]).assert_success();
+    env.run(["view", "section", "add", "Deadlines", "All"])
+        .assert_success();
+    env.run(["view", "column", "add", "Deadlines", "0", "Due"])
+        .assert_success();
+    let view = env.run(["view", "show", "Deadlines", "--sort", "Due"]);
+    view.assert_success();
+    let at = |text: &str| view.stdout.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(at("Draw the slides") < at("Write the report"));
+    assert!(at("Write the report") < at("Tidy the desk"));
+    assert!(view.stdout.contains("2027-01-06"), "{}", view.stdout);
+
+    // Deleting and restoring keeps the date.
+    env.run(["delete", &slides]).assert_success();
+    let log = env.run(["deleted"]).stdout;
+    let log_id = log
+        .split_whitespace()
+        .find(|word| word.len() == 36 && *word != slides)
+        .expect("log id");
+    env.run(["restore", log_id]).assert_success();
+    let exported = env.run(["export"]).stdout;
+    assert!(
+        exported.contains("- Categories: Due = 2027-01-06\n"),
+        "{exported}"
+    );
+
+    env.run(["category", "unassign", &slides, "Due"])
+        .assert_success();
+    assert!(!env.run(["show", &slides]).stdout.contains("Due"));
+}
+
+#[test]
+fn a_date_category_refuses_what_is_not_one_date() {
+    let env = AgletEnv::new();
+    env.run(["category", "create", "Due", "--type", "date"])
+        .assert_success();
+    let item = create_item(&env, "Write the report");
+    for (args, expected) in [
+        (["edit", &item, "--value", "Due=every friday"], "repeats"),
+        (["edit", &item, "--value", "Due=soon"], "could not parse"),
+        (
+            ["edit", &item, "--category", "Due"],
+            "--value \"Due=<date>\"",
+        ),
+        (["category", "assign", &item, "Due"], "set-value"),
+        (["category", "create", "Late", "--parent=Due"], "leaves"),
+        (
+            ["category", "update", "Due", "--type=tag"],
+            "cannot convert",
+        ),
+    ] {
+        let run = env.run(args);
+        run.assert_failure();
+        assert!(run.stderr.contains(expected), "{args:?}: {}", run.stderr);
+    }
+    assert!(!env.run(["show", &item]).stdout.contains("Due"));
+}
+
+#[test]
+fn csv_import_fills_a_date_category() {
+    let env = AgletEnv::new();
+    env.run(["category", "create", "Due", "--type", "date"])
+        .assert_success();
+    let csv = env.db_path().with_extension("csv");
+    std::fs::write(&csv, "Title,Deadline\nPay rent,2027-02-01\nRest,\n").expect("write csv");
+    let path = csv.to_str().expect("utf-8 path");
+    env.run([
+        "import",
+        "csv",
+        path,
+        "--title-col",
+        "Title",
+        "--value-col",
+        "Deadline=Due",
+    ])
+    .assert_success();
+    let exported = env.run(["export"]).stdout;
+    assert_eq!(
+        exported.matches("Due = 2027-02-01").count(),
+        1,
+        "{exported}"
+    );
+}

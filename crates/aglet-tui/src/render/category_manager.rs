@@ -772,11 +772,12 @@ impl App {
                     let indent = if filtered_flat { 0 } else { row.depth };
                     let label = format!("{}{}", "  ".repeat(indent), row.name);
                     let mut label = with_note_marker(label, self.show_note_glyphs && row.has_note);
-                    let tag = row.value_kind != CategoryValueKind::Numeric;
+                    let tag = row.value_kind == CategoryValueKind::Tag;
                     let workflow = &self.workflow_config;
                     let badges = [
                         (row.is_reserved, "reserved"),
-                        (!tag, "numeric"),
+                        (row.value_kind == CategoryValueKind::Numeric, "numeric"),
+                        (row.value_kind == CategoryValueKind::Date, "date"),
                         (tag && row.is_exclusive, "exclusive"),
                         (
                             tag && workflow.ready_category_id == Some(row.id),

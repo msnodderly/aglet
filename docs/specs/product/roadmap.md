@@ -97,7 +97,7 @@ Exit criteria:
 Recurrence, suggestion review, classification modes, numeric values, and column
 totals have shipped. What is left:
 
-- Date values on categories (`docs/plans/date-categories.md`).
+- Date values on categories: TUI, conditions, and datebook (`docs/plans/date-categories.md`).
 
 ## 6. Evidence Anchors
 

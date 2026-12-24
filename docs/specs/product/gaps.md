@@ -15,8 +15,9 @@ All of those have shipped.
 
 ## Model
 
-- **Date values on categories.** A category holds a tag or a number. An item has
-  one date the user can set, `When`. Plan: `docs/plans/date-categories.md`.
+- **Date values on categories.** They have storage and CLI. The TUI cannot set
+  one, and conditions and datebooks cannot use one. Plan:
+  `docs/plans/date-categories.md`.
 - **Text values on categories.** `target.md` lists them; nothing has needed them.
 
 ## Dates

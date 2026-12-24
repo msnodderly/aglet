@@ -177,7 +177,7 @@ pub(crate) fn set_item_when(
 }
 
 /// Resolves `--category` names to `(id, name)` tag assignments, skipping
-/// repeats and rejecting Numeric categories.
+/// repeats and rejecting categories that need a value.
 pub(crate) fn resolve_tag_category_assignments(
     categories: &[Category],
     names: &[String],
@@ -188,9 +188,11 @@ pub(crate) fn resolve_tag_category_assignments(
         if assignments.iter().any(|(id, _)| *id == category.id) {
             continue;
         }
-        if category.value_kind == CategoryValueKind::Numeric {
+        if category.value_kind != CategoryValueKind::Tag {
+            let kind = category.value_kind.label();
+            let value = value_placeholder(category.value_kind);
             return Err(format!(
-                "category '{0}' is Numeric; use --value \"{0}=<number>\" instead",
+                "category '{0}' is {kind}; use --value \"{0}={value}\" instead",
                 category.name
             )
             .into());
@@ -200,45 +202,69 @@ pub(crate) fn resolve_tag_category_assignments(
     Ok(assignments)
 }
 
-/// Resolves `--value CATEGORY=NUMBER` specs to `(id, value)` pairs; a later
+/// How error messages name the value a category of `kind` takes.
+pub(crate) fn value_placeholder(kind: CategoryValueKind) -> &'static str {
+    match kind {
+        CategoryValueKind::Date => "<date>",
+        CategoryValueKind::Tag | CategoryValueKind::Numeric => "<number>",
+    }
+}
+
+/// Reads `input` as the number or date that `category` takes.
+pub(crate) fn parse_category_value(category: &Category, input: &str) -> CliResult<CategoryValue> {
+    match category.value_kind {
+        CategoryValueKind::Numeric => Ok(CategoryValue::Number(parse_decimal_value(input)?)),
+        CategoryValueKind::Date => {
+            let (date, rule) = parse_when_datetime_input(input)?;
+            if rule.is_some() {
+                return Err(format!(
+                    "'{input}' repeats, and only the When date can; give {} one date",
+                    category.name
+                )
+                .into());
+            }
+            Ok(CategoryValue::Date(date))
+        }
+        CategoryValueKind::Tag => Err(format!(
+            "category '{0}' is not Numeric or Date; assign it without a value",
+            category.name
+        )
+        .into()),
+    }
+}
+
+/// Resolves `--value CATEGORY=VALUE` specs to `(id, value)` pairs; a later
 /// spec for the same category replaces an earlier one.
 pub(crate) fn resolve_value_assignments(
     categories: &[Category],
     specs: &[String],
-) -> CliResult<Vec<(CategoryId, Decimal)>> {
-    let mut assignments: Vec<(CategoryId, Decimal)> = Vec::new();
+) -> CliResult<Vec<(CategoryId, CategoryValue)>> {
+    let mut assignments: Vec<(CategoryId, CategoryValue)> = Vec::new();
     for spec in specs {
         let (category_name, raw_value) = spec
             .split_once('=')
-            .ok_or_else(|| format!("invalid --value '{spec}': expected CATEGORY=NUMBER"))?;
+            .ok_or_else(|| format!("invalid --value '{spec}': expected CATEGORY=VALUE"))?;
         let category_name = category_name.trim();
         if category_name.is_empty() {
             return Err(
                 format!("invalid --value '{spec}': missing category name before '='").into(),
             );
         }
-        let value = parse_decimal_value(raw_value)?;
         let category = category_by_name(categories, category_name)?;
-        if category.value_kind != CategoryValueKind::Numeric {
-            return Err(format!(
-                "category '{0}' is not Numeric; use --category \"{0}\" instead",
-                category.name
-            )
-            .into());
-        }
+        let value = parse_category_value(category, raw_value)?;
         assignments.retain(|(id, _)| *id != category.id);
         assignments.push((category.id, value));
     }
     Ok(assignments)
 }
 
-/// Applies resolved tag and numeric assignments to an item. Assigning
+/// Applies resolved tag, number, and date assignments to an item. Assigning
 /// `Done` marks the item done instead.
 pub(crate) fn apply_assignments(
     aglet: &Aglet<'_>,
     item_id: ItemId,
     tags: Vec<(CategoryId, String)>,
-    values: Vec<(CategoryId, Decimal)>,
+    values: Vec<(CategoryId, CategoryValue)>,
 ) -> CliResult {
     for (category_id, category_name) in tags {
         if category_name.eq_ignore_ascii_case("Done") {
@@ -250,7 +276,7 @@ pub(crate) fn apply_assignments(
     }
     for (category_id, value) in values {
         let origin = Some("manual:cli.set-value".to_string());
-        aglet.assign_item_numeric_manual(item_id, category_id, value, origin)?;
+        aglet.assign_item_value_manual(item_id, category_id, value, origin)?;
     }
     Ok(())
 }

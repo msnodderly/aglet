@@ -106,6 +106,7 @@ ranges so upcoming work and deadlines line up.
 
 **See also**  
 [Views](#views), [Numeric categories](#numeric-categories),
+[Date categories](#date-categories),
 [Datebook views](#datebook-views)
 
 ### Quick Start
@@ -195,12 +196,13 @@ You display and change the hierarchy in the category manager.
       Low
 
 Types  
-Aglet has two value kinds of category:
+Aglet has three value kinds of category:
 
 | Kind    | Symbol      | Contents                                      |
 |---------|-------------|-----------------------------------------------|
 | Tag     |             | Boolean membership: the item is in it or not. |
 | Numeric | `[numeric]` | Carries a decimal value per item (Cost, Qty). |
+| Date    | `[date]`    | Carries a date per item (Due, Sent).          |
 
 In addition, categories can be marked Exclusive (only one child assignable
 per item) and can use automatic assignment (implicit string matching),
@@ -465,6 +467,45 @@ be formatted with decimals, a currency symbol, and thousands separators.
 [Format a numeric column](aglet-tui.md#format-a-numeric-column),
 [Columns](#columns),
 [Column summaries](aglet-tui.md#column-summaries)
+
+### Date Categories
+
+Purpose  
+A date category gives an item a date besides When: Due, Sent, Reply,
+Renewal. When stays the date that titles set and that repeats, datebooks,
+and date conditions use.
+
+How to make  
+    aglet category create Due --type date
+
+A date category has no subcategories.
+
+Set a date  
+    aglet add "Write the report next monday" --value "Due=next friday"
+    aglet edit <item> --value "Due=2027-01-29 17:00"
+    aglet category unassign <item> Due
+
+It takes the same phrases as When, apart from repeats. Setting a date assigns
+the category and unassigning clears the date, so
+`aglet list --exclude-category Reply` lists what has no reply. The
+word “due” in an item's text does not assign Due.
+
+Repeating items  
+When a repeating item is marked done, the next one gets each of these dates
+moved by as many days as When.
+
+Display  
+As a column in a view, it shows each item's date, and
+`--sort Due` puts the earliest first and items without one last.
+
+Note  
+In the TUI you can create a date category, see its dates, and sort by them.
+To set a date, use the command line.
+
+**See also**  
+[Numeric categories](#numeric-categories),
+[Columns](#columns),
+[CLI category commands](aglet-cli.md#cli-category-commands)
 
 ### Exclusive Categories
 

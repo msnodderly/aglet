@@ -25,9 +25,9 @@ use crate::matcher::Classifier;
 use crate::model::{
     is_reserved_category_name, origin as origin_const, Action, Assignment, AssignmentActionKind,
     AssignmentEvent, AssignmentEventKind, AssignmentExplanation, AssignmentSource, Category,
-    CategoryId, CategoryValueKind, Item, ItemId, ItemLink, ItemLinkKind, ItemLinksForItem,
-    RecurrenceRule, Section, View, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_ENTRY,
-    RESERVED_CATEGORY_NAME_WHEN,
+    CategoryId, CategoryValue, CategoryValueKind, Item, ItemId, ItemLink, ItemLinkKind,
+    ItemLinksForItem, RecurrenceRule, Section, View, RESERVED_CATEGORY_NAME_DONE,
+    RESERVED_CATEGORY_NAME_ENTRY, RESERVED_CATEGORY_NAME_WHEN,
 };
 use crate::store::Store;
 use crate::workflow::{
@@ -238,6 +238,7 @@ impl<'a> Aglet<'a> {
             ),
             explanation: AssignmentExplanation::Manual { origin },
             numeric_value: None,
+            date_value: None,
         });
         self.sync_when_assignment(item_id, when_date, when_assignment)?;
         self.reprocess_existing_item(item_id)
@@ -356,6 +357,17 @@ impl<'a> Aglet<'a> {
                 )));
             }
         }
+        if let Action::Assign { targets } = action {
+            for target in targets {
+                let target_category = self.store.get_category(*target)?;
+                if target_category.value_kind == CategoryValueKind::Date {
+                    return Err(invalid(format!(
+                        "category '{}' needs a date, so an action cannot assign it",
+                        target_category.name
+                    )));
+                }
+            }
+        }
         if matches!(action, Action::Delete) && !category.allow_delete_action {
             return Err(invalid(format!(
                 "category '{}' must have allow_delete_action enabled before a Delete action can be attached",
@@ -393,14 +405,14 @@ impl<'a> Aglet<'a> {
         category_id: CategoryId,
         origin: Option<String>,
         default_origin: &str,
-        numeric_value: Option<Decimal>,
+        value: Option<CategoryValue>,
         upgrade_existing: bool,
     ) -> AssignmentIntent {
         AssignmentIntent {
             category_id,
             origin: Some(origin.clone().unwrap_or_else(|| default_origin.to_string())),
             explanation: AssignmentExplanation::Manual { origin },
-            numeric_value,
+            value,
             upgrade_existing,
             clears_veto: true,
             override_exclusive: true,
@@ -425,6 +437,13 @@ impl<'a> Aglet<'a> {
         category_id: CategoryId,
         origin: Option<String>,
     ) -> Result<ProcessItemResult> {
+        let category = self.store.get_category(category_id)?;
+        if category.value_kind == CategoryValueKind::Date {
+            return Err(invalid(format!(
+                "category '{}' needs a date",
+                category.name
+            )));
+        }
         let intent = Self::manual_intent(category_id, origin, origin_const::MANUAL, None, true);
         self.assign_with_intent(item_id, intent, "assign.manual")
     }
@@ -494,21 +513,40 @@ impl<'a> Aglet<'a> {
         numeric_value: Decimal,
         origin: Option<String>,
     ) -> Result<ProcessItemResult> {
+        let value = CategoryValue::Number(numeric_value);
+        self.assign_item_value_manual(item_id, category_id, value, origin)
+    }
+
+    /// Set the item's number or date under a category of that type.
+    pub fn assign_item_value_manual(
+        &self,
+        item_id: ItemId,
+        category_id: CategoryId,
+        value: CategoryValue,
+        origin: Option<String>,
+    ) -> Result<ProcessItemResult> {
         let category = self.store.get_category(category_id)?;
-        if category.value_kind != CategoryValueKind::Numeric {
+        let (kind, default_origin, context) = match value {
+            CategoryValue::Number(_) => (
+                CategoryValueKind::Numeric,
+                origin_const::MANUAL_NUMERIC,
+                "assign.manual.numeric",
+            ),
+            CategoryValue::Date(_) => (
+                CategoryValueKind::Date,
+                origin_const::MANUAL_DATE,
+                "assign.manual.date",
+            ),
+        };
+        if category.value_kind != kind {
             return Err(invalid(format!(
-                "category '{}' is not Numeric",
-                category.name
+                "category '{}' is not {}",
+                category.name,
+                kind.label()
             )));
         }
-        let intent = Self::manual_intent(
-            category_id,
-            origin,
-            origin_const::MANUAL_NUMERIC,
-            Some(numeric_value),
-            true,
-        );
-        self.assign_with_intent(item_id, intent, "assign.manual.numeric")
+        let intent = Self::manual_intent(category_id, origin, default_origin, Some(value), true);
+        self.assign_with_intent(item_id, intent, context)
     }
 
     pub fn unassign_item_manual(
@@ -726,8 +764,9 @@ impl<'a> Aglet<'a> {
     /// Generate the next recurrence instance from a completed item.
     ///
     /// The successor gets the same text, note, recurrence rule, and sticky non-reserved
-    /// assignments. Its `when_date` is advanced per the rule. The completed and successor
-    /// items share the same `recurrence_series_id`.
+    /// assignments. Its `when_date` is advanced per the rule, and its dates under Date
+    /// categories move by as many days. The completed and successor items share the same
+    /// `recurrence_series_id`.
     fn generate_recurrence_successor(
         &self,
         completed: &Item,
@@ -737,6 +776,7 @@ impl<'a> Aglet<'a> {
         let now = Timestamp::now();
         let anchor = completed.when_date.unwrap_or(done_at);
         let next_when = rule.next_date(anchor);
+        let moved_by = next_when.date() - anchor.date();
 
         // Ensure series_id exists; create and backfill if needed
         let series_id = match completed.recurrence_series_id {
@@ -784,6 +824,9 @@ impl<'a> Aglet<'a> {
                 origin: Some(origin_const::RECURRENCE_CARRY.to_string()),
                 explanation: assignment.explanation.clone(),
                 numeric_value: assignment.numeric_value,
+                date_value: assignment
+                    .date_value
+                    .map(|date| date.saturating_add(moved_by)),
             };
             self.store.assign_item(successor.id, *cat_id, &carry)?;
         }
@@ -1678,7 +1721,7 @@ impl<'a> Aglet<'a> {
                     category_id,
                     origin,
                     explanation,
-                    numeric_value: None,
+                    value: None,
                     upgrade_existing: false,
                     clears_veto: user_choice,
                     override_exclusive: user_choice,
@@ -1741,6 +1784,7 @@ impl<'a> Aglet<'a> {
             origin,
             explanation,
             numeric_value: None,
+            date_value: None,
         };
         self.sync_when_assignment(item_id, Some(when_date), Some(assignment))?;
         Ok(true)
@@ -1928,6 +1972,7 @@ impl<'a> Aglet<'a> {
                     rationale: None,
                 },
                 numeric_value: None,
+                date_value: None,
             },
             _ => return Ok(()),
         };

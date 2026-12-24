@@ -441,6 +441,7 @@ fn test_restore_deleted_item_recreates_item_and_assignments() {
         origin: Some("manual:test".to_string()),
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     };
     store
         .assign_item(item.id, category_id, &assignment)
@@ -784,6 +785,7 @@ fn test_assign_and_get_assignments() {
         origin: Some("manual".to_string()),
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     };
     store.assign_item(item_id, cat_id, &assignment).unwrap();
 
@@ -810,6 +812,7 @@ fn test_assignment_explanation_round_trips_through_store() {
             matched_source: TextMatchSource::AlsoMatch,
         },
         numeric_value: None,
+        date_value: None,
     };
     store.assign_item(item.id, cat_id, &assignment).unwrap();
 
@@ -839,6 +842,7 @@ fn test_assign_and_get_numeric_assignment_value() {
         origin: Some("manual".to_string()),
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: Some(Decimal::new(24596, 2)),
+        date_value: None,
     };
     store.assign_item(item_id, cat.id, &assignment).unwrap();
 
@@ -865,6 +869,7 @@ fn test_assign_upsert_replaces() {
             source: AssignmentSource::AutoMatch,
         },
         numeric_value: None,
+        date_value: None,
     };
     store.assign_item(item_id, cat_id, &a1).unwrap();
 
@@ -875,6 +880,7 @@ fn test_assign_upsert_replaces() {
         origin: Some("manual".to_string()),
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     };
     store.assign_item(item_id, cat_id, &a2).unwrap();
 
@@ -898,6 +904,7 @@ fn test_unassign_item() {
         origin: None,
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     };
     store.assign_item(item_id, cat_id, &assignment).unwrap();
     assert_eq!(store.get_assignments_for_item(item_id).unwrap().len(), 1);
@@ -935,6 +942,7 @@ fn test_multiple_assignments() {
             origin: None,
             explanation: AssignmentExplanation::Legacy { source: src },
             numeric_value: None,
+            date_value: None,
         };
         store.assign_item(item_id, cat_id, &a).unwrap();
     }
@@ -1880,7 +1888,7 @@ fn spike_jiff_weekday_offset() {
     assert_eq!(Weekday::Sunday.to_monday_zero_offset(), 6);
 }
 
-// ── v20 to v21 upgrade ───────────────────────────────────────────────────
+// ── Upgrades from v20 and v21 ───────────────────────────────────────────────────
 
 const SCHEMA_V20_SQL: &str = include_str!("testdata/schema_v20.sql");
 
@@ -1945,7 +1953,7 @@ fn write_v20_fixture(path: &std::path::Path) -> (ItemId, [CategoryId; 3], Uuid) 
 }
 
 #[test]
-fn v20_file_upgrades_to_v21_with_backup() {
+fn v20_file_upgrades_with_backup() {
     let path = temp_db_path("v20-upgrade");
     let (item_id, [errands, home, bills], log_id) = write_v20_fixture(&path);
 
@@ -2022,11 +2030,11 @@ fn v20_upgrade_refuses_to_overwrite_an_existing_backup() {
 }
 
 #[test]
-fn files_older_than_v20_or_newer_than_v21_are_refused_untouched() {
+fn files_older_than_v20_or_newer_than_this_build_are_refused_untouched() {
     for (version, expected) in [
         (0, "aglet v0.1.0"),
         (19, "aglet v0.1.0"),
-        (22, "upgrade aglet"),
+        (SCHEMA_VERSION + 1, "upgrade aglet"),
     ] {
         let path = temp_db_path("refused-version");
         write_v20_fixture(&path);
@@ -2054,37 +2062,45 @@ fn files_older_than_v20_or_newer_than_v21_are_refused_untouched() {
 }
 
 #[test]
-fn v20_upgrade_aborts_when_another_connection_writes_after_the_backup() {
-    let path = temp_db_path("v20-backup-race");
+fn processes_opening_an_old_file_at_once_upgrade_it_once() {
+    let path = temp_db_path("upgrade-race");
     let (item_id, _, _) = write_v20_fixture(&path);
-    let store = Store {
-        conn: rusqlite::Connection::open(&path).unwrap(),
-    };
-    let snapshot = store.backup_v20().unwrap();
-    let (backup_path, _) = snapshot.clone().expect("file-backed store gets a backup");
+    // As every build leaves its files.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "journal_mode", "wal").unwrap();
+    drop(conn);
+    std::thread::scope(|scope| {
+        let opens: Vec<_> = (0..6)
+            .map(|_| scope.spawn(|| Store::open(&path).map(|store| store.get_item(item_id))))
+            .collect();
+        for open in opens {
+            open.join().unwrap().unwrap().unwrap();
+        }
+    });
+    let backup_path = format!("{}.v20-backup.ag", path.display());
+    let backup = rusqlite::Connection::open(&backup_path).unwrap();
+    assert_eq!(user_version(&backup), 20);
+    drop(backup);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&backup_path);
+}
 
-    // Another process, still on v20, commits after the snapshot was taken.
-    let other = rusqlite::Connection::open(&path).unwrap();
-    other
-        .execute(
-            "UPDATE items SET text = 'Pay rent today' WHERE id = ?1",
-            params![item_id.to_string()],
-        )
+#[test]
+fn a_failed_upgrade_leaves_the_file_and_no_backup() {
+    let path = temp_db_path("upgrade-fails");
+    write_v20_fixture(&path);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    // The v20 step creates a table of this name, so it fails part way.
+    conn.execute_batch("CREATE TABLE assignments_v21 (x TEXT)")
         .unwrap();
-    drop(other);
+    assert!(Store::open(&path).is_err());
+    assert_eq!(user_version(&conn), 20);
+    let backup_path = format!("{}.v20-backup.ag", path.display());
+    assert!(!std::path::Path::new(&backup_path).exists());
 
-    let err = store.upgrade_v20_to_v21(snapshot).unwrap_err();
-    assert!(err.to_string().contains("open it again to retry"), "{err}");
-    assert_eq!(user_version(&store.conn), 20);
-    assert!(
-        !std::path::Path::new(&backup_path).exists(),
-        "the stale backup is removed so a retry can take a fresh one"
-    );
-
-    drop(store);
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(user_version(&reopened.conn), SCHEMA_VERSION);
-    drop(reopened);
+    conn.execute_batch("DROP TABLE assignments_v21").unwrap();
+    drop(conn);
+    drop(Store::open(&path).unwrap());
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&backup_path);
 }
@@ -2092,7 +2108,7 @@ fn v20_upgrade_aborts_when_another_connection_writes_after_the_backup() {
 #[test]
 fn fresh_schema_creation_accepts_a_file_another_process_just_created() {
     let path = temp_db_path("fresh-race");
-    // The other process won the race and created the v21 schema.
+    // The other process won the race and created the schema.
     drop(Store::open(&path).unwrap());
     // This process saw an empty file before that and now creates the schema.
     let late = Store {
@@ -2127,6 +2143,7 @@ fn done_times_written_in_utc_become_local_once() {
             origin: None,
             explanation: AssignmentExplanation::Manual { origin: None },
             numeric_value: None,
+            date_value: None,
         };
         store.assign_item(item.id, done.id, &assignment).unwrap();
         item.id
@@ -2144,4 +2161,54 @@ fn done_times_written_in_utc_become_local_once() {
     store.make_done_dates_local(zone).unwrap();
     assert_eq!(store.get_item(utc).unwrap().done_date, expected);
     assert_eq!(store.get_item(local).unwrap().done_date, expected);
+}
+
+#[test]
+fn v21_file_upgrades_with_backup_and_keeps_its_values() {
+    let path = temp_db_path("v21-upgrade");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(include_str!("testdata/schema_v21.sql"))
+        .unwrap();
+    conn.pragma_update(None, "user_version", 21).unwrap();
+    let (item_id, cost, log_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let explanation = r#"{"Manual":{"origin":"manual:cli.set-value"}}"#;
+    let deleted = format!(
+        r#"{{"{cost}":{{"explanation":{explanation},"assigned_at":"2026-01-01T00:00:00Z","sticky":true,"origin":null,"numeric_value":"7"}}}}"#
+    );
+    conn.execute_batch(&format!(
+        r#"INSERT INTO items (id, text, created_at, modified_at, entry_date)
+           VALUES ('{item_id}', 'Pay rent', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01');
+           INSERT INTO categories (id, name, created_at, modified_at, value_kind)
+           VALUES ('{cost}', 'Cost', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'Numeric');
+           INSERT INTO assignments (item_id, category_id, assigned_at, explanation_json, numeric_value)
+           VALUES ('{item_id}', '{cost}', '2026-01-01T00:00:00Z', '{explanation}', '12.50');
+           INSERT INTO deletion_log (id, item_id, text, entry_date, assignments_json, deleted_at, deleted_by)
+           VALUES ('{log_id}', '{}', 'Old chore', '2026-01-01', '{deleted}', '2026-01-02T00:00:00Z', 'test');"#,
+        Uuid::new_v4()
+    ))
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(user_version(&store.conn), SCHEMA_VERSION);
+    let value = |item_id| {
+        store.get_assignments_for_item(item_id).unwrap()[&cost]
+            .numeric_value
+            .map(|value| value.to_string())
+    };
+    assert_eq!(value(item_id).as_deref(), Some("12.50"));
+    let restored = store.restore_deleted_item(log_id).unwrap();
+    assert_eq!(value(restored).as_deref(), Some("7"));
+
+    let backup_path = format!("{}.v21-backup.ag", path.display());
+    let backup = rusqlite::Connection::open(&backup_path).unwrap();
+    assert_eq!(user_version(&backup), 21);
+
+    drop(store);
+    drop(backup);
+    // A second open changes nothing and needs no backup.
+    drop(Store::open(&path).unwrap());
+    for file in [path.display().to_string(), backup_path] {
+        let _ = std::fs::remove_file(file);
+    }
 }

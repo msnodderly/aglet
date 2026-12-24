@@ -57,7 +57,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 
 | Agenda feature | Source | Aglet status | Workaround | Blocks | Size |
 |---|---|---|---|---|---|
-| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Not possible. `--type` takes `tag` or `numeric` | A tag parent with ISO dates as children | projplan, memos | Large: value kind, a date on the assignment, schema upgrade, column editor, sort, conditions, datebook source |
+| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Partly. `--type date` works from the CLI, and columns show and sort it. The TUI, conditions, and datebooks cannot use it yet | A tag parent with ISO dates as children | projplan, memos | Large: value kind, a date on the assignment, schema upgrade, column editor, sort, conditions, datebook source |
 | Datebook End category | ASM 4.4 | Not possible. An item sits on one date | None | projplan | Medium after date categories: change bucketing from a point to an overlap |
 | Sort sections alphabetically | ASM 7.4 | Not possible | Reorder the children with `J` / `K` in the category manager | Nothing | Small |
 | Sort the children of a category | LA 3.6 | Not possible | `J` / `K` one at a time | Nothing | Small |
@@ -99,7 +99,7 @@ Agenda starts a new file with an Initial View and Initial Section to rename. Agl
 | Step | Result |
 |---|---|
 | Section `Task`, category `People` | Works |
-| `Finish` as a date category | Not possible |
+| `Finish` as a date category | Works from the CLI; the TUI shows it but cannot set it yet |
 | Columns People, When, Finish | Works; Finish as a tag |
 | When and Finish 8 wide | Works: `W`, `8`, `Enter` |
 | Type people into the People column | Works. A new name creates the category |

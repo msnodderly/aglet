@@ -94,8 +94,10 @@ aglet add "Pick up parts"</code></pre>
   <dd><pre><code>cargo run --bin aglet -- --db getting-started.ag</code></pre></dd>
   <dt>Note</dt>
   <dd>Because the database is one file, you back it up or move it by copying that
-      file. A file from aglet v0.1.0 is upgraded the first time you open it,
-      after a copy is saved as <code>&lt;file&gt;.v20-backup.ag</code>.</dd>
+      file. A file from an older aglet is upgraded the first time you open it,
+      after a copy is saved next to it, such as
+      <code>&lt;file&gt;.v21-backup.ag</code>. The older aglet cannot open the
+      upgraded file, but it can open that copy.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#the-aglet-db-variable">The AGLET_DB variable</a>,
@@ -185,7 +187,7 @@ aglet export &gt; items.md</code></pre>
       <tbody>
         <tr><td><code>list</code></td><td>List categories as a tree</td></tr>
         <tr><td><code>show</code></td><td>Show details for a category</td></tr>
-        <tr><td><code>create</code></td><td>Create a category (<code>--parent</code>, <code>--exclusive</code>, <code>--type numeric</code>)</td></tr>
+        <tr><td><code>create</code></td><td>Create a category (<code>--parent</code>, <code>--exclusive</code>, <code>--type numeric</code>, <code>--type date</code>)</td></tr>
         <tr><td><code>delete</code></td><td>Delete a category by name</td></tr>
         <tr><td><code>rename</code></td><td>Rename a category</td></tr>
         <tr><td><code>reparent</code></td><td>Reparent (<code>--root</code> makes it top-level)</td></tr>
@@ -194,7 +196,7 @@ aglet export &gt; items.md</code></pre>
         <tr><td><code>unassign</code></td><td>Unassign an item from a category</td></tr>
         <tr><td><code>list-vetoes</code></td><td>List categories kept off an item after an unassign</td></tr>
         <tr><td><code>clear-veto</code></td><td>Let such a category match the item again</td></tr>
-        <tr><td><code>set-value</code></td><td>Set a numeric value assignment</td></tr>
+        <tr><td><code>set-value</code></td><td>Set an item's number or date under a category</td></tr>
         <tr><td><code>format</code></td><td>Configure numeric formatting</td></tr>
         <tr><td><code>add-condition</code></td><td>Add a profile condition</td></tr>
         <tr><td><code>add-date-condition</code></td><td>Add a date condition</td></tr>
@@ -210,7 +212,8 @@ aglet export &gt; items.md</code></pre>
 <pre><code>aglet category create "Priority" --exclusive
 aglet category create "High" --parent Priority
 aglet category assign &lt;ITEM&gt; High
-aglet category set-value &lt;ITEM&gt; Cost 450.00</code></pre>
+aglet category set-value &lt;ITEM&gt; Cost 450.00
+aglet category set-value &lt;ITEM&gt; Due "next friday"</code></pre>
 <p class="lead"><strong>Note</strong> Done, When, and Entry are reserved and cannot be created, renamed, or deleted.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-tui.htm#add-a-category">Add a category</a>,

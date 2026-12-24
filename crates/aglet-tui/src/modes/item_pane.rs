@@ -177,6 +177,7 @@ impl App {
                 origin: None,
                 explanation: AssignmentExplanation::Manual { origin: None },
                 numeric_value: None,
+                date_value: None,
             };
             draft.assignments.insert(category_id, assignment);
         }

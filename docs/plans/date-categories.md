@@ -90,6 +90,9 @@ Each one is usable without the next.
 4. **Datebook.** `--date-source Due` and the same choice in the view editor.
    Adding an item in a day sets that date, as it does for `When`.
 
+Phase 1 is built (2026-12-23, branch `date-categories`). Until phase 2, `Enter` in
+a date column shows the command that sets the date.
+
 Phase 1 also moves the dates of a repeating item (decision 1). Phase 2 also adds
 read-only `Entry` and `Done` columns, because a column can then show any date
 source. They are refused today.

@@ -64,7 +64,7 @@ categories. Use `--verbose` for the old multi-line human output and
 
 `aglet ready` prints the same compact rows, with `--verbose` for the long form.
 `aglet done <ID>...` marks items done, all or none. `aglet edit` takes
-`--category NAME` and `--value CATEGORY=NUMBER` to add categories, as `add` does.
+`--category NAME` and `--value CATEGORY=VALUE` to add categories, as `add` does.
 
 `aglet list` without `--view` uses `All Items` when present, then falls back to
 the first stored view. `aglet view show "All Items"` is the clearest way to
@@ -242,12 +242,16 @@ CLI and TUI text search both route through
 
 ## Store And Migration Notes
 
-The schema is one `SCHEMA_SQL` at version 21 in
+The schema is one `SCHEMA_SQL` at version 22 in
 `crates/aglet-core/src/store.rs`; there is no per-version migration chain.
-`Store::init()` creates fresh files, opens v21, and upgrades v20 files (aglet
-v0.1.0) once, writing `<file>.v20-backup.ag` first. Older or newer versions
-are refused untouched. See `docs/plans/schema-squash-v21.md`. A future schema
-change adds one upgrade step from the previous version, with a backup.
+`Store::init()` creates fresh files, opens v22, and upgrades v20 (aglet v0.1.0)
+and v21 (v0.2) files once, writing `<file>.v<version>-backup.ag` first. Older or
+newer versions are refused untouched. See `docs/plans/schema-squash-v21.md`. A
+future schema change adds one step to `Store::upgrade` and a frozen copy of the
+old schema in `testdata/` for its test.
+
+An item under a `Date` category always has `Assignment::date_value`. Only
+`assign_item_value_manual` can assign one; the engine skips every other path.
 
 Assignment provenance is `explanation_json`; there is no `source` column.
 `Assignment::source()` derives it. `AssignmentExplanation::Legacy` marks rows

@@ -8,8 +8,8 @@ use crate::error::{AgletError, Result};
 use crate::matcher::{Classifier, ImplicitMatch};
 use crate::model::{
     Action, Assignment, AssignmentActionKind, AssignmentEvent, AssignmentEventKind,
-    AssignmentExplanation, AssignmentSource, Category, CategoryId, CategoryValueKind, Condition,
-    ConditionMatchMode, Item, ItemId, Query,
+    AssignmentExplanation, AssignmentSource, Category, CategoryId, CategoryValue,
+    CategoryValueKind, Condition, ConditionMatchMode, Item, ItemId, Query,
 };
 use crate::store::Store;
 
@@ -126,7 +126,7 @@ pub struct AssignmentIntent {
     /// `None` derives the origin from the explanation.
     pub origin: Option<String>,
     pub explanation: AssignmentExplanation,
-    pub numeric_value: Option<Decimal>,
+    pub value: Option<CategoryValue>,
     /// Upsert semantics: re-assigning an existing category replaces its
     /// provenance (manual re-assign upgrades an auto-match to sticky Manual;
     /// numeric re-assign updates the value). `false` skips already-assigned
@@ -444,6 +444,14 @@ impl<'a> Run<'a> {
     ) -> Result<()> {
         for intent in intents {
             let category_id = intent.category_id;
+            let (numeric_value, date_value) = match intent.value {
+                Some(CategoryValue::Number(number)) => (Some(number), None),
+                Some(CategoryValue::Date(date)) => (None, Some(date)),
+                None => (None, None),
+            };
+            if self.is_date_category(category_id) && date_value.is_none() {
+                continue;
+            }
             if intent.clears_veto {
                 store.remove_assignment_veto(item_id, category_id)?;
                 self.vetoes.remove(&category_id);
@@ -472,7 +480,8 @@ impl<'a> Run<'a> {
                     .clone()
                     .or_else(|| intent.explanation.origin()),
                 explanation: intent.explanation.clone(),
-                numeric_value: intent.numeric_value,
+                numeric_value,
+                date_value,
             };
             if intent.upgrade_existing && self.original_assignments.contains_key(&category_id) {
                 // Provenance/value upgrade of an existing assignment, including
@@ -494,7 +503,16 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Write a rule- or action-made assignment unless the category is vetoed,
+    /// Only the user can give an item a date under a Date category, so no rule,
+    /// action, or section can assign one.
+    fn is_date_category(&self, category_id: CategoryId) -> bool {
+        self.categories_by_id
+            .get(&category_id)
+            .is_some_and(|category| category.value_kind == CategoryValueKind::Date)
+    }
+
+    /// Write a rule- or action-made assignment unless the category is a Date
+    /// category, vetoed,
     /// already decided this run, or blocked by an exclusive sibling. An
     /// assignment new to the store is an assignment event: it is recorded and
     /// its category's actions are queued. Returns whether that happened.
@@ -505,6 +523,7 @@ impl<'a> Run<'a> {
         pass: &mut PassResult,
     ) -> bool {
         if self.vetoes.contains(&category_id)
+            || self.is_date_category(category_id)
             || !self.can_assign(category_id)
             || self.has_blocking_exclusive_sibling(category_id)
         {
@@ -521,6 +540,7 @@ impl<'a> Run<'a> {
             origin: derived.explanation.origin(),
             explanation: derived.explanation,
             numeric_value: derived.numeric_value,
+            date_value: None,
         });
         self.assignments.insert(category_id, assignment);
         self.seen.insert(category_id);
@@ -814,6 +834,7 @@ impl<'a> Run<'a> {
                             origin: explanation.origin(),
                             explanation,
                             numeric_value: None,
+                            date_value: None,
                         }
                     });
                 self.assignments.insert(ancestor_id, assignment);
@@ -983,6 +1004,7 @@ mod tests {
             origin: Some("manual:test".to_string()),
             explanation: AssignmentExplanation::Manual { origin: None },
             numeric_value: None,
+            date_value: None,
         }
     }
 
@@ -1163,6 +1185,7 @@ mod tests {
                     origin: None,
                     explanation: AssignmentExplanation::Manual { origin: None },
                     numeric_value: Some(rust_decimal::Decimal::new(500, 0)),
+                    date_value: None,
                 },
             )
             .unwrap();
@@ -1193,6 +1216,7 @@ mod tests {
                     origin: None,
                     explanation: AssignmentExplanation::Manual { origin: None },
                     numeric_value: Some(rust_decimal::Decimal::new(5, 0)),
+                    date_value: None,
                 },
             )
             .unwrap();
@@ -1233,6 +1257,7 @@ mod tests {
                     origin: None,
                     explanation: AssignmentExplanation::Manual { origin: None },
                     numeric_value: Some(rust_decimal::Decimal::new(50, 0)),
+                    date_value: None,
                 },
             )
             .unwrap();
@@ -1253,6 +1278,7 @@ mod tests {
                     origin: None,
                     explanation: AssignmentExplanation::Manual { origin: None },
                     numeric_value: Some(rust_decimal::Decimal::new(5, 0)),
+                    date_value: None,
                 },
             )
             .unwrap();
@@ -1302,6 +1328,7 @@ mod tests {
                     origin: None,
                     explanation: AssignmentExplanation::Manual { origin: None },
                     numeric_value: Some(rust_decimal::Decimal::new(1, 0)),
+                    date_value: None,
                 },
             )
             .unwrap();

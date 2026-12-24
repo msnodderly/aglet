@@ -195,9 +195,11 @@ pub(crate) fn cmd_category(
                 );
                 return Ok(());
             }
-            if category.value_kind == CategoryValueKind::Numeric {
+            if category.value_kind != CategoryValueKind::Tag {
+                let kind = category.value_kind.label();
+                let value = value_placeholder(category.value_kind);
                 return Err(format!(
-                    "category '{0}' is Numeric; use `aglet category set-value <item-id> \"{0}\" <number>`",
+                    "category '{0}' is {kind}; use `aglet category set-value <item-id> \"{0}\" {value}`",
                     category.name
                 ).into());
             }
@@ -212,10 +214,10 @@ pub(crate) fn cmd_category(
             value,
         } => {
             let item_id = resolve_item_id(&item_id, store)?;
-            let category_id = lookup(&category_name)?;
-            let value = parse_decimal_value(&value)?;
+            let category = category_by_name(&categories, &category_name)?;
+            let value = parse_category_value(category, &value)?;
             let origin = Some("manual:cli.set-value".to_string());
-            let result = aglet.assign_item_numeric_manual(item_id, category_id, value, origin)?;
+            let result = aglet.assign_item_value_manual(item_id, category.id, value, origin)?;
             println!("set value for item {item_id} category {category_name} = {value}");
             print_process_result(&result);
         }

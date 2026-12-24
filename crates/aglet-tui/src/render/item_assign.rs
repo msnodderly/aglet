@@ -185,6 +185,7 @@ impl App {
     ) -> ListItem<'static> {
         let flags: Vec<&str> = [
             (row.value_kind == CategoryValueKind::Numeric, "numeric"),
+            (row.value_kind == CategoryValueKind::Date, "date"),
             (row.is_exclusive, "exclusive"),
         ]
         .into_iter()

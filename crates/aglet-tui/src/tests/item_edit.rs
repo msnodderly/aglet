@@ -1,6 +1,7 @@
 use super::*;
 use crate::harness::Harness;
 use aglet_core::classification::{CandidateAssignment, SuggestionStatus};
+use aglet_core::model::CategoryValue;
 
 const CLEAR_DATE: &str = "<Backspace> <Backspace> <Backspace> <Backspace> <Backspace> \
      <Backspace> <Backspace> <Backspace> <Backspace> <Backspace>";
@@ -239,4 +240,38 @@ fn done_acts_on_the_one_selected_item_not_the_one_under_the_cursor() {
     for item in items(&h) {
         assert_eq!(item.is_done, item.id == selected, "{}", item.text);
     }
+}
+
+#[test]
+fn undoing_a_delete_keeps_the_date_under_a_category() {
+    let store = Store::open_memory().expect("memory store");
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).expect("create Due");
+    let mut view = View::new("Board".to_string());
+    view.sections.push(Section {
+        title: "All".to_string(),
+        columns: vec![Column {
+            kind: ColumnKind::Standard,
+            heading: due.id,
+            width: Column::DEFAULT_WIDTH,
+            summary_fn: None,
+        }],
+        ..Section::default()
+    });
+    store.create_view(&view).expect("create view");
+    let item = Item::new("Write the report".to_string());
+    store.create_item(&item).expect("create item");
+    let friday = "2027-01-08T00:00".parse().expect("date");
+    Aglet::new(&store, &SubstringClassifier)
+        .assign_item_value_manual(item.id, due.id, CategoryValue::Date(friday), None)
+        .expect("set Due");
+
+    let mut h = Harness::with_store(store);
+    h.view("Board");
+    assert!(h.screen().contains("2027-01-08"), "{}", h.screen());
+    h.keys("x y");
+    assert!(!h.screen().contains("Write the report"), "{}", h.screen());
+    h.keys("<C-z>");
+    assert!(h.screen().contains("2027-01-08"), "{}", h.screen());
 }

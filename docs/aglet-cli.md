@@ -90,8 +90,10 @@ Examples
 
 Note  
 Because the database is one file, you back it up or move it by copying that
-file. A file from aglet v0.1.0 is upgraded the first time you open it,
-after a copy is saved as `<file>.v20-backup.ag`.
+file. A file from an older aglet is upgraded the first time you open it,
+after a copy is saved next to it, such as
+`<file>.v21-backup.ag`. The older aglet cannot open the
+upgraded file, but it can open that copy.
 
 **See also**  
 [The AGLET_DB variable](#the-aglet-db-variable),
@@ -187,7 +189,7 @@ after a copy is saved as `<file>.v20-backup.ag`.
 |----|----|
 | `list` | List categories as a tree |
 | `show` | Show details for a category |
-| `create` | Create a category (`--parent`, `--exclusive`, `--type numeric`) |
+| `create` | Create a category (`--parent`, `--exclusive`, `--type numeric`, `--type date`) |
 | `delete` | Delete a category by name |
 | `rename` | Rename a category |
 | `reparent` | Reparent (`--root` makes it top-level) |
@@ -196,7 +198,7 @@ after a copy is saved as `<file>.v20-backup.ag`.
 | `unassign` | Unassign an item from a category |
 | `list-vetoes` | List categories kept off an item after an unassign |
 | `clear-veto` | Let such a category match the item again |
-| `set-value` | Set a numeric value assignment |
+| `set-value` | Set an item's number or date under a category |
 | `format` | Configure numeric formatting |
 | `add-condition` | Add a profile condition |
 | `add-date-condition` | Add a date condition |
@@ -213,6 +215,7 @@ after a copy is saved as `<file>.v20-backup.ag`.
     aglet category create "High" --parent Priority
     aglet category assign <ITEM> High
     aglet category set-value <ITEM> Cost 450.00
+    aglet category set-value <ITEM> Due "next friday"
 
 **Note** Done, When, and Entry are reserved and cannot be created, renamed, or deleted.
 

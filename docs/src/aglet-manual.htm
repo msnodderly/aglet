@@ -109,6 +109,7 @@
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#views">Views</a>, <a href="#numeric-categories">Numeric categories</a>,
+  <a href="#date-categories">Date categories</a>,
   <a href="#datebook-views">Datebook views</a></p>
 
 <h3 id="quick-start">Quick Start</h3>
@@ -206,12 +207,13 @@ aglet --db work.ag list</code></pre>
   Low</code></pre>
   </dd>
   <dt>Types</dt>
-  <dd>Aglet has two value kinds of category:
+  <dd>Aglet has three value kinds of category:
     <table>
       <thead><tr><th>Kind</th><th>Symbol</th><th>Contents</th></tr></thead>
       <tbody>
         <tr><td>Tag</td><td></td><td>Boolean membership: the item is in it or not.</td></tr>
         <tr><td>Numeric</td><td><code>[numeric]</code></td><td>Carries a decimal value per item (Cost, Qty).</td></tr>
+        <tr><td>Date</td><td><code>[date]</code></td><td>Carries a date per item (Due, Sent).</td></tr>
       </tbody>
     </table>
     In addition, categories can be marked Exclusive (only one child assignable
@@ -478,6 +480,42 @@ Letters
   <a href="aglet-tui.htm#format-a-numeric-column">Format a numeric column</a>,
   <a href="#columns">Columns</a>,
   <a href="aglet-tui.htm#column-summaries">Column summaries</a></p>
+
+<h3 id="date-categories">Date Categories</h3>
+<dl>
+  <dt>Purpose</dt>
+  <dd>A date category gives an item a date besides When: Due, Sent, Reply,
+      Renewal. When stays the date that titles set and that repeats, datebooks,
+      and date conditions use.</dd>
+  <dt>How to make</dt>
+  <dd>
+    <pre><code>aglet category create Due --type date</code></pre>
+    A date category has no subcategories.
+  </dd>
+  <dt>Set a date</dt>
+  <dd>
+    <pre><code>aglet add "Write the report next monday" --value "Due=next friday"
+aglet edit &lt;item&gt; --value "Due=2027-01-29 17:00"
+aglet category unassign &lt;item&gt; Due</code></pre>
+    It takes the same phrases as When, apart from repeats. Setting a date assigns
+    the category and unassigning clears the date, so
+    <code>aglet list --exclude-category Reply</code> lists what has no reply. The
+    word &ldquo;due&rdquo; in an item's text does not assign Due.
+  </dd>
+  <dt>Repeating items</dt>
+  <dd>When a repeating item is marked done, the next one gets each of these dates
+      moved by as many days as When.</dd>
+  <dt>Display</dt>
+  <dd>As a column in a view, it shows each item's date, and
+      <code>--sort Due</code> puts the earliest first and items without one last.</dd>
+  <dt>Note</dt>
+  <dd>In the TUI you can create a date category, see its dates, and sort by them.
+      To set a date, use the command line.</dd>
+</dl>
+<p class="seealso"><strong>See also</strong> &nbsp;
+  <a href="#numeric-categories">Numeric categories</a>,
+  <a href="#columns">Columns</a>,
+  <a href="aglet-cli.htm#cli-category-commands">CLI category commands</a></p>
 
 <h3 id="exclusive-categories">Exclusive Categories</h3>
 <dl>
