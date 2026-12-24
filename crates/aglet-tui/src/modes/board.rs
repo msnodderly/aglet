@@ -152,6 +152,7 @@ impl App {
                 self.sort_current_slot_by_active_column(Some(SortDirection::Desc), aglet)?;
             }
             KeyCode::Char('F') => self.cycle_column_summary_fn(aglet)?,
+            KeyCode::Char('W') => self.open_column_width_input(),
             KeyCode::Char('b') => self.open_link_wizard(LinkWizardAction::BlockedBy),
             KeyCode::Char('B') => self.open_link_wizard(LinkWizardAction::Blocks),
             KeyCode::Char('e') => self.begin_pane_edit(PaneField::Title),
@@ -603,57 +604,64 @@ impl App {
         Ok(())
     }
 
+    /// Sorts the lane by the column under the cursor and saves that with its
+    /// section. Unmatched items have no section; their sort lasts until the
+    /// view changes.
     fn sort_current_slot_by_active_column(
         &mut self,
         preferred_direction: Option<SortDirection>,
         aglet: &Aglet<'_>,
     ) -> TuiResult<()> {
-        let Some(column) = self.current_slot_sort_column() else {
+        let (Some(field), Some(slot)) = (self.current_slot_sort_field(), self.current_slot())
+        else {
             self.status = "Cannot sort current lane by this column".to_string();
             return Ok(());
         };
-        let selected_item_id = self.selected_item_id();
-        if self.slot_sort_keys.len() != self.slots.len() {
-            self.slot_sort_keys = vec![Vec::new(); self.slots.len()];
-        }
-        let slot_index = self
-            .slot_index
-            .min(self.slot_sort_keys.len().saturating_sub(1));
-        let sort_keys = self
-            .slot_sort_keys
-            .get_mut(slot_index)
-            .ok_or("Sort state unavailable".to_string())?;
+        let section_index = slot.context.section_index();
+        let mut keys = self.slot_sort(slot).to_vec();
         let direction = preferred_direction.unwrap_or(SortDirection::Asc);
-        match sort_keys.iter().position(|key| key.column == column) {
+        match keys.iter().position(|key| key.field == field) {
             // Re-sorting the primary column: no direction flips asc to desc
             // and drops desc; an explicit direction drops when repeated.
             Some(0) => {
-                let current = sort_keys[0].direction;
+                let current = keys[0].direction;
                 let next = match preferred_direction {
                     Some(direction) => (direction != current).then_some(direction),
                     None => (current == SortDirection::Asc).then_some(SortDirection::Desc),
                 };
                 match next {
-                    Some(direction) => sort_keys[0].direction = direction,
+                    Some(direction) => keys[0].direction = direction,
                     None => {
-                        sort_keys.remove(0);
+                        keys.remove(0);
                     }
                 }
             }
-            Some(existing_index) => {
-                let mut key = sort_keys.remove(existing_index);
-                key.direction = direction;
-                sort_keys.insert(0, key);
+            existing => {
+                if let Some(index) = existing {
+                    keys.remove(index);
+                }
+                keys.insert(0, SortKey { field, direction });
             }
-            None => sort_keys.insert(0, SlotSortKey { column, direction }),
         }
 
-        self.refresh(aglet.store())?;
-        if let Some(item_id) = selected_item_id {
-            self.set_item_selection_by_id(item_id);
+        self.status = self.describe_sort(&keys);
+        let Some(section_index) = section_index else {
+            self.unmatched_sort = keys;
+            let selected_item_id = self.selected_item_id();
+            self.refresh(aglet.store())?;
+            if let Some(item_id) = selected_item_id {
+                self.set_item_selection_by_id(item_id);
+            }
+            self.status.push_str(" (not saved: no section)");
+            return Ok(());
+        };
+        let Some(mut view) = self.current_view().cloned() else {
+            return Ok(());
+        };
+        if let Some(section) = view.layout_section_mut(section_index) {
+            section.sort = keys;
         }
-        self.status = self.describe_current_slot_sort("Sorted current lane");
-        Ok(())
+        self.save_view_keeping_selection(aglet, &view)
     }
 
     /// The current view (cloned) with the section and section-column indices
@@ -665,7 +673,8 @@ impl App {
             return None;
         };
         let view = self.current_view()?.clone();
-        let section = view.sections.get(section_index)?;
+        let section = view.layout_section(section_index)?;
+        let section_index = view.layout_index(section_index);
         let Some(column_index) =
             Self::board_column_to_section_column_index(section, self.column_index)
         else {
@@ -693,6 +702,53 @@ impl App {
         self.refresh(aglet.store())?;
         self.status = format!("Column summary: {}", next.label());
         Ok(())
+    }
+
+    fn open_column_width_input(&mut self) {
+        let Some((view, section_index, column_index)) = self.current_section_column() else {
+            return;
+        };
+        let column = &view.sections[section_index].columns[column_index];
+        let label = self
+            .category_name(column.heading)
+            .unwrap_or("(deleted)")
+            .to_string();
+        let width = match column.width {
+            Column::DEFAULT_WIDTH => String::new(),
+            width => width.to_string(),
+        };
+        self.input_panel = Some(input_panel::InputPanel::new_numeric_value_input(
+            &width,
+            &format!("{label} column width. Empty: automatic"),
+        ));
+        self.name_input_context = Some(NameInputContext::ColumnWidth);
+        self.mode = Mode::InputPanel;
+        self.status = format!("Width of {label}: {MIN_COLUMN_WIDTH} or more, Enter saves");
+    }
+
+    /// Saves the width typed for the column under the cursor; false when it is
+    /// not a width.
+    pub(crate) fn save_column_width(&mut self, aglet: &Aglet<'_>, typed: &str) -> TuiResult<bool> {
+        let width = if typed.is_empty() {
+            Column::DEFAULT_WIDTH
+        } else {
+            match typed.parse::<u16>() {
+                Ok(width) if usize::from(width) >= MIN_COLUMN_WIDTH => width,
+                _ => return Ok(false),
+            }
+        };
+        let Some((mut view, section_index, column_index)) = self.current_section_column() else {
+            return Ok(true);
+        };
+        let column = &mut view.sections[section_index].columns[column_index];
+        column.width = width;
+        let label = self.category_name(column.heading).unwrap_or("(deleted)");
+        self.status = match width {
+            Column::DEFAULT_WIDTH => format!("Width of {label}: automatic ({width} or more)"),
+            _ => format!("Width of {label}: {width}"),
+        };
+        self.save_view_keeping_selection(aglet, &view)?;
+        Ok(true)
     }
 
     fn cycle_column_numeric_format(&mut self, aglet: &Aglet<'_>) -> TuiResult<()> {
@@ -740,7 +796,7 @@ impl App {
         let lane_override = self
             .current_slot()
             .and_then(|slot| slot.context.section_index())
-            .and_then(|index| view.sections.get_mut(index))
+            .and_then(|index| view.layout_section_mut(index))
             .and_then(|section| section.board_display_mode_override.as_mut());
         let (status_prefix, next_mode) = match lane_override {
             Some(mode) => {
@@ -836,21 +892,14 @@ impl App {
         Ok(())
     }
 
-    fn describe_current_slot_sort(&self, prefix: &str) -> String {
-        let Some(sort_keys) = self.slot_sort_keys.get(self.slot_index) else {
-            return prefix.to_string();
-        };
-        if sort_keys.is_empty() {
-            return format!("{prefix}: none");
-        }
-        let labels: Vec<String> = sort_keys
+    fn describe_sort(&self, keys: &[SortKey]) -> String {
+        let labels: Vec<String> = keys
             .iter()
             .map(|key| {
-                let column = match key.column {
-                    SlotSortColumn::ItemText => "Item".to_string(),
-                    SlotSortColumn::SectionColumn { heading, .. } => self
-                        .category_by_id(heading)
-                        .map_or_else(|| heading.to_string(), |c| c.name.clone()),
+                let column = match key.field {
+                    SortField::ItemText => "Item",
+                    SortField::WhenDate => "When",
+                    SortField::Category(id) => self.category_name(id).unwrap_or("(deleted)"),
                 };
                 let direction = match key.direction {
                     SortDirection::Asc => "asc",
@@ -859,7 +908,11 @@ impl App {
                 format!("{column} {direction}")
             })
             .collect();
-        format!("{prefix}: {}", labels.join(" then "))
+        if labels.is_empty() {
+            "Sorted current lane: none".to_string()
+        } else {
+            format!("Sorted current lane: {}", labels.join(" then "))
+        }
     }
 
     pub(crate) fn handle_normal_key_event(
@@ -1225,6 +1278,7 @@ mod tests {
             on_remove_unassign: HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
 
         let app = App {
@@ -1295,6 +1349,7 @@ mod tests {
             on_remove_unassign: HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
         app.views = vec![view];
         app.slots = vec![Slot {
@@ -1365,6 +1420,7 @@ mod tests {
             on_remove_unassign: HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
         app.views = vec![view];
         app.slots = vec![Slot {
@@ -1438,6 +1494,7 @@ mod tests {
             on_remove_unassign: HashSet::new(),
             show_children: true,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
         store.create_view(&view).expect("create view");
 

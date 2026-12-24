@@ -497,3 +497,41 @@ fn ready_prints_one_line_per_item_unless_verbose() {
     let verbose = env.run(["ready", "--verbose"]).stdout;
     assert!(verbose.contains(&id), "{verbose}");
 }
+
+#[test]
+fn a_datebook_takes_columns_a_total_and_a_saved_sort_but_no_sections() {
+    let env = AgletEnv::new();
+    let ok = |args: &[&str]| {
+        let run = env.run(args);
+        run.assert_success();
+        run.stdout
+    };
+    ok(&["category", "create", "Cost", "--type", "numeric"]);
+    ok(&["add", "Paper", "--when", "today", "--value", "Cost=20"]);
+    ok(&["add", "Ink", "--when", "today", "--value", "Cost=5"]);
+    ok(&["view", "create-datebook", "Budget"]);
+    ok(&[
+        "view",
+        "column",
+        "add",
+        "Budget",
+        "0",
+        "Cost",
+        "--summary",
+        "sum",
+    ]);
+    ok(&["view", "section", "update", "Budget", "0", "--sort", "Cost"]);
+
+    let shown = ok(&["view", "show", "Budget"]);
+    let (ink, paper) = (shown.find("Ink"), shown.find("Paper"));
+    assert!(ink.is_some() && ink < paper, "{shown}");
+    assert!(shown.contains("25"), "{shown}");
+
+    let refused = env.run(["view", "section", "add", "Budget", "Extra"]);
+    refused.assert_failure();
+    assert!(
+        refused.stderr.contains("is a datebook"),
+        "{}",
+        refused.stderr
+    );
+}

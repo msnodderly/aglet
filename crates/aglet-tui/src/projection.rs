@@ -89,9 +89,6 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
         app.section_filters = vec![None; slots.len()];
         app.search_buffer.clear();
     }
-    if app.slot_sort_keys.len() != slots.len() {
-        app.slot_sort_keys = vec![Vec::new(); slots.len()];
-    }
 
     let category_names_lower_ascii: HashMap<CategoryId, String> = app
         .categories
@@ -103,14 +100,7 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
     };
 
     for (slot_index, slot) in slots.iter_mut().enumerate() {
-        // Drop sort keys whose column left the section, then apply the rest.
-        let sort_keys: Vec<SlotSortKey> = app.slot_sort_keys[slot_index]
-            .iter()
-            .filter(|key| app.slot_sort_key_is_valid_for_slot(slot, key))
-            .cloned()
-            .collect();
-        app.sort_slot_items(slot, &sort_keys);
-        app.slot_sort_keys[slot_index] = sort_keys;
+        app.sort_slot_items(slot);
 
         let Some(needle) = &app.section_filters[slot_index] else {
             continue;

@@ -13,7 +13,7 @@ proposals).
 | `specs/product/` | Product specification (NLSpec), roadmap, gaps, tasks |
 | `specs/tui/` | TUI-specific specs |
 | `specs/proposals/` | Design proposals. `status: draft \| rejected \| deferred` (accepted ones move to `decisions/`) |
-| `reference/` | Durable reference docs (codebase walkthrough, comparisons) |
+| `reference/` | Durable reference docs (codebase walkthrough, comparisons, gaps against Lotus Agenda) |
 | `process/` | PM workflow, agent workflow |
 | `demos/` | Executable demos |
 | `agents/handoff/` | Session handoff logs (`YYYY-MM-DD-NNN-feature.md`) |

@@ -115,8 +115,8 @@ impl App {
         self.slot_index = slot_index.min(self.slots.len().saturating_sub(1));
     }
 
-    /// The current view (cloned) and the current slot's section index, or
-    /// the status explaining why there is none.
+    /// The current view (cloned) and the index of the section with the current
+    /// slot's columns, or the status explaining why there is none.
     fn current_section_target(
         &self,
         unmatched_status: &'static str,
@@ -126,11 +126,11 @@ impl App {
             | SlotContext::GeneratedSection { section_index, .. } => section_index,
             SlotContext::Unmatched => return Err(unmatched_status),
         };
-        let view = self.current_view().ok_or("No active view")?;
-        view.sections
-            .get(section_index)
+        let mut view = self.current_view().ok_or("No active view")?.clone();
+        view.layout_section_mut(section_index)
             .ok_or("Current section not found")?;
-        Ok((view.clone(), section_index))
+        let section_index = view.layout_index(section_index);
+        Ok((view, section_index))
     }
 
     /// `current_section_target`, setting the status when there is none.
@@ -186,20 +186,24 @@ impl App {
             .as_ref()
             .and_then(|state| {
                 self.current_view()
-                    .and_then(|v| v.sections.get(state.anchor.section_index))
+                    .and_then(|v| v.layout_section(state.anchor.section_index))
             })
             .map(|section| section.columns.iter().map(|c| c.heading).collect())
             .unwrap_or_default()
     }
 
-    /// Valid column headings not yet in the add-column picker's section.
+    /// Valid column headings not yet in the add-column picker's section. The
+    /// empty categories, most of them tags, come after the ones with something
+    /// to show.
     fn board_add_column_scope_ids(&self) -> Vec<CategoryId> {
         let existing = self.board_add_column_section_headings();
-        self.categories
+        let mut headings: Vec<&Category> = self
+            .categories
             .iter()
             .filter(|c| is_valid_column_heading(c) && !existing.contains(&c.id))
-            .map(|c| c.id)
-            .collect()
+            .collect();
+        headings.sort_by_key(|c| is_empty_tag(c));
+        headings.iter().map(|c| c.id).collect()
     }
 
     pub(crate) fn get_board_add_column_suggest_matches(&self) -> Vec<CategoryId> {
@@ -224,9 +228,9 @@ impl App {
         self.status = if len > 0 {
             "Add column: type to filter, ↑↓ select, Tab autocomplete, Enter insert"
         } else if typed_empty {
-            "Add column: type to filter categories with children (or When)"
+            "Add column: type to filter categories"
         } else {
-            "No valid column heading match. Enter explains why (leaf headings are invalid)."
+            "No category matches. Enter explains why."
         }
         .to_string();
     }
@@ -259,7 +263,7 @@ impl App {
     }
 
     /// Enter with no matching heading: explains why the typed name cannot
-    /// become a column. Headings must already have children.
+    /// become a column.
     fn explain_board_add_column_no_match(&mut self) {
         let typed = self
             .board_add_column_input_text()
@@ -279,27 +283,10 @@ impl App {
                 format!("Cannot create reserved category '{typed}'. Use a different name.")
             }
         } else if let Some(existing) = existing {
-            let name = &existing.name;
-            let parent = existing.parent.and_then(|pid| self.category_name(pid));
-            if self
-                .board_add_column_section_headings()
-                .contains(&existing.id)
-            {
-                format!("Column '{name}' already exists in this section.")
-            } else if is_valid_column_heading(existing) {
-                let parent = parent.unwrap_or("(top level)");
-                format!(
-                    "Category '{name}' already exists under '{parent}'; use Enter to insert it."
-                )
-            } else if let Some(parent) = parent {
-                format!(
-                    "Category '{name}' exists under '{parent}' and is not a valid column heading."
-                )
-            } else {
-                format!("Category '{name}' is not a valid column heading: needs subcategories or numeric type.")
-            }
+            // Every other category is a valid heading.
+            format!("Column '{}' already exists in this section.", existing.name)
         } else {
-            format!("Cannot create '{typed}' here: column headings must already have subcategories. Create the category and at least one child first.")
+            format!("No category named '{typed}'. Create it first: Esc, then c.")
         };
     }
 
@@ -314,7 +301,7 @@ impl App {
         let Some(mut view) = self.current_view().cloned() else {
             return Err("No active view".into());
         };
-        let Some(section) = view.sections.get_mut(anchor.section_index) else {
+        let Some(section) = view.layout_section_mut(anchor.section_index) else {
             return Err("Current section not found".into());
         };
         let existing = section
@@ -331,17 +318,15 @@ impl App {
             return Ok(());
         };
         if !is_valid_column_heading(heading) {
-            self.status = format!(
-                "Invalid column heading '{}': needs subcategories, numeric type, or be When",
-                heading.name
-            );
+            self.status = format!("'{}' is reserved and cannot be a column", heading.name);
             return Ok(());
         }
 
+        let is_empty = is_empty_tag(heading);
         let column = Column {
             kind: column_kind_for_heading(heading),
             heading: category_id,
-            width: 12,
+            width: Column::DEFAULT_WIDTH,
             summary_fn: None,
         };
         let insert_index = anchor.insert_index.min(section.columns.len());
@@ -361,7 +346,11 @@ impl App {
         self.restore_slot_index(anchor.slot_index);
         self.column_index = inserted_board_column_index.min(self.current_slot_column_count());
         let name = self.category_name(category_id).unwrap_or("(unknown)");
-        self.status = format!("Inserted column '{name}' to the right");
+        self.status = if is_empty {
+            format!("Inserted column '{name}'. Enter in a cell adds its first category")
+        } else {
+            format!("Inserted column '{name}' to the right")
+        };
         Ok(())
     }
 
@@ -461,7 +450,7 @@ impl App {
         };
         let section = &mut view.sections[section_index];
         let item_board_index = Self::section_item_column_index(section);
-        let removed_column = section.columns.remove(column);
+        let removed_column = section.remove_column(column);
         section.item_column_index = if column < item_board_index {
             item_board_index.saturating_sub(1)
         } else {

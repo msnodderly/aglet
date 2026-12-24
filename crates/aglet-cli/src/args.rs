@@ -852,6 +852,13 @@ pub(crate) enum ViewSectionCommand {
         /// Set whether this section should show children.
         #[arg(long = "show-children")]
         show_children: Option<bool>,
+        /// Save the section's sort: item, when, or a category name, with an
+        /// optional `:asc` or `:desc`. Repeat for more keys.
+        #[arg(long = "sort", value_name = "COLUMN[:asc|desc]")]
+        sort: Vec<String>,
+        /// Remove the saved sort.
+        #[arg(long = "clear-sort", conflicts_with = "sort")]
+        clear_sort: bool,
     },
 }
 

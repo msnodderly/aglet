@@ -102,8 +102,7 @@ pub(crate) fn item_categories(
 
 /// The columns a view section defines (empty when the section is missing).
 fn section_columns(view: &View, section_index: usize) -> &[Column] {
-    view.sections
-        .get(section_index)
+    view.layout_section(section_index)
         .map_or(&[], |section| section.columns.as_slice())
 }
 
@@ -303,6 +302,11 @@ pub(crate) fn print_items_for_view(
     let has_sections = !result.sections.is_empty();
     let alias_rows = view_category_alias_rows(view, category_names);
     let unmatched = result.unmatched.filter(|rows| !rows.is_empty());
+    // `--sort` wins over the sort saved with the section.
+    let section_sort = |section_index: usize| match view.layout_section(section_index) {
+        Some(section) if sort_keys.is_empty() => section.sort.as_slice(),
+        _ => sort_keys,
+    };
     let summaries = |section_index: usize, items: &[Item]| {
         section_summary_entries(view, section_index, items, categories, category_names)
     };
@@ -310,6 +314,7 @@ pub(crate) fn print_items_for_view(
     if output_format == OutputFormatArg::Json {
         let rows = |section_index: usize, items: &[Item]| {
             let section = Some((view, section_index));
+            let sort_keys = section_sort(section_index);
             json_rows(items, category_names, sort_keys, categories, section)
         };
         let mut sections = Vec::new();
@@ -363,10 +368,11 @@ pub(crate) fn print_items_for_view(
         }
     }
 
-    let print_table = |items: &[Item]| {
+    let print_table = |items: &[Item], sort_keys: &[SortKey]| {
         print_item_table(items, category_names, sort_keys, categories, table_style)
     };
     let print_section = |section_index: usize, items: &[Item]| {
+        let sort_keys = section_sort(section_index);
         // Configured columns render as real table columns with an inline
         // TOTAL row; the definitions line and the separate summary line are
         // redundant there.
@@ -381,7 +387,7 @@ pub(crate) fn print_items_for_view(
             print!("{table}");
             return;
         }
-        print_table(items);
+        print_table(items, sort_keys);
         if let Some(line) =
             section_summary_line(view, section_index, items, categories, category_names)
         {
@@ -407,7 +413,7 @@ pub(crate) fn print_items_for_view(
             };
             println!("\n## {heading}");
         }
-        print_table(&unmatched);
+        print_table(&unmatched, sort_keys);
     }
     Ok(())
 }
@@ -547,7 +553,7 @@ pub(crate) fn render_section_column_table(
     sort_keys: &[SortKey],
     categories: &[Category],
 ) -> Option<String> {
-    let section = view.sections.get(section_index)?;
+    let section = view.layout_section(section_index)?;
     let columns = &section.columns;
     if columns.is_empty() {
         return None;

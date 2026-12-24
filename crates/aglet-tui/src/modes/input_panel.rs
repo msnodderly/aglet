@@ -66,7 +66,7 @@ impl App {
                 OllamaBaseUrl | OllamaModel | OllamaTimeout | OpenRouterModel | OpenRouterTimeout
                 | OpenAiModel | OpenAiTimeout,
             ) => Mode::GlobalSettings,
-            Some(NumericValueEdit | WhenDateEdit) | None => Mode::Normal,
+            Some(NumericValueEdit | ColumnWidth | WhenDateEdit) | None => Mode::Normal,
         }
     }
 
@@ -246,6 +246,17 @@ impl App {
                     }
                     Err(err) => format!("Numeric save failed: {err}"),
                 };
+                self.finish_name_input(Mode::Normal, status);
+            }
+            Some(ColumnWidth) => {
+                // Keep the panel open so the user can fix the input.
+                if !self.save_column_width(aglet, &input_text)? {
+                    self.status = format!(
+                        "Invalid width: '{input_text}'. Type {MIN_COLUMN_WIDTH} or more, or nothing for automatic."
+                    );
+                    return Ok(());
+                }
+                let status = std::mem::take(&mut self.status);
                 self.finish_name_input(Mode::Normal, status);
             }
             Some(WhenDateEdit) => {

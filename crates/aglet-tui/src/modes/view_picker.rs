@@ -48,7 +48,7 @@ impl App {
                     self.set_active_view_index(index);
                     self.slot_index = 0;
                     self.item_index = 0;
-                    self.slot_sort_keys.clear();
+                    self.unmatched_sort.clear();
                     self.refresh(aglet.store())?;
                     self.reset_section_filters();
                     let view_name = self

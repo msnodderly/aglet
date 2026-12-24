@@ -45,6 +45,7 @@ fn section(title: &str) -> Section {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     }
 }
 

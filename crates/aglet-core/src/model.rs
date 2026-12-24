@@ -965,6 +965,8 @@ pub struct View {
     pub id: Uuid,
     pub name: String,
     pub criteria: Query,
+    /// The groups of a standard view. A datebook makes its groups from dates
+    /// and uses only the first section here; see [`View::layout_section`].
     pub sections: Vec<Section>,
     pub show_unmatched: bool,
     pub unmatched_label: String,
@@ -1139,6 +1141,42 @@ pub struct Section {
     pub show_children: bool,
     #[serde(default)]
     pub board_display_mode_override: Option<BoardDisplayMode>,
+    /// The order of the section's items: the first key that tells two apart
+    /// wins. Empty keeps the order the items were added in.
+    #[serde(default)]
+    pub sort: Vec<SortKey>,
+}
+
+impl Section {
+    /// Removes the column at `index`, and the sort by it.
+    pub fn remove_column(&mut self, index: usize) -> Column {
+        let column = self.columns.remove(index);
+        let field = column.sort_field();
+        self.sort.retain(|key| key.field != field);
+        column
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortField {
+    ItemText,
+    WhenDate,
+    /// A numeric category sorts by its value, and an exclusive one by the order
+    /// of its children. Any other category sorts by the names of the item's
+    /// assigned children, or by its own name when it has none.
+    Category(CategoryId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortKey {
+    pub field: SortField,
+    pub direction: SortDirection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1167,9 +1205,22 @@ pub struct Column {
     #[serde(default)]
     pub kind: ColumnKind,
     pub heading: CategoryId,
+    /// Characters. A column at [`Column::DEFAULT_WIDTH`] also shares the space
+    /// the item text does not need; any other width is used as it is.
     pub width: u16,
     #[serde(default)]
     pub summary_fn: Option<SummaryFn>,
+}
+
+impl Column {
+    pub const DEFAULT_WIDTH: u16 = 12;
+
+    pub fn sort_field(&self) -> SortField {
+        match self.kind {
+            ColumnKind::When => SortField::WhenDate,
+            ColumnKind::Standard => SortField::Category(self.heading),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1411,6 +1462,29 @@ impl Category {
 }
 
 impl View {
+    /// The section that gives group `index` its columns and sort. All the
+    /// intervals of a datebook share the first section.
+    pub fn layout_section(&self, index: usize) -> Option<&Section> {
+        self.sections.get(self.layout_index(index))
+    }
+
+    /// Where in `sections` the layout of group `index` is.
+    pub fn layout_index(&self, index: usize) -> usize {
+        match self.datebook_config {
+            Some(_) => 0,
+            None => index,
+        }
+    }
+
+    /// [`View::layout_section`] for a change; a datebook without one gets it.
+    pub fn layout_section_mut(&mut self, index: usize) -> Option<&mut Section> {
+        if self.datebook_config.is_some() && self.sections.is_empty() {
+            self.sections.push(Section::default());
+        }
+        let index = self.layout_index(index);
+        self.sections.get_mut(index)
+    }
+
     pub fn new(name: String) -> Self {
         Self {
             id: Uuid::new_v4(),

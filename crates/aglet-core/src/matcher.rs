@@ -103,32 +103,66 @@ fn tokenize_and_normalize(text: &str) -> Vec<String> {
     tokens
 }
 
+/// The stem a word is compared by: a plural ending goes first, then one of
+/// "ing", "er", and "ed", so that "Meetings" and "meeting" are the same.
 fn normalize_token(token: &str) -> String {
     let lower = token.to_ascii_lowercase();
     if lower.len() < 4 {
         return lower;
     }
-
     if let Some(stem) = lower
         .strip_suffix("ies")
         .or_else(|| lower.strip_suffix("ied"))
     {
         return format!("{stem}y");
     }
-    for suffix in ["ing", "ers", "er", "ed", "es", "s"] {
-        // A double s ("class") is not a plural.
-        if suffix == "s" && lower.ends_with("ss") {
-            continue;
-        }
-        if let Some(stem) = lower
-            .strip_suffix(suffix)
-            .filter(|stem| stem.chars().count() >= 3)
-        {
-            return stem.to_string();
-        }
+    let word = singular(&lower);
+    let stem = ["ing", "er", "ed"]
+        .iter()
+        .find_map(|suffix| word.strip_suffix(suffix).filter(|stem| stem.len() >= 3));
+    match stem {
+        Some(stem) => single_final_consonant(stem),
+        // "expense" is compared as "expens", which "expenses" gives.
+        None => word
+            .strip_suffix('e')
+            .filter(|stem| ends_in_hiss(stem) && stem.len() >= 3)
+            .unwrap_or(word),
     }
+    .to_string()
+}
 
-    lower
+/// `word` without a plural "s" or, after a hissing sound, "es".
+fn singular(word: &str) -> &str {
+    let long_enough = |stem: &&str| stem.len() >= 3;
+    if let Some(stem) = word
+        .strip_suffix("es")
+        .filter(|stem| ends_in_hiss(stem))
+        .filter(long_enough)
+    {
+        return stem;
+    }
+    // A double s ("class") is not a plural.
+    word.strip_suffix('s')
+        .filter(|stem| !stem.ends_with('s'))
+        .filter(long_enough)
+        .unwrap_or(word)
+}
+
+fn ends_in_hiss(stem: &str) -> bool {
+    ["s", "x", "z", "ch", "sh"]
+        .iter()
+        .any(|ending| stem.ends_with(ending))
+}
+
+/// "plann" (from "planning") as "plan"; "call" and "pass" keep both letters.
+fn single_final_consonant(stem: &str) -> &str {
+    let bytes = stem.as_bytes();
+    match bytes {
+        [.., a, b] if a == b && !b"aeioulsz".contains(b) && bytes.len() >= 4 => {
+            &stem[..stem.len() - 1]
+        }
+        _ => stem,
+    }
 }
 
 /// Extract unique hashtag tokens from text, normalized to lowercase and without `#`.
@@ -297,7 +331,7 @@ mod tests {
         assert_eq!(
             classifier.classify(
                 "meeting with the board tomorrow",
-                "Meetings",
+                "Committee",
                 true,
                 &["board meeting".to_string()],
             ),
@@ -338,6 +372,21 @@ mod tests {
         assert_eq!(normalize_token("parties"), "party");
         assert_eq!(normalize_token("dogs"), "dog");
         assert_eq!(normalize_token("class"), "class");
+        // Both forms of a word give one stem.
+        for (one, other) in [
+            ("meeting", "Meetings"),
+            ("expense", "Expenses"),
+            ("invoice", "Invoices"),
+            ("case", "cases"),
+            ("box", "boxes"),
+            ("class", "classes"),
+            ("note", "Notes"),
+            ("plan", "Planning"),
+            ("order", "orders"),
+        ] {
+            assert_eq!(normalize_token(one), normalize_token(other), "{one}");
+        }
+        assert_ne!(normalize_token("not"), normalize_token("Notes"));
     }
 
     #[test]

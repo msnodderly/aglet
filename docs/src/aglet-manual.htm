@@ -311,7 +311,9 @@ Letters
       <li>Numeric column — shows a numeric category's value per item, and can
           carry a per-section summary (Sum, Avg, Min, Max, Count).</li>
       <li>Date column — shows the When date.</li>
-      <li>Category value — shows which subcategory of the heading applies.</li>
+      <li>Category value — shows which subcategory of the heading applies. A
+          heading with no subcategories gets its first ones from the names you
+          type in its cells.</li>
     </ul>
   </dd>
   <dt>In the TUI</dt>
@@ -320,7 +322,8 @@ Letters
       <code>Enter</code> edits that value. <code>f</code> cycles a numeric
       column's display format; <code>F</code> cycles its summary function.
       <code>s</code> / <code>S</code> (or <code>&lt;</code> / <code>&gt;</code>)
-      sort the section by the column.</dd>
+      sort the section by the column, and <code>W</code> sets its width. The
+      sort is saved with the section.</dd>
   <dt>Example</dt>
   <dd>A finance section with a Cost column and a Sum footer:
     <pre><code>Renewals                        Cost
@@ -598,6 +601,8 @@ Letters
       <li>An interval — the size of each bucket: hourly, daily, weekly, or monthly.</li>
       <li>An anchor — where the window starts.</li>
     </ul>
+    Its columns, totals, and sort are the same in every interval: adding a column
+    in one adds it to all.
   </dd>
   <dt>Browse</dt>
   <dd>In the TUI, <code>{</code> and <code>}</code> step buckets, <code>(</code>

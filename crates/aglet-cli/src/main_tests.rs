@@ -1147,6 +1147,7 @@ fn cmd_view_clone_copies_source_configuration() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&source).expect("create source");
 
@@ -1327,6 +1328,7 @@ fn section_summary_entries_supports_all_summary_functions() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let categories = vec![cost.clone(), status];
@@ -1379,6 +1381,7 @@ fn render_section_column_table_renders_values_totals_and_aliases() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let mut first = Item::new("Insurance".to_string());
@@ -1444,6 +1447,7 @@ fn render_section_column_table_falls_back_when_no_columns() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     assert!(
         render_section_column_table(&view, 0, &[], &HashMap::new(), &[], &[]).is_none(),
@@ -1546,6 +1550,7 @@ fn section_summary_line_is_none_when_no_summary_columns_are_configured() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let items = vec![Item::new("A".to_string())];
@@ -1582,6 +1587,7 @@ fn cmd_view_set_summary_updates_column_summary_fn() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1620,6 +1626,7 @@ fn cmd_view_set_summary_errors_on_missing_column() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 

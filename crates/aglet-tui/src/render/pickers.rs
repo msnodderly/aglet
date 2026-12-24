@@ -366,10 +366,12 @@ impl App {
         let header = state.map_or_else(
             || "Insert a category column".to_string(),
             |state| {
-                let section = self
-                    .current_view()
-                    .and_then(|v| v.sections.get(state.anchor.section_index))
-                    .map_or("(missing)", |s| s.title.as_str());
+                let section = match self.current_view() {
+                    Some(view) if view.datebook_config.is_some() => "every interval",
+                    view => view
+                        .and_then(|v| v.sections.get(state.anchor.section_index))
+                        .map_or("(missing)", |s| s.title.as_str()),
+                };
                 format!(
                     "Section: {section}  Insert right of current column  Index: {}",
                     state.anchor.insert_index

@@ -309,30 +309,34 @@ pub(super) struct BoardColumnLayout {
 /// Returns true if the category is eligible to be used as a board/section column heading.
 ///
 /// Rules:
-/// - "Entry" is never valid (reserved for item text).
+/// - "Entry" and "Done" are never valid (reserved).
 /// - "When" is valid only if top-level.
-/// - Numeric categories are always valid (they are leaf column heads).
-/// - All other categories must be non-leaf (have children).
+/// - Every other category is valid. One with no children gets its first ones
+///   from the names typed in the column.
 pub(super) fn is_valid_column_heading(category: &Category) -> bool {
     column_heading_ineligibility_reason(category).is_none()
 }
 
 pub(super) fn column_heading_ineligibility_reason(category: &Category) -> Option<&'static str> {
-    if category.name.eq_ignore_ascii_case("Entry") {
-        return Some("reserved");
-    }
     if category.name.eq_ignore_ascii_case("When") {
         return category.parent.is_some().then_some("nested When");
     }
-    if category.value_kind == CategoryValueKind::Numeric {
-        return None;
-    }
-    category.children.is_empty().then_some("leaf tag")
+    is_reserved_category_name(&category.name).then_some("reserved")
 }
 
-/// Width a configured column asks for, at least 8.
+/// Whether a column for `category` would have nothing to show yet.
+pub(super) fn is_empty_tag(category: &Category) -> bool {
+    category.children.is_empty()
+        && category.value_kind == CategoryValueKind::Tag
+        && !category.name.eq_ignore_ascii_case("When")
+}
+
+/// The narrowest a board column gets.
+pub(super) const MIN_COLUMN_WIDTH: usize = 8;
+
+/// Width a configured column asks for, at least [`MIN_COLUMN_WIDTH`].
 pub(super) fn configured_column_width(column: &Column) -> usize {
-    (column.width as usize).max(8)
+    (column.width as usize).max(MIN_COLUMN_WIDTH)
 }
 
 /// Determine the ColumnKind for a given heading category.
@@ -381,13 +385,16 @@ pub(super) fn compute_board_layout(
 
     if item_width < BOARD_DYNAMIC_ITEM_MIN_WIDTH && !configured_widths.is_empty() {
         let deficit = BOARD_DYNAMIC_ITEM_MIN_WIDTH.saturating_sub(item_width);
-        let shrinkable: usize = configured_widths.iter().map(|w| w.saturating_sub(8)).sum();
+        let shrinkable: usize = configured_widths
+            .iter()
+            .map(|w| w.saturating_sub(MIN_COLUMN_WIDTH))
+            .sum();
         let mut remaining = deficit.min(shrinkable);
         for w in configured_widths.iter_mut().rev() {
             if remaining == 0 {
                 break;
             }
-            let take = w.saturating_sub(8).min(remaining);
+            let take = w.saturating_sub(MIN_COLUMN_WIDTH).min(remaining);
             *w -= take;
             remaining -= take;
         }
@@ -398,17 +405,24 @@ pub(super) fn compute_board_layout(
     item_width = item_width.max(if available > 0 { 1 } else { 0 });
 
     // Redistribute excess Item width to columns when Item is disproportionately wide.
-    // Cap Item at 50% of available space; distribute surplus evenly across columns.
-    if !configured_widths.is_empty() && available > 0 {
+    // Cap Item at 50% of available space; distribute surplus evenly across the
+    // columns with no width of their own.
+    let mut automatic: Vec<&mut usize> = configured_widths
+        .iter_mut()
+        .zip(view_columns)
+        .filter(|(_, column)| column.width == Column::DEFAULT_WIDTH)
+        .map(|(width, _)| width)
+        .collect();
+    if !automatic.is_empty() && available > 0 {
         let max_item = available / 2;
         if item_width > max_item {
             let surplus = item_width - max_item;
-            let per_col = surplus / configured_widths.len();
-            let mut leftover = surplus % configured_widths.len();
-            for w in configured_widths.iter_mut() {
-                *w += per_col;
+            let per_col = surplus / automatic.len();
+            let mut leftover = surplus % automatic.len();
+            for w in &mut automatic {
+                **w += per_col;
                 if leftover > 0 {
-                    *w += 1;
+                    **w += 1;
                     leftover -= 1;
                 }
             }
@@ -429,6 +443,7 @@ pub(super) fn compute_board_layout(
                 width,
                 kind: col.kind,
                 child_ids: match (col.kind, heading) {
+                    (ColumnKind::Standard, Some(c)) if c.children.is_empty() => vec![c.id],
                     (ColumnKind::Standard, Some(c)) => c.children.clone(),
                     _ => Vec::new(),
                 },
@@ -1122,9 +1137,9 @@ mod tests {
     }
 
     #[test]
-    fn is_valid_column_heading_rejects_childless_tag() {
-        let cat = make_category("Orphan");
-        assert!(!is_valid_column_heading(&cat));
+    fn is_valid_column_heading_accepts_an_empty_tag_but_not_done() {
+        assert!(is_valid_column_heading(&make_category("Contacts")));
+        assert!(!is_valid_column_heading(&make_category("Done")));
     }
 
     #[test]

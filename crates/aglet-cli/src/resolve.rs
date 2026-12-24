@@ -273,7 +273,7 @@ pub(crate) fn ensure_mutable_view(view: &View) -> CliResult {
 
 pub(crate) fn section_mut(view: &mut View, section_index: usize) -> CliResult<&mut Section> {
     let section_count = view.sections.len();
-    view.sections.get_mut(section_index).ok_or_else(|| {
+    view.layout_section_mut(section_index).ok_or_else(|| {
         format!("section index {section_index} out of range (view has {section_count} sections)")
             .into()
     })

@@ -166,6 +166,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             } => {
                 let categories = store.get_hierarchy()?;
                 let mut view = mutable_view_by_name(store, &name)?;
+                ensure_own_sections(&view)?;
                 view.sections.push(Section {
                     title: title.clone(),
                     criteria: query_from_category_names(
@@ -182,6 +183,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             }
             ViewSectionCommand::Remove { name, section } => {
                 let mut view = mutable_view_by_name(store, &name)?;
+                ensure_own_sections(&view)?;
                 section_mut(&mut view, section)?;
                 let removed = view.sections.remove(section);
                 store.update_view(&view)?;
@@ -196,6 +198,8 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 exclude,
                 clear_criteria,
                 show_children,
+                sort,
+                clear_sort,
             } => {
                 let categories = store.get_hierarchy()?;
                 let mut view = mutable_view_by_name(store, &name)?;
@@ -203,6 +207,9 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                     || !include.is_empty()
                     || !or_include.is_empty()
                     || !exclude.is_empty();
+                if has_criteria_flags || title.is_some() || show_children.is_some() {
+                    ensure_own_sections(&view)?;
+                }
                 let section_ref = section_mut(&mut view, section)?;
                 if let Some(title) = title {
                     section_ref.title = title;
@@ -212,6 +219,9 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                         query_from_category_names(&categories, &include, &or_include, &exclude)?;
                 }
                 section_ref.show_children = show_children.unwrap_or(section_ref.show_children);
+                if clear_sort || !sort.is_empty() {
+                    section_ref.sort = parse_sort_specs(&sort, &categories)?;
+                }
                 store.update_view(&view)?;
                 println!("updated section {section} in view {}", view.name);
             }
@@ -238,7 +248,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                     section_mut(&mut view, section)?.columns.push(Column {
                         kind: kind.map_or(default_kind, CliColumnKind::into_model),
                         heading,
-                        width: width.unwrap_or(12),
+                        width: width.unwrap_or(Column::DEFAULT_WIDTH),
                         summary_fn: summary.map(CliSummaryFn::into_model),
                     });
                     store.update_view(&view)?;
@@ -255,7 +265,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                     let mut view = mutable_view_by_name(store, &name)?;
                     let section_ref = section_mut(&mut view, section)?;
                     let column_index = find_column_index(section_ref, &category_names, &column)?;
-                    section_ref.columns.remove(column_index);
+                    section_ref.remove_column(column_index);
                     store.update_view(&view)?;
                     println!(
                         "removed column {column} from view {} section {section}",
@@ -404,6 +414,18 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
 fn ensure_not_ready_queue(name: &str) -> CliResult {
     if name.eq_ignore_ascii_case(READY_QUEUE_VIEW_NAME) {
         return Err(format!("cannot modify system view: {READY_QUEUE_VIEW_NAME}").into());
+    }
+    Ok(())
+}
+
+/// Rejects section changes to a datebook, whose sections come from dates.
+fn ensure_own_sections(view: &View) -> CliResult {
+    if view.datebook_config.is_some() {
+        return Err(format!(
+            "{} is a datebook: its sections are its intervals. Set their columns with `view column` and their sort with `view section update --sort`, both for section 0",
+            view.name
+        )
+        .into());
     }
     Ok(())
 }

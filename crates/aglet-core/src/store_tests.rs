@@ -1338,6 +1338,7 @@ fn test_create_and_get_view() {
         on_remove_unassign: HashSet::new(),
         show_children: true,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.show_unmatched = false;
     view.unmatched_label = "Other".to_string();
@@ -1437,6 +1438,7 @@ fn test_clone_view_copies_configuration_and_is_independent() {
         on_remove_unassign: HashSet::from([area]),
         show_children: true,
         board_display_mode_override: Some(BoardDisplayMode::SingleLine),
+        sort: Vec::new(),
     });
     store.create_view(&source).unwrap();
 
@@ -1518,6 +1520,7 @@ fn test_update_view() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.show_unmatched = false;
     view.unmatched_label = "Unsectioned".to_string();
@@ -1612,6 +1615,7 @@ fn test_view_board_display_mode_roundtrip_and_section_override() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: Some(BoardDisplayMode::SingleLine),
+        sort: Vec::new(),
     });
     store.create_view(&view).unwrap();
 

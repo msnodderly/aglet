@@ -326,8 +326,9 @@ aglet category remove-action &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
 <p class="group"><strong>Examples</strong></p>
 <pre><code>aglet view create "Work Queue" --include Work --exclude Done
 aglet view show "Work Queue"
-aglet view clone "All Items" "My Items"</code></pre>
-<p class="lead"><strong>Note</strong> <code>--include</code> criteria are AND-based; use sections or separate views for mutually exclusive siblings.</p>
+aglet view clone "All Items" "My Items"
+aglet view section update "Work Queue" 0 --sort Priority</code></pre>
+<p class="lead"><strong>Note</strong> <code>--include</code> criteria are AND-based; use sections or separate views for mutually exclusive siblings. A datebook makes its own sections, so <code>section add</code> refuses one; section 0 holds the columns and sort of all its intervals.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-tui.htm#create-a-view">Create a view</a>,
   <a href="aglet-tui.htm#add-a-section">Add a section</a>,
