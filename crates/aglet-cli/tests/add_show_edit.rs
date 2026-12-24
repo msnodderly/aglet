@@ -615,6 +615,67 @@ fn entry_and_done_columns_show_their_day() {
 }
 
 #[test]
+fn a_condition_reads_a_date_category() {
+    let env = AgletEnv::new();
+    for args in [
+        &["category", "create", "Due", "--type", "date"][..],
+        &["category", "create", "Late"],
+        &["category", "create", "Topic"],
+    ] {
+        env.run(args).assert_success();
+    }
+    // Dated before the condition exists, so adding it has to check old items.
+    let report = create_item(&env, "Write the report");
+    env.run(["edit", &report, "--value", "Due=2020-01-08"])
+        .assert_success();
+
+    let add_condition = |source: &str| {
+        let args = ["category", "add-date-condition", "Late"];
+        env.run([&args[..], &["--source", source, "--before", "today"]].concat())
+    };
+    let refused = add_condition("Topic");
+    assert!(
+        refused.stderr.contains("has no dates"),
+        "{}",
+        refused.stderr
+    );
+    let added = add_condition("due");
+    added.assert_success();
+    assert!(
+        added.stdout.contains("Due before today"),
+        "{}",
+        added.stdout
+    );
+
+    let late = || {
+        let list = env.run(["list", "--category", "Late"]);
+        list.stdout.contains("Write the report")
+    };
+    assert!(late());
+    env.run(["edit", &report, "--value", "Due=2999-01-08"])
+        .assert_success();
+    assert!(!late());
+    env.run(["edit", &report, "--value", "Due=2020-01-08"])
+        .assert_success();
+    assert!(late());
+    env.run(["category", "unassign", &report, "Due"])
+        .assert_success();
+    assert!(!late());
+
+    // The condition follows a rename, and protects its category.
+    env.run(["category", "rename", "Due", "Deadline"])
+        .assert_success();
+    let shown = env.run(["category", "show", "Late"]).stdout;
+    assert!(shown.contains("Deadline before today"), "{shown}");
+    let refused = env.run(["category", "delete", "Deadline"]);
+    assert!(
+        refused.stderr.contains("a condition on Late"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
 fn a_date_category_holds_a_date_next_to_when() {
     let env = AgletEnv::new();
     env.run(["category", "create", "Due", "--type", "date"])

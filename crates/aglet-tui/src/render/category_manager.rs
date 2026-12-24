@@ -156,7 +156,10 @@ fn condition_summary(condition: &Condition, names: &HashMap<CategoryId, String>)
         )),
         Condition::Date { source, matcher } => Some(format!(
             "[Date] {}",
-            aglet_core::date_rules::render_date_condition(*source, matcher)
+            aglet_core::date_rules::render_date_condition(
+                &source.name(&|id| name_or_deleted(names, id)),
+                matcher
+            )
         )),
         _ => None,
     }
@@ -175,7 +178,11 @@ struct DateEditorRow {
 }
 
 /// Field rows of the date editor for a box `text_width` cells wide.
-fn date_editor_rows(draft: &DateConditionDraft, text_width: usize) -> Vec<DateEditorRow> {
+fn date_editor_rows(
+    draft: &DateConditionDraft,
+    source: String,
+    text_width: usize,
+) -> Vec<DateEditorRow> {
     let row = |field, label: &str, value: String, cursor: Option<usize>| {
         let focused = draft.field_focus == field;
         DateEditorRow {
@@ -201,11 +208,7 @@ fn date_editor_rows(draft: &DateConditionDraft, text_width: usize) -> Vec<DateEd
         row
     };
     let mut rows = vec![
-        fixed(
-            DateConditionField::Source,
-            "Source:   ",
-            render_date_source(draft.source).to_string(),
-        ),
+        fixed(DateConditionField::Source, "Source:   ", source),
         fixed(
             DateConditionField::Match,
             "Match:    ",
@@ -306,7 +309,8 @@ impl App {
         if fields.width < 3 || fields.height < 3 {
             return None;
         }
-        let rows = date_editor_rows(&edit.draft_date, usize::from(fields.width - 2));
+        let source = self.date_source_name(edit.draft_date.source);
+        let rows = date_editor_rows(&edit.draft_date, source, usize::from(fields.width - 2));
         let (line_offset, row) = rows
             .iter()
             .enumerate()
@@ -454,7 +458,8 @@ impl App {
         let Some(edit) = self.category_manager_condition_edit() else {
             return;
         };
-        let feedback = date_condition_draft_feedback(&edit.draft_date, category_name);
+        let source = self.date_source_name(edit.draft_date.source);
+        let feedback = date_condition_draft_feedback(&edit.draft_date, &source, category_name);
         let [header_area, fields_area, hint_area] = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(10),
@@ -481,7 +486,7 @@ impl App {
 
         let focused_label = fg(Color::Yellow).add_modifier(Modifier::BOLD);
         let text_width = usize::from(fields_area.width.saturating_sub(2));
-        let mut lines: Vec<Line<'_>> = date_editor_rows(&edit.draft_date, text_width)
+        let mut lines: Vec<Line<'_>> = date_editor_rows(&edit.draft_date, source, text_width)
             .into_iter()
             .map(|row| {
                 let style = if row.focused {

@@ -328,6 +328,41 @@ fn the_item_view_sets_a_date_by_category_name() {
 }
 
 #[test]
+fn a_condition_on_a_date_category_follows_the_date() {
+    let (mut h, id) = date_board(&["Due"]);
+    let late = Category::new("Late".to_string());
+    h.store.create_category(&late).expect("create Late");
+    h.app.refresh(&h.store).expect("refresh");
+
+    // Conditions, add a date condition, then Source: When, Entry, Done, Due.
+    h.keys("c / ").type_text("Late").keys("<Enter>");
+    h.keys("<Tab> <Tab> <Enter> d l l l");
+    assert!(
+        h.screen().contains("Due before today -> Late"),
+        "{}",
+        h.screen()
+    );
+    h.keys("<Enter>");
+    assert!(
+        h.screen().contains("[Date] Due before today"),
+        "{}",
+        h.screen()
+    );
+    h.keys("<Esc> <Esc> <Esc> <Esc>");
+
+    let is_late = |h: &Harness| {
+        let item = h.store.get_item(id).expect("load item");
+        item.assignments.contains_key(&late.id)
+    };
+    h.keys("<Right> <Enter>")
+        .type_text("2020-01-08")
+        .keys("<Enter>");
+    assert!(is_late(&h), "{}", h.screen());
+    h.keys("<C-z>");
+    assert!(!is_late(&h));
+}
+
+#[test]
 fn entry_and_done_columns_show_their_day_and_cannot_be_edited() {
     let (mut h, id) = date_board(&["Entry", "Done"]);
     let today = jiff::Zoned::now().date().to_string();

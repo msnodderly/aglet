@@ -368,8 +368,8 @@ pub(crate) fn cmd_category(
                 (DateCompareOp::AtOrAfter, at_or_after),
             ];
             let matcher = build_date_matcher(compares, from, through)?;
-            let source = source.into_model();
-            let rendered = render_date_condition(source, &matcher);
+            let source = date_source_by_name(&categories, &source)?;
+            let rendered = render_date_condition(&source.name(&name_of), &matcher);
             category
                 .conditions
                 .push(Condition::Date { source, matcher });

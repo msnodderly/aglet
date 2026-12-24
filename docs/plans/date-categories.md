@@ -90,8 +90,9 @@ Each one is usable without the next.
 4. **Datebook.** `--date-source Due` and the same choice in the view editor.
    Adding an item in a day sets that date, as it does for `When`.
 
-Phase 1 is built (2026-12-23, branch `date-categories`), and phase 2 (2026-12-24,
-branch `date-categories-tui`).
+Phase 1 is built (2026-12-23, branch `date-categories`), phase 2 (2026-12-24,
+branch `date-categories-tui`), and phase 3 (2026-12-24, branch
+`date-categories-conditions`).
 
 Phase 1 also moves the dates of a repeating item (decision 1). Phase 2 also adds
 read-only `Entry` and `Done` columns, because a column can then show any date
@@ -123,3 +124,8 @@ Matt, 2026-12-23:
    moved by the same number of days as `When`.
 2. The CLI sets a date with `--value Due=friday`. There is no separate flag.
 3. Read-only `Entry` and `Done` columns are part of phase 2.
+
+Matt, 2026-12-24:
+
+4. A date category cannot be deleted while a condition or datebook reads it. The
+   error names them.

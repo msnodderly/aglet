@@ -1,8 +1,8 @@
 use crate::modes::classification::cycle_value;
 use crate::*;
 use aglet_core::date_rules::{
-    parse_date_value_expr, render_compare_op, render_date_source, render_date_value_expr,
-    resolve_date_value_expr, EvaluationContext,
+    parse_date_value_expr, render_compare_op, render_date_value_expr, resolve_date_value_expr,
+    EvaluationContext,
 };
 use aglet_core::model::{AssignmentSource, ConditionMatchMode, DateMatcher, DateValueExpr};
 use jiff::civil::{DateTime, Time};
@@ -274,10 +274,10 @@ fn resolve_range_bound(expr: &DateValueExpr, ctx: &EvaluationContext, end: bool)
 
 pub(crate) fn date_condition_draft_feedback(
     draft: &DateConditionDraft,
+    source: &str,
     category_name: &str,
 ) -> DateConditionDraftFeedback {
     use DateDraftMessageSeverity::{Error, Info, Warning};
-    let source = render_date_source(draft.source);
     let time = draft_uses_time_value(draft.kind);
     // Each input yields its parsed expression or error, plus preview text.
     let parse = |input: &text_buffer::TextBuffer| match parse_draft_value(time, input.text()) {
@@ -405,6 +405,14 @@ impl App {
     pub(crate) fn selected_category(&self) -> Option<&Category> {
         let id = self.selected_category_id()?;
         self.categories.iter().find(|category| category.id == id)
+    }
+
+    /// `When`, `Entry`, `Done`, or the name of a Date category.
+    pub(crate) fn date_source_name(&self, source: DateSource) -> String {
+        source.name(&|id| {
+            let category = self.categories.iter().find(|category| category.id == id);
+            category.map_or_else(|| "(deleted)".to_string(), |category| category.name.clone())
+        })
     }
 
     /// Reloads app state from the store and re-selects `category_id`.
@@ -1806,7 +1814,8 @@ impl App {
             .selected_category_row()
             .map(|r| r.name.clone())
             .unwrap_or_default();
-        let feedback = date_condition_draft_feedback(&draft, &category_name);
+        let source = self.date_source_name(draft.source);
+        let feedback = date_condition_draft_feedback(&draft, &source, &category_name);
         if let Some(error) = feedback
             .messages
             .iter()
@@ -1974,6 +1983,7 @@ impl App {
             }
             _ => {}
         }
+        let sources = DateSource::available(&self.categories);
         let Some(edit) = self.category_manager_condition_edit_mut() else {
             self.condition_date_status();
             return Ok(());
@@ -2001,7 +2011,6 @@ impl App {
         } else if let Some(forward) = value_step {
             match draft.field_focus {
                 DateConditionField::Source => {
-                    let sources = [DateSource::When, DateSource::Entry, DateSource::Done];
                     draft.source = cycle_value(&sources, draft.source, forward);
                 }
                 DateConditionField::Match => cycle_date_match_mode(draft, forward),

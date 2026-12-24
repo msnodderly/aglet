@@ -8583,7 +8583,7 @@ fn category_manager_date_condition_this_afternoon_saves_and_renders_as_shortcut(
                 }
             );
             assert_eq!(
-                render_date_condition(*source, matcher),
+                render_date_condition("When", matcher),
                 "When this afternoon"
             );
         }

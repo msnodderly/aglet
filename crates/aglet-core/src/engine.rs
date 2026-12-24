@@ -655,6 +655,7 @@ impl<'a> Run<'a> {
             Condition::Profile { criteria } => profile_matches(criteria, &self.assignments),
             Condition::Date { source, matcher } => item_matches_date_condition(
                 self.item,
+                &self.assignments,
                 *source,
                 matcher,
                 &self.options.evaluation_context,

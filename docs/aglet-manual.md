@@ -473,8 +473,8 @@ be formatted with decimals, a currency symbol, and thousands separators.
 
 Purpose  
 A date category gives an item a date besides When: Due, Sent, Reply,
-Renewal. When stays the date that titles set and that repeats, datebooks,
-and date conditions use.
+Renewal. When stays the date that titles set and that repeats and
+datebooks use.
 
 How to make  
     aglet category create Due --type date
@@ -493,6 +493,14 @@ word “due” in an item's text does not assign Due.
 
 In the TUI, press `Enter` on a date column cell, or press
 `a` on the item and type `due next friday`.
+
+Use in a condition  
+    aglet category add-date-condition Late --source Due --before today
+
+Late then holds the items whose Due date has passed. In the category
+manager, Due is one of the choices for Source. See
+[Date conditions](aglet-cli.md#date-conditions). Due cannot be
+deleted while a condition reads it.
 
 Repeating items  
 When a repeating item is marked done, the next one gets each of these dates

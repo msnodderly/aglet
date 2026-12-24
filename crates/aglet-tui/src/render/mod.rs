@@ -3,7 +3,6 @@ use crate::modes::category::{
     draft_uses_range_fields, draft_uses_value_field, draft_value_label, DateDraftMessageSeverity,
 };
 use crate::*;
-use aglet_core::date_rules::render_date_source;
 use aglet_core::model::ConditionMatchMode;
 use kit::*;
 

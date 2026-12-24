@@ -252,17 +252,27 @@ aglet category remove-condition &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
 <h3 id="date-conditions">Date Conditions</h3>
 <dl>
   <dt>Purpose</dt>
-  <dd>Assign a category based on an item's date — for example, to bucket items by
-      when they are due.</dd>
+  <dd>Assign a category based on an item's date — for example, Late when its Due
+      date has passed.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet category add-date-condition Urgent --source when --on today
+  <dd><pre><code>aglet category add-date-condition Late --source Due --before today
+aglet category add-date-condition Urgent --source when --on today
 aglet category add-date-condition January --source when --from 2027-01-01 --through 2027-01-31</code></pre></dd>
   <dt>How it works</dt>
-  <dd>A date condition tests an item's When, Entry, or Done date
-      (<code>--source</code>) against a day or a range. When it matches, the
-      category is derived. Such a category can be used in views and sections.
+  <dd>A date condition tests one of an item's dates (<code>--source</code>)
+      against a day or a range. The source is When, Entry, Done, or a
+      <a href="aglet-manual.htm#date-categories">date category</a>. When it
+      matches, the category is derived. Such a category can be used in views and sections.
       Datebook views do not need one; they read the date itself.</dd>
+  <dt>Leave out done items</dt>
+  <dd>An item keeps the category after it is done. To drop done items, add a
+      second condition, require both, and turn off name matching, which would
+      otherwise count as a third:
+<pre><code>aglet category update Late --implicit-string false
+aglet category add-condition Late --not Done
+aglet category set-condition-mode Late all</code></pre></dd>
   <dt>Note</dt>
+  <dd>A date category cannot be deleted while a condition reads it.</dd>
   <dd>Direct SQLite writes do not sync the reserved When assignment; use
       aglet/CLI logic so date conditions see the date.</dd>
 </dl>

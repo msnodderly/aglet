@@ -871,7 +871,7 @@ impl Condition {
             Condition::ImplicitString => "ImplicitString".to_string(),
             Condition::Profile { criteria } => criteria.format_trigger(resolve),
             Condition::Date { source, matcher } => {
-                crate::date_rules::render_date_condition(*source, matcher)
+                crate::date_rules::render_date_condition(&source.name(resolve), matcher)
             }
             Condition::Numeric {
                 category_id,
@@ -883,12 +883,46 @@ impl Condition {
     }
 }
 
-cycling_enum! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub enum DateSource {
-        When => "When",
-        Entry => "Entry",
-        Done => "Done",
+/// Which of an item's dates a condition or datebook reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateSource {
+    When,
+    Entry,
+    Done,
+    /// The date the item has under this Date category.
+    Category(CategoryId),
+}
+
+impl DateSource {
+    /// The dates every item can have, whatever categories the file has.
+    pub const BUILT_IN: [Self; 3] = [Self::When, Self::Entry, Self::Done];
+
+    /// `When`, `Entry`, or `Done`; `None` for a Date category.
+    pub fn built_in_name(self) -> Option<&'static str> {
+        match self {
+            Self::When => Some(RESERVED_CATEGORY_NAME_WHEN),
+            Self::Entry => Some(RESERVED_CATEGORY_NAME_ENTRY),
+            Self::Done => Some(RESERVED_CATEGORY_NAME_DONE),
+            Self::Category(_) => None,
+        }
+    }
+
+    /// The built-in name, or the category's name from `resolve`.
+    pub fn name(self, resolve: &impl Fn(CategoryId) -> String) -> String {
+        match self {
+            Self::Category(category_id) => resolve(category_id),
+            built_in => built_in.built_in_name().unwrap_or_default().to_string(),
+        }
+    }
+
+    /// Every source `categories` offers: the built-in ones, then each Date
+    /// category in the order given.
+    pub fn available(categories: &[Category]) -> Vec<Self> {
+        let dated = categories
+            .iter()
+            .filter(|category| category.value_kind == CategoryValueKind::Date)
+            .map(|category| Self::Category(category.id));
+        Self::BUILT_IN.into_iter().chain(dated).collect()
     }
 }
 
@@ -1228,7 +1262,8 @@ impl ColumnKind {
             .into_iter()
             .find(|kind| {
                 kind.date_source()
-                    .is_some_and(|source| source.label().eq_ignore_ascii_case(heading))
+                    .and_then(DateSource::built_in_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(heading))
             })
             .unwrap_or_default()
     }

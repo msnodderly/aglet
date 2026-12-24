@@ -746,6 +746,7 @@ pub fn extract_item_date(item: &Item, source: DateSource) -> Option<DateTime> {
             let zdt = item.created_at.to_zoned(jiff::tz::TimeZone::system());
             Some(zdt.datetime())
         }
+        DateSource::Category(category_id) => item.assignments.get(&category_id)?.date_value,
     }
 }
 

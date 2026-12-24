@@ -257,20 +257,33 @@ change.
 ### Date Conditions
 
 Purpose  
-Assign a category based on an item's date — for example, to bucket items by
-when they are due.
+Assign a category based on an item's date — for example, Late when its Due
+date has passed.
 
 CLI steps  
+    aglet category add-date-condition Late --source Due --before today
     aglet category add-date-condition Urgent --source when --on today
     aglet category add-date-condition January --source when --from 2027-01-01 --through 2027-01-31
 
 How it works  
-A date condition tests an item's When, Entry, or Done date
-(`--source`) against a day or a range. When it matches, the
-category is derived. Such a category can be used in views and sections.
+A date condition tests one of an item's dates (`--source`)
+against a day or a range. The source is When, Entry, Done, or a
+[date category](aglet-manual.md#date-categories). When it
+matches, the category is derived. Such a category can be used in views and sections.
 Datebook views do not need one; they read the date itself.
 
+Leave out done items  
+An item keeps the category after it is done. To drop done items, add a
+second condition, require both, and turn off name matching, which would
+otherwise count as a third:
+
+    aglet category update Late --implicit-string false
+    aglet category add-condition Late --not Done
+    aglet category set-condition-mode Late all
+
 Note  
+A date category cannot be deleted while a condition reads it.
+
 Direct SQLite writes do not sync the reserved When assignment; use
 aglet/CLI logic so date conditions see the date.
 

@@ -10,9 +10,9 @@ use super::{
     section_summary_line, tui_launch_debug, unknown_hashtag_feedback_line, view_by_name,
     view_category_alias_rows, write_output_allow_broken_pipe, write_stdout_allow_broken_pipe,
     AddArgs, CategoryCommand, Cli, CliColumnKind, CliSummaryFn, Command, ConditionMatchModeArg,
-    DateSourceArg, ImportCommand, LinkCommand, ListArgs, ListFilters, NumericFilter,
-    NumericPredicate, OutputFormatArg, SortDirection, SortField, SortKey, TableStyle,
-    UnlinkCommand, ViewAliasCommand, ViewColumnCommand, ViewCommand, ViewSectionCommand,
+    ImportCommand, LinkCommand, ListArgs, ListFilters, NumericFilter, NumericPredicate,
+    OutputFormatArg, SortDirection, SortField, SortKey, TableStyle, UnlinkCommand,
+    ViewAliasCommand, ViewColumnCommand, ViewCommand, ViewSectionCommand,
 };
 use aglet_core::aglet::Aglet;
 use aglet_core::matcher::SubstringClassifier;
@@ -395,7 +395,7 @@ fn clap_parses_category_add_date_condition() {
                 },
         }) => {
             assert_eq!(name, "Overdue");
-            assert_eq!(source, DateSourceArg::When);
+            assert_eq!(source, "when");
             assert_eq!(before.as_deref(), Some("today"));
             assert!(on.is_none());
             assert!(after.is_none());
@@ -1800,7 +1800,7 @@ fn cmd_category_add_date_condition_creates_date_condition() {
         &store,
         CategoryCommand::AddDateCondition {
             name: "Overdue".to_string(),
-            source: DateSourceArg::When,
+            source: "when".to_string(),
             on: None,
             before: Some("today".to_string()),
             after: None,

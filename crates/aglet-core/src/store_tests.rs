@@ -4,9 +4,10 @@ use crate::classification::{
 };
 use crate::model::{
     Assignment, AssignmentExplanation, AssignmentSource, BoardDisplayMode, Category,
-    CategoryValueKind, Column, ColumnKind, CriterionMode, EmptySections, Item, ItemLink,
-    ItemLinkKind, NumericFormat, Query, Section, SectionFlow, TextMatchSource, View,
-    RESERVED_CATEGORY_NAMES, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
+    CategoryValueKind, Column, ColumnKind, CriterionMode, DateCompareOp, DateMatcher,
+    DateValueExpr, DatebookConfig, EmptySections, Item, ItemLink, ItemLinkKind, NumericFormat,
+    Query, Section, SectionFlow, TextMatchSource, View, RESERVED_CATEGORY_NAMES,
+    RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
 };
 use jiff::Timestamp;
 use rusqlite::params;
@@ -1277,6 +1278,41 @@ fn test_delete_category() {
         store.get_category(id),
         Err(AgletError::NotFound { .. })
     ));
+}
+
+#[test]
+fn a_date_category_in_use_cannot_be_deleted() {
+    let store = Store::open_memory().unwrap();
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).unwrap();
+    let source = DateSource::Category(due.id);
+
+    let mut late = Category::new("Late".to_string());
+    late.conditions.push(Condition::Date {
+        source,
+        matcher: DateMatcher::Compare {
+            op: DateCompareOp::Before,
+            value: DateValueExpr::Today,
+        },
+    });
+    store.create_category(&late).unwrap();
+    let mut deadlines = View::new("Deadlines".to_string());
+    deadlines.datebook_config = Some(DatebookConfig {
+        date_source: source,
+        ..DatebookConfig::default()
+    });
+    store.create_view(&deadlines).unwrap();
+
+    let error = store.delete_category(due.id).unwrap_err().to_string();
+    assert!(
+        error.contains("a condition on Late, the datebook Deadlines"),
+        "{error}"
+    );
+
+    store.delete_category(late.id).unwrap();
+    store.delete_view(deadlines.id).unwrap();
+    store.delete_category(due.id).unwrap();
 }
 
 #[test]

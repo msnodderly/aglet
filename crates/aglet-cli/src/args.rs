@@ -515,9 +515,9 @@ pub(crate) enum CategoryCommand {
     AddDateCondition {
         /// Category name to add the condition to (case-insensitive).
         name: String,
-        /// Which intrinsic item date to evaluate.
-        #[arg(long, value_enum)]
-        source: DateSourceArg,
+        /// The date to test: when, entry, done, or a category of type date.
+        #[arg(long)]
+        source: String,
         /// Match items whose date falls on the given expression.
         #[arg(long)]
         on: Option<String>,

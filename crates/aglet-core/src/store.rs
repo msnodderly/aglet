@@ -19,8 +19,8 @@ use crate::classification::{
 use crate::error::{AgletError, Result};
 use crate::model::{
     is_reserved_category_name, Assignment, AssignmentExplanation, AssignmentSource, Category,
-    CategoryId, CategoryValueKind, Condition, ConditionMatchMode, DeletionLogEntry, Item, ItemId,
-    ItemLink, ItemLinkKind, ItemLinksForItem, View, RESERVED_CATEGORY_NAMES,
+    CategoryId, CategoryValueKind, Condition, ConditionMatchMode, DateSource, DeletionLogEntry,
+    Item, ItemId, ItemLink, ItemLinkKind, ItemLinksForItem, View, RESERVED_CATEGORY_NAMES,
 };
 use crate::workflow::{WorkflowConfig, READY_QUEUE_VIEW_NAME, WORKFLOW_CONFIG_KEY};
 
@@ -898,12 +898,46 @@ impl Store {
                 ),
             });
         }
+        let users = self.date_source_users(id)?;
+        if !users.is_empty() {
+            return Err(AgletError::InvalidOperation {
+                message: format!(
+                    "cannot delete date category {} while it is used by {}",
+                    category.name,
+                    users.join(", ")
+                ),
+            });
+        }
 
         let rows = self.conn.execute(
             "DELETE FROM categories WHERE id = ?1",
             params![id.to_string()],
         )?;
         expect_row(rows, "Category", id)
+    }
+
+    /// What reads its date from this Date category: `a condition on Late`,
+    /// `the datebook Deadlines`.
+    fn date_source_users(&self, id: CategoryId) -> Result<Vec<String>> {
+        let source = DateSource::Category(id);
+        let reads = |condition: &Condition| match condition {
+            Condition::Date { source: used, .. } => *used == source,
+            _ => false,
+        };
+        let conditions = self
+            .get_hierarchy()?
+            .into_iter()
+            .filter(|category| category.conditions.iter().any(reads))
+            .map(|category| format!("a condition on {}", category.name));
+        let datebooks = self
+            .list_views()?
+            .into_iter()
+            .filter(|view| {
+                let config = view.datebook_config.as_ref();
+                config.is_some_and(|config| config.date_source == source)
+            })
+            .map(|view| format!("the datebook {}", view.name));
+        Ok(conditions.chain(datebooks).collect())
     }
 
     /// Every category, depth-first from the roots. Siblings are ordered by
