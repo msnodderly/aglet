@@ -1220,7 +1220,13 @@ impl App {
                                 .into_iter()
                                 .map(|line| Line::from(format!(" {line}")))
                                 .collect();
-                        lines.push(muted_line(format!("   {meta}")));
+                        let meta = format!("   {meta}");
+                        // Muted grey is unreadable on a highlighted card.
+                        lines.push(if is_focused_item || is_marked_selected {
+                            Line::from(meta)
+                        } else {
+                            muted_line(meta)
+                        });
                         if item_index + 1 < slot.items.len() {
                             lines.push(muted_line(format!(" {}", "-".repeat(title_width))));
                         }

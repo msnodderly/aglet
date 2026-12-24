@@ -331,7 +331,8 @@ pub struct Assignment {
     pub explanation: AssignmentExplanation,
     pub assigned_at: Timestamp,
     /// Survives re-evaluation. Not derivable from `explanation`: older
-    /// rule-derived rows were written sticky.
+    /// rule-derived rows were written sticky. Name matches are written sticky
+    /// too, but see `is_name_match`.
     pub sticky: bool,
     /// Free-text audit string shown by `aglet show`. See [`origin`] for
     /// canonical values. Carries detail `explanation` lacks, such as
@@ -344,6 +345,31 @@ pub struct Assignment {
 impl Assignment {
     pub fn source(&self) -> AssignmentSource {
         self.explanation.source()
+    }
+
+    /// Whether the category's name or a match term was found in the item's
+    /// text. Such an assignment ends when the text stops matching, whatever
+    /// `sticky` says.
+    pub fn is_name_match(&self) -> bool {
+        match &self.explanation {
+            AssignmentExplanation::AutoClassified { provider_id, .. } => {
+                provider_id == crate::classification::PROVIDER_ID_IMPLICIT_STRING
+            }
+            _ => false,
+        }
+    }
+
+    /// The category's name as a name match found it, before any rename.
+    pub fn matched_category_name(&self) -> Option<&str> {
+        match &self.explanation {
+            AssignmentExplanation::AutoClassified {
+                rationale: Some(rationale),
+                ..
+            } => rationale
+                .strip_prefix(crate::classification::MATCHED_NAME_PREFIX)?
+                .strip_suffix('\''),
+            _ => None,
+        }
     }
 
     /// The explanation, or `None` for a [`AssignmentExplanation::Legacy`] row.

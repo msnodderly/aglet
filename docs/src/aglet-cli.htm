@@ -66,7 +66,7 @@ aglet --db notes.ag add "Buy groceries"</code></pre>
   <dd>The CLI reads the database path from <code>--db &lt;path&gt;</code> or, if
       that is absent, the <code>AGLET_DB</code> environment variable. Set
       <code>AGLET_DB</code> once in your shell to run a series of commands against
-      the same file.</dd>
+      the same file. With neither, aglet uses <code>~/.aglet/default.ag</code>.</dd>
   <dt>Examples</dt>
   <dd>
     <pre><code>export AGLET_DB=~/notes.ag
@@ -94,7 +94,8 @@ aglet add "Pick up parts"</code></pre>
   <dd><pre><code>cargo run --bin aglet -- --db getting-started.ag</code></pre></dd>
   <dt>Note</dt>
   <dd>Because the database is one file, you back it up or move it by copying that
-      file. Schema repair runs idempotently on open.</dd>
+      file. A file from aglet v0.1.0 is upgraded the first time you open it,
+      after a copy is saved as <code>&lt;file&gt;.v20-backup.ag</code>.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#the-aglet-db-variable">The AGLET_DB variable</a>,
@@ -106,7 +107,8 @@ aglet add "Pick up parts"</code></pre>
   <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
   <tbody>
     <tr><td><code>add</code></td><td>Add a new item</td></tr>
-    <tr><td><code>edit</code></td><td>Edit an item's text, note, and/or done state</td></tr>
+    <tr><td><code>edit</code></td><td>Edit an item's text, note, date, repeat, categories, or done state</td></tr>
+    <tr><td><code>done</code></td><td>Mark one or more items done</td></tr>
     <tr><td><code>show</code></td><td>Show a single item with its assignments</td></tr>
     <tr><td><code>list</code></td><td>List items (optionally filtered)</td></tr>
     <tr><td><code>search</code></td><td>Search item text and note</td></tr>
@@ -148,8 +150,8 @@ aglet add "Pick up parts"</code></pre>
 <p class="group"><strong>Commands</strong></p>
 <table>
       <tbody>
-        <tr><td><code>add</code></td><td>Add a new item (<code>--note</code>, returns the created id)</td></tr>
-        <tr><td><code>edit</code></td><td>Edit the text, note, date, repeat, or done state, and add categories (<code>--note</code>, <code>--when</code>, <code>--category</code>, <code>--value</code>, <code>--done false</code>)</td></tr>
+        <tr><td><code>add</code></td><td>Add a new item (<code>--note</code>, <code>--when</code>, <code>--category</code>, <code>--value</code>; prints the created id)</td></tr>
+        <tr><td><code>edit</code></td><td>Edit the text, note, date, repeat, or done state, and add categories (<code>--note</code>, <code>--append-note</code>, <code>--when</code>, <code>--recurrence</code>, <code>--category</code>, <code>--value</code>, <code>--done false</code>)</td></tr>
         <tr><td><code>done</code></td><td>Mark one or more items done</td></tr>
         <tr><td><code>show</code></td><td>Show a single item with its assignments</td></tr>
         <tr><td><code>list</code></td><td>List items, optionally filtered</td></tr>
@@ -190,14 +192,18 @@ aglet export &gt; items.md</code></pre>
         <tr><td><code>update</code></td><td>Update category flags</td></tr>
         <tr><td><code>assign</code></td><td>Assign an item to a category</td></tr>
         <tr><td><code>unassign</code></td><td>Unassign an item from a category</td></tr>
+        <tr><td><code>list-vetoes</code></td><td>List categories kept off an item after an unassign</td></tr>
+        <tr><td><code>clear-veto</code></td><td>Let such a category match the item again</td></tr>
         <tr><td><code>set-value</code></td><td>Set a numeric value assignment</td></tr>
         <tr><td><code>format</code></td><td>Configure numeric formatting</td></tr>
         <tr><td><code>add-condition</code></td><td>Add a profile condition</td></tr>
         <tr><td><code>add-date-condition</code></td><td>Add a date condition</td></tr>
+        <tr><td><code>add-numeric-condition</code></td><td>Add a condition on a numeric value</td></tr>
         <tr><td><code>set-condition-mode</code></td><td>Set how explicit conditions combine</td></tr>
         <tr><td><code>remove-condition</code></td><td>Remove a condition by 1-based index</td></tr>
         <tr><td><code>add-action</code></td><td>Add an action</td></tr>
         <tr><td><code>remove-action</code></td><td>Remove an action by 1-based index</td></tr>
+        <tr><td><code>set-allow-delete</code></td><td>Allow a category's delete action to run</td></tr>
       </tbody>
     </table>
 <p class="group"><strong>Examples</strong></p>
@@ -220,8 +226,8 @@ aglet category set-value &lt;ITEM&gt; Cost 450.00</code></pre>
       name match.</dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet category add-condition &lt;CATEGORY&gt; ...
-aglet category set-condition-mode &lt;CATEGORY&gt; ...
+    <pre><code>aglet category add-condition Escalated --and Urgent --not Backend
+aglet category set-condition-mode Escalated all    # or any, the default
 aglet category remove-condition &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
   </dd>
   <dt>How it works</dt>
@@ -246,12 +252,13 @@ aglet category remove-condition &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
   <dd>Assign a category based on an item's date — for example, to bucket items by
       when they are due.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet category add-date-condition &lt;CATEGORY&gt; ...</code></pre></dd>
+  <dd><pre><code>aglet category add-date-condition Urgent --source when --on today
+aglet category add-date-condition January --source when --from 2027-01-01 --through 2027-01-31</code></pre></dd>
   <dt>How it works</dt>
-  <dd>A date condition tests an item's When date against a range or relative
-      window. When it matches, the category is derived. Date conditions power
-      date-range categories used to build datebook views and date-grouped
-      sections.</dd>
+  <dd>A date condition tests an item's When, Entry, or Done date
+      (<code>--source</code>) against a day or a range. When it matches, the
+      category is derived. Such a category can be used in views and sections.
+      Datebook views do not need one; they read the date itself.</dd>
   <dt>Note</dt>
   <dd>Direct SQLite writes do not sync the reserved When assignment; use
       aglet/CLI logic so date conditions see the date.</dd>
@@ -264,15 +271,21 @@ aglet category remove-condition &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
 <h3 id="actions">Actions</h3>
 <dl>
   <dt>Purpose</dt>
-  <dd>Make assigning one category automatically assign or remove another.</dd>
+  <dd>Make assigning one category automatically assign or remove another, or
+      change the item.</dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet category add-action &lt;CATEGORY&gt; ...
+    <pre><code>aglet category add-action Escalated --assign High
+aglet category add-action Escalated --remove Backend
 aglet category remove-action &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
   </dd>
   <dt>How it works</dt>
   <dd>An action fires when its owning category is assigned to an item. An Assign
-      action adds another category; a Remove action removes one. Actions are
+      action adds another category; a Remove action removes one. An action can
+      also set a number (<code>--assign-numeric</code>), set the When date
+      (<code>--set-when</code>), mark the item done (<code>--mark-done</code>), or
+      delete it (<code>--delete</code>, which needs
+      <code>set-allow-delete</code>). Actions are
       event-driven: adding or editing an action does not retroactively fire for
       items that already have the owning category. Action-applied assignments are
       sticky.</dd>
@@ -350,7 +363,7 @@ aglet unlink depends-on &lt;ITEM&gt; &lt;PREREQUISITE&gt;</code></pre>
 <h2 id="filtering-and-sorting">Filtering and Sorting</h2>
 
 <h3 id="cli-filtering">CLI Filtering and Sorting</h3>
-<p class="lead"><strong>Purpose</strong> Narrow and order the output of <code>list</code>, <code>search</code>, and <code>view show</code>.</p>
+<p class="lead"><strong>Purpose</strong> Narrow and order the output of <code>list</code>. <code>search</code> takes only <code>--blocked</code>, <code>--not-blocked</code>, <code>--include-done</code>, <code>--format</code>, and <code>--verbose</code>. <code>view show</code> takes only <code>--blocked</code>, <code>--not-blocked</code>, <code>--sort</code>, and <code>--format</code>.</p>
 <p class="group"><strong>Flags</strong></p>
 <table>
       <tbody>
@@ -387,13 +400,13 @@ aglet list --sort Cost:desc --format json</code></pre>
 <p class="group"><strong>Commands</strong></p>
 <table>
       <tbody>
-        <tr><td><code>import</code></td><td>Structured import commands (e.g. CSV)</td></tr>
+        <tr><td><code>import csv</code></td><td>Add an item for each row of a CSV file</td></tr>
         <tr><td><code>export</code></td><td>Export items as Markdown</td></tr>
       </tbody>
     </table>
 <p class="group"><strong>Examples</strong></p>
 <pre><code>aglet export &gt; items.md
-aglet import ...</code></pre>
+aglet import csv items.csv --title-col Task --date-col Due</code></pre>
 <p class="lead"><strong>How it works</strong> Export writes items as Markdown to standard output. Import brings structured data in. Prefer the CLI/import path over direct SQLite writes so dates and reserved When provenance are handled correctly.</p>
 <p class="lead"><strong>Note</strong> Direct SQLite imports must use the store datetime format <code>YYYY-MM-DD HH:MM:SS</code>; ISO strings will not load as dates.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -411,7 +424,9 @@ aglet import ...</code></pre>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet claim &lt;ITEM&gt;</code></pre></dd>
   <dt>How it works</dt>
-  <dd>Claiming applies the configured claim-target category. An item is claimable
+  <dd>First choose the Ready and Claim categories in the TUI's Global Settings;
+      until then <code>claim</code>, <code>release</code>, and <code>ready</code>
+      stop with an error. Claiming applies the claim category. An item is claimable
       only if it has the configured Ready category, does not already have the
       claim-target category, is not done, and is not blocked by an unresolved
       depends-on prerequisite. Claimability is computed, not a link type.</dd>

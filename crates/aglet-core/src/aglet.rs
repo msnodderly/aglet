@@ -710,8 +710,12 @@ impl<'a> Aglet<'a> {
         }
         let mut result = self.reprocess_existing_item_with_intents(item_id, vec![intent])?;
 
-        // Succession: generate next instance for recurring items
-        if let Some(ref rule) = item.recurrence_rule {
+        // Succession: generate next instance for recurring items, unless this
+        // one was done before and reopened, and its successor is still there.
+        if let Some(rule) = &item.recurrence_rule {
+            if self.store.has_recurrence_successor(item_id)? {
+                return Ok(result);
+            }
             let successor_id = self.generate_recurrence_successor(&item, rule, done_at)?;
             result.successor_item_id = Some(successor_id);
         }
@@ -730,11 +734,6 @@ impl<'a> Aglet<'a> {
         rule: &RecurrenceRule,
         done_at: jiff::civil::DateTime,
     ) -> Result<ItemId> {
-        // Double-succession guard: skip if a successor already exists
-        if self.store.has_recurrence_successor(completed.id)? {
-            return Err(invalid("recurrence successor already exists"));
-        }
-
         let now = Timestamp::now();
         let anchor = completed.when_date.unwrap_or(done_at);
         let next_when = rule.next_date(anchor);

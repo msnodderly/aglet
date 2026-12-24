@@ -210,9 +210,10 @@ action, and accepted-suggestion assignments remain sticky. Older proposal docs
 may still describe the pre-live simplification where all assignments were
 sticky; trust shipped code and tests first.
 
-Turning off a category's `enable_implicit_string` evicts live/non-sticky
-implicit assignments for that category, but does not retroactively remove older
-sticky derived assignments. Check sticky/provenance before assuming a bug.
+A name match (`Assignment::is_name_match`) is kept only while the text matches
+the category's terms, or the name it had when it matched, so a rename keeps its
+items. The engine checks this on every run and ignores `sticky`, which is set on
+these rows. Turning off `enable_implicit_string` ends them.
 
 An item can be marked done unless all of its non-reserved categories are
 non-actionable (`aglet::can_be_marked_done`). An item with none can be done.

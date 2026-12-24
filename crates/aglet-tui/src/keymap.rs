@@ -100,7 +100,7 @@ const CURRENT_ITEM: &[KeyBinding] = &[
     doc_hint("d / D", "Toggle done on selected item(s)", ("d", "done")),
     doc_hint(
         "r / x",
-        "Remove from view / delete selected item(s)",
+        "Remove current item from view / delete selected item(s)",
         ("x", "delete"),
     ),
     doc("b / B", "Link: blocked by / blocks another item"),
@@ -157,7 +157,7 @@ const COLUMNS: &[KeyBinding] = &[
     ),
     doc_hint_when(
         "F",
-        "Cycle numeric column summary (Sum/Avg/Min/Max)",
+        "Cycle numeric column summary (Sum/Avg/Min/Max/Count)",
         ("F", "col summary"),
         NumericColumnFocused,
     ),
@@ -192,7 +192,7 @@ const GLOBAL: &[KeyBinding] = &[
     doc("Ctrl-G", "Edit the note or title in $EDITOR"),
     doc("Ctrl-L", "Reload data from disk"),
     doc_hint_when("Ctrl-Z", "Undo", ("Ctrl-Z", "undo"), UndoAvailable),
-    doc_hint_when("C-S-Z", "Redo", ("Ctrl-Shift-Z", "redo"), RedoAvailable),
+    doc_hint_when("Ctrl-Y", "Redo", ("Ctrl-Y", "redo"), RedoAvailable),
     doc("?", "Toggle this help panel"),
     doc_hint("q", "Quit", ("q", "quit")),
 ];
@@ -202,6 +202,7 @@ const GLOBAL: &[KeyBinding] = &[
 pub(crate) static NORMAL_SELECTION_HINTS: &[(&str, &str)] = &[
     ("Space", "toggle"),
     ("a", "assign"),
+    ("d", "done"),
     ("b/B", "link"),
     ("x", "delete"),
     ("Esc", "clear sel"),

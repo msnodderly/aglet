@@ -184,3 +184,59 @@ fn edits_on_the_board_are_undoable() {
     f.h.keys("<C-z>");
     assert!(has(&f, f.high) && !has(&f, f.normal));
 }
+
+/// A harness over items with these titles, the first one under the cursor.
+fn harness_with(titles: &[&str]) -> Harness {
+    let mut h = Harness::new();
+    for title in titles {
+        h.keys("n").type_text(title).keys("<Enter>");
+    }
+    h.keys("g g");
+    h
+}
+
+fn items(h: &Harness) -> Vec<Item> {
+    h.store.list_items().expect("list items")
+}
+
+#[test]
+fn undoing_done_takes_back_the_next_occurrence() {
+    let mut h = harness_with(&["Water plants every monday"]);
+    h.keys("d");
+    assert_eq!(items(&h).len(), 2);
+    h.keys("<C-z>");
+    assert_eq!(items(&h).len(), 1);
+    assert!(!items(&h)[0].is_done);
+
+    h.keys("<C-y>");
+    assert!(h.screen().contains("Redid mark done"), "{}", h.screen());
+    assert_eq!(items(&h).len(), 2);
+    h.keys("<C-z>");
+    assert_eq!(items(&h).len(), 1);
+}
+
+#[test]
+fn undoing_done_keeps_a_next_occurrence_that_was_changed_since() {
+    let mut h = harness_with(&["Water plants every monday"]);
+    h.keys("d");
+    let mut next = items(&h).into_iter().find(|item| !item.is_done).unwrap();
+    next.note = Some("Use the new can".to_string());
+    h.store.update_item(&next).expect("edit it elsewhere");
+
+    h.refresh().keys("<C-z>");
+    assert_eq!(items(&h).len(), 2);
+    h.keys("<C-y>");
+    assert_eq!(items(&h).len(), 2);
+}
+
+#[test]
+fn done_acts_on_the_one_selected_item_not_the_one_under_the_cursor() {
+    let mut h = harness_with(&["Paint the porch", "Fix the gutter"]);
+    let selected = h.app.selected_item_id().expect("an item");
+    h.keys("<Space> j");
+    assert_ne!(h.app.selected_item_id(), Some(selected));
+    h.keys("d");
+    for item in items(&h) {
+        assert_eq!(item.is_done, item.id == selected, "{}", item.text);
+    }
+}

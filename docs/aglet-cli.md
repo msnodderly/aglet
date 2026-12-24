@@ -59,7 +59,7 @@ How it works
 The CLI reads the database path from `--db <path>` or, if
 that is absent, the `AGLET_DB` environment variable. Set
 `AGLET_DB` once in your shell to run a series of commands against
-the same file.
+the same file. With neither, aglet uses `~/.aglet/default.ag`.
 
 Examples  
     export AGLET_DB=~/notes.ag
@@ -90,7 +90,8 @@ Examples
 
 Note  
 Because the database is one file, you back it up or move it by copying that
-file. Schema repair runs idempotently on open.
+file. A file from aglet v0.1.0 is upgraded the first time you open it,
+after a copy is saved as `<file>.v20-backup.ag`.
 
 **See also**  
 [The AGLET_DB variable](#the-aglet-db-variable),
@@ -99,27 +100,28 @@ file. Schema repair runs idempotently on open.
 
 ### CLI: Command Chart
 
-| Command    | Purpose                                           |
-|------------|---------------------------------------------------|
-| `add`      | Add a new item                                    |
-| `edit`     | Edit an item's text, note, and/or done state      |
-| `show`     | Show a single item with its assignments           |
-| `list`     | List items (optionally filtered)                  |
-| `search`   | Search item text and note                         |
-| `export`   | Export items as Markdown                          |
-| `delete`   | Delete an item (writes a deletion log entry)      |
-| `deleted`  | List deletion log entries                         |
-| `restore`  | Restore an item from the deletion log             |
-| `claim`    | Atomically claim an eligible item for active work |
-| `ready`    | List items eligible to be claimed                 |
-| `release`  | Remove the active claim category (alias: unclaim) |
-| `tui`      | Launch the interactive TUI                        |
-| `category` | Category commands (see CLI: Category commands)    |
-| `view`     | View commands (see CLI: View commands)            |
-| `link`     | Item-to-item link commands                        |
-| `unlink`   | Remove item-to-item links                         |
-| `import`   | Structured import commands (CSV)                  |
-| `item`     | Item commands in alternative noun-verb syntax     |
+| Command | Purpose |
+|----|----|
+| `add` | Add a new item |
+| `edit` | Edit an item's text, note, date, repeat, categories, or done state |
+| `done` | Mark one or more items done |
+| `show` | Show a single item with its assignments |
+| `list` | List items (optionally filtered) |
+| `search` | Search item text and note |
+| `export` | Export items as Markdown |
+| `delete` | Delete an item (writes a deletion log entry) |
+| `deleted` | List deletion log entries |
+| `restore` | Restore an item from the deletion log |
+| `claim` | Atomically claim an eligible item for active work |
+| `ready` | List items eligible to be claimed |
+| `release` | Remove the active claim category (alias: unclaim) |
+| `tui` | Launch the interactive TUI |
+| `category` | Category commands (see CLI: Category commands) |
+| `view` | View commands (see CLI: View commands) |
+| `link` | Item-to-item link commands |
+| `unlink` | Remove item-to-item links |
+| `import` | Structured import commands (CSV) |
+| `item` | Item commands in alternative noun-verb syntax |
 
 **Options**
 
@@ -146,8 +148,8 @@ file. Schema repair runs idempotently on open.
 
 |  |  |
 |----|----|
-| `add` | Add a new item (`--note`, returns the created id) |
-| `edit` | Edit the text, note, date, repeat, or done state, and add categories (`--note`, `--when`, `--category`, `--value`, `--done false`) |
+| `add` | Add a new item (`--note`, `--when`, `--category`, `--value`; prints the created id) |
+| `edit` | Edit the text, note, date, repeat, or done state, and add categories (`--note`, `--append-note`, `--when`, `--recurrence`, `--category`, `--value`, `--done false`) |
 | `done` | Mark one or more items done |
 | `show` | Show a single item with its assignments |
 | `list` | List items, optionally filtered |
@@ -192,14 +194,18 @@ file. Schema repair runs idempotently on open.
 | `update` | Update category flags |
 | `assign` | Assign an item to a category |
 | `unassign` | Unassign an item from a category |
+| `list-vetoes` | List categories kept off an item after an unassign |
+| `clear-veto` | Let such a category match the item again |
 | `set-value` | Set a numeric value assignment |
 | `format` | Configure numeric formatting |
 | `add-condition` | Add a profile condition |
 | `add-date-condition` | Add a date condition |
+| `add-numeric-condition` | Add a condition on a numeric value |
 | `set-condition-mode` | Set how explicit conditions combine |
 | `remove-condition` | Remove a condition by 1-based index |
 | `add-action` | Add an action |
 | `remove-action` | Remove an action by 1-based index |
+| `set-allow-delete` | Allow a category's delete action to run |
 
 **Examples**
 
@@ -224,8 +230,8 @@ Assign a category based on structured rules about an item, beyond a plain
 name match.
 
 CLI steps  
-    aglet category add-condition <CATEGORY> ...
-    aglet category set-condition-mode <CATEGORY> ...
+    aglet category add-condition Escalated --and Urgent --not Backend
+    aglet category set-condition-mode Escalated all    # or any, the default
     aglet category remove-condition <CATEGORY> <INDEX>
 
 How it works  
@@ -252,13 +258,14 @@ Assign a category based on an item's date — for example, to bucket items by
 when they are due.
 
 CLI steps  
-    aglet category add-date-condition <CATEGORY> ...
+    aglet category add-date-condition Urgent --source when --on today
+    aglet category add-date-condition January --source when --from 2027-01-01 --through 2027-01-31
 
 How it works  
-A date condition tests an item's When date against a range or relative
-window. When it matches, the category is derived. Date conditions power
-date-range categories used to build datebook views and date-grouped
-sections.
+A date condition tests an item's When, Entry, or Done date
+(`--source`) against a day or a range. When it matches, the
+category is derived. Such a category can be used in views and sections.
+Datebook views do not need one; they read the date itself.
 
 Note  
 Direct SQLite writes do not sync the reserved When assignment; use
@@ -272,15 +279,21 @@ aglet/CLI logic so date conditions see the date.
 ### Actions
 
 Purpose  
-Make assigning one category automatically assign or remove another.
+Make assigning one category automatically assign or remove another, or
+change the item.
 
 CLI steps  
-    aglet category add-action <CATEGORY> ...
+    aglet category add-action Escalated --assign High
+    aglet category add-action Escalated --remove Backend
     aglet category remove-action <CATEGORY> <INDEX>
 
 How it works  
 An action fires when its owning category is assigned to an item. An Assign
-action adds another category; a Remove action removes one. Actions are
+action adds another category; a Remove action removes one. An action can
+also set a number (`--assign-numeric`), set the When date
+(`--set-when`), mark the item done (`--mark-done`), or
+delete it (`--delete`, which needs
+`set-allow-delete`). Actions are
 event-driven: adding or editing an action does not retroactively fire for
 items that already have the owning category. Action-applied assignments are
 sticky.
@@ -367,7 +380,7 @@ pane.
 
 ### CLI Filtering and Sorting
 
-**Purpose** Narrow and order the output of `list`, `search`, and `view show`.
+**Purpose** Narrow and order the output of `list`. `search` takes only `--blocked`, `--not-blocked`, `--include-done`, `--format`, and `--verbose`. `view show` takes only `--blocked`, `--not-blocked`, `--sort`, and `--format`.
 
 **Flags**
 
@@ -408,15 +421,15 @@ pane.
 
 **Commands**
 
-|          |                                       |
-|----------|---------------------------------------|
-| `import` | Structured import commands (e.g. CSV) |
-| `export` | Export items as Markdown              |
+|              |                                        |
+|--------------|----------------------------------------|
+| `import csv` | Add an item for each row of a CSV file |
+| `export`     | Export items as Markdown               |
 
 **Examples**
 
     aglet export > items.md
-    aglet import ...
+    aglet import csv items.csv --title-col Task --date-col Due
 
 **How it works** Export writes items as Markdown to standard output. Import brings structured data in. Prefer the CLI/import path over direct SQLite writes so dates and reserved When provenance are handled correctly.
 
@@ -438,7 +451,9 @@ CLI steps
     aglet claim <ITEM>
 
 How it works  
-Claiming applies the configured claim-target category. An item is claimable
+First choose the Ready and Claim categories in the TUI's Global Settings;
+until then `claim`, `release`, and `ready`
+stop with an error. Claiming applies the claim category. An item is claimable
 only if it has the configured Ready category, does not already have the
 claim-target category, is not done, and is not blocked by an unresolved
 depends-on prerequisite. Claimability is computed, not a link type.
