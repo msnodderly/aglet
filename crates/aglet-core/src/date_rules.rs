@@ -70,10 +70,12 @@ pub fn parse_date_value_expr(input: &str) -> Result<DateValueExpr, String> {
     }
 
     if let Ok(datetime) = trimmed.replace(' ', "T").parse::<DateTime>() {
-        return Ok(DateValueExpr::AbsoluteDateTime(datetime));
-    }
-    if let Ok(date) = trimmed.parse::<Date>() {
-        return Ok(DateValueExpr::AbsoluteDate(date));
+        // A date alone also parses, as its midnight.
+        return Ok(if trimmed.contains(':') {
+            DateValueExpr::AbsoluteDateTime(datetime)
+        } else {
+            DateValueExpr::AbsoluteDate(datetime.date())
+        });
     }
 
     let parser = BasicDateParser::default();
@@ -322,6 +324,18 @@ mod tests {
         assert_eq!(
             parse_date_value_expr("Nov 12, 1990").unwrap(),
             DateValueExpr::AbsoluteDate(date(1990, 11, 12))
+        );
+    }
+
+    #[test]
+    fn an_iso_date_covers_its_whole_day() {
+        assert_eq!(
+            parse_date_value_expr("2027-01-03").unwrap(),
+            DateValueExpr::AbsoluteDate(date(2027, 1, 3))
+        );
+        assert_eq!(
+            parse_date_value_expr("2027-01-03 14:00").unwrap(),
+            DateValueExpr::AbsoluteDateTime(date(2027, 1, 3).at(14, 0, 0, 0))
         );
     }
 

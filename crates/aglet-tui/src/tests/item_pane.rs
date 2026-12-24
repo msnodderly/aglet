@@ -352,6 +352,7 @@ fn view_with_sections(f: &mut Fixture) {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     todo.criteria.set_criterion(CriterionMode::And, f.high);
     view.sections = vec![todo];

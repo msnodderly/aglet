@@ -240,6 +240,7 @@ appointments, renewals, and deadlines visible together.
 | Columns | `H/L` | Move board column left / right |
 | Columns | `f` | Cycle numeric column format |
 | Columns | `F` | Cycle numeric column summary (Sum/Avg/Min/Max/Count) |
+| Columns | `W` | Set column width |
 | Columns | `s/S or </>` | Sort section by column (asc / desc) |
 | Views | `v/V/F8 ,/. ga` | Views, previous/next view, All Items |
 | Datebook | `{/} (/) 0` | Step previous / next bucket; (/) step window; 0 today |

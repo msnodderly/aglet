@@ -735,8 +735,7 @@ impl App {
             return Ok(None);
         };
         let mut section = view
-            .sections
-            .get(section_index)
+            .layout_section(section_index)
             .cloned()
             .ok_or("Section not found")?;
         if let SlotContext::GeneratedSection {
@@ -790,34 +789,29 @@ impl App {
         Some(first_day.at(0, 0, 0, 0))
     }
 
-    pub(crate) fn current_slot_sort_column(&self) -> Option<SlotSortColumn> {
+    /// What sorting by the column under the cursor sorts by.
+    pub(crate) fn current_slot_sort_field(&self) -> Option<SortField> {
         let slot = self.current_slot()?;
-        self.slot_sort_column_for_board_index(slot, self.column_index)
+        if self.column_index == self.slot_item_column_index(slot) {
+            return Some(SortField::ItemText);
+        }
+        let section = self.slot_section(slot)?;
+        let index = Self::board_column_to_section_column_index(section, self.column_index)?;
+        section.columns.get(index).map(Column::sort_field)
     }
 
     /// The current view's section backing `slot` (none for the unmatched slot).
-    fn slot_section(&self, slot: &Slot) -> Option<&Section> {
+    pub(crate) fn slot_section(&self, slot: &Slot) -> Option<&Section> {
         self.current_view()?
-            .sections
-            .get(slot.context.section_index()?)
+            .layout_section(slot.context.section_index()?)
     }
 
-    pub(crate) fn slot_sort_column_for_board_index(
-        &self,
-        slot: &Slot,
-        board_column_index: usize,
-    ) -> Option<SlotSortColumn> {
-        if board_column_index == self.slot_item_column_index(slot) {
-            return Some(SlotSortColumn::ItemText);
+    /// The sort of `slot`: its section's, or this session's for unmatched items.
+    pub(crate) fn slot_sort<'a>(&'a self, slot: &Slot) -> &'a [SortKey] {
+        match slot.context.section_index() {
+            Some(_) => self.slot_section(slot).map_or(&[], |section| &section.sort),
+            None => &self.unmatched_sort,
         }
-        let section = self.slot_section(slot)?;
-        let section_column_index =
-            Self::board_column_to_section_column_index(section, board_column_index)?;
-        let column = section.columns.get(section_column_index)?;
-        Some(SlotSortColumn::SectionColumn {
-            heading: column.heading,
-            kind: column.kind,
-        })
     }
 
     pub(crate) fn section_item_column_index(section: &Section) -> usize {
@@ -1271,11 +1265,7 @@ impl App {
     }
 
     pub(crate) fn focused_numeric_board_column(&self) -> bool {
-        let Some(SlotSortColumn::SectionColumn {
-            heading,
-            kind: ColumnKind::Standard,
-        }) = self.current_slot_sort_column()
-        else {
+        let Some(SortField::Category(heading)) = self.current_slot_sort_field() else {
             return false;
         };
         self.category_by_id(heading)
@@ -1876,12 +1866,13 @@ impl App {
         }
     }
 
-    /// Activates view `index` at its first slot and item, with sorts and filters reset.
+    /// Activates view `index` at its first slot and item, with filters and the
+    /// unsaved sort reset.
     fn switch_to_view(&mut self, index: usize, aglet: &Aglet<'_>) -> TuiResult<()> {
         self.set_active_view_index(index);
         self.slot_index = 0;
         self.item_index = 0;
-        self.slot_sort_keys.clear();
+        self.unmatched_sort.clear();
         self.refresh(aglet.store())?;
         self.select_first_or_today_slot();
         self.reset_section_filters();
@@ -1928,7 +1919,7 @@ impl App {
                 return_item_index: self.item_index,
                 return_column_index: self.column_index,
                 return_section_filters: self.section_filters.clone(),
-                return_slot_sort_keys: self.slot_sort_keys.clone(),
+                return_unmatched_sort: self.unmatched_sort.clone(),
                 return_search_text: self.search_buffer.text().to_string(),
             });
         }
@@ -1962,10 +1953,8 @@ impl App {
         self.column_index = session.return_column_index;
         self.refresh(aglet.store())?;
 
-        // Restore per-slot sorts and filters, fitted to the refreshed slot count.
-        let mut sort_keys = session.return_slot_sort_keys;
-        sort_keys.resize(self.slots.len(), Vec::new());
-        self.slot_sort_keys = sort_keys;
+        // Restore the sort, and the filters fitted to the refreshed slot count.
+        self.unmatched_sort = session.return_unmatched_sort;
         let mut filters = session.return_section_filters;
         filters.resize(self.slots.len(), None);
         self.section_filters = filters;
@@ -1990,29 +1979,13 @@ impl App {
         Ok(())
     }
 
-    /// Whether `key` still names a column of `slot`'s section in the current view.
-    pub(crate) fn slot_sort_key_is_valid_for_slot(&self, slot: &Slot, key: &SlotSortKey) -> bool {
-        match key.column {
-            SlotSortColumn::ItemText => true,
-            SlotSortColumn::SectionColumn { heading, kind } => {
-                self.slot_section(slot).is_some_and(|section| {
-                    section
-                        .columns
-                        .iter()
-                        .any(|column| column.heading == heading && column.kind == kind)
-                })
-            }
+    pub(crate) fn sort_slot_items(&self, slot: &mut Slot) {
+        let keys = self.slot_sort(slot);
+        if !keys.is_empty() {
+            slot.items.sort_by(|left, right| {
+                compare_items_by_sort_keys(left, right, keys, &self.categories)
+            });
         }
-    }
-
-    pub(crate) fn sort_slot_items(&self, slot: &mut Slot, sort_keys: &[SlotSortKey]) {
-        if sort_keys.is_empty() || slot.items.len() < 2 {
-            return;
-        }
-        let keys: Vec<SortKey> = sort_keys.iter().map(|key| key.to_sort_key()).collect();
-        slot.items.sort_by(|left, right| {
-            compare_items_by_sort_keys(left, right, &keys, &self.categories)
-        });
     }
 
     /// Suspend the TUI, open an external editor for the given buffer, and

@@ -74,7 +74,7 @@ use state::board::{
     AddColumnDirection, BoardAddColumnAnchor, BoardAddColumnState, DoneBlocksConfirmScope,
     DoneBlocksConfirmState, DoneToggleOrigin, GlobalSearchSession, LinkWizardAction,
     LinkWizardFocus, LinkWizardState, NameInputContext, NumericEditTarget, Slot, SlotContext,
-    SlotSortColumn, SlotSortKey, WhenEditTarget,
+    WhenEditTarget,
 };
 use state::category::{
     ActionEditKind, ActionEditState, CategoryColumnPickerFocus, CategoryColumnPickerState,
@@ -346,7 +346,8 @@ struct App {
     status: String,
     input: text_buffer::TextBuffer,
     section_filters: Vec<Option<String>>,
-    slot_sort_keys: Vec<Vec<SlotSortKey>>,
+    /// The sort of unmatched items, which have no section to save it in.
+    unmatched_sort: Vec<SortKey>,
     search_buffer: text_buffer::TextBuffer,
     /// The side pane is shown beside the list (`p`).
     show_pane: bool,

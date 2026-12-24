@@ -338,8 +338,9 @@ pane.
     aglet view create "Work Queue" --include Work --exclude Done
     aglet view show "Work Queue"
     aglet view clone "All Items" "My Items"
+    aglet view section update "Work Queue" 0 --sort Priority
 
-**Note** `--include` criteria are AND-based; use sections or separate views for mutually exclusive siblings.
+**Note** `--include` criteria are AND-based; use sections or separate views for mutually exclusive siblings. A datebook makes its own sections, so `section add` refuses one; section 0 holds the columns and sort of all its intervals.
 
 **See also**  
 [Create a view](aglet-tui.md#create-a-view),

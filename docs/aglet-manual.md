@@ -302,7 +302,9 @@ Types
 - Numeric column — shows a numeric category's value per item, and can
   carry a per-section summary (Sum, Avg, Min, Max, Count).
 - Date column — shows the When date.
-- Category value — shows which subcategory of the heading applies.
+- Category value — shows which subcategory of the heading applies. A
+  heading with no subcategories gets its first ones from the names you
+  type in its cells.
 
 In the TUI  
 `+` adds a column, `-` removes one, `H` /
@@ -310,7 +312,8 @@ In the TUI
 `Enter` edits that value. `f` cycles a numeric
 column's display format; `F` cycles its summary function.
 `s` / `S` (or `<` / `>`)
-sort the section by the column.
+sort the section by the column, and `W` sets its width. The
+sort is saved with the section.
 
 Example  
 A finance section with a Cost column and a Sum footer:
@@ -589,6 +592,9 @@ A datebook view has:
 - A period — how much time the window shows: day, week, month, quarter, or year.
 - An interval — the size of each bucket: hourly, daily, weekly, or monthly.
 - An anchor — where the window starts.
+
+Its columns, totals, and sort are the same in every interval: adding a column
+in one adds it to all.
 
 Browse  
 In the TUI, `{` and `}` step buckets, `(`

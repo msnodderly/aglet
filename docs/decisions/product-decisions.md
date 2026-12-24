@@ -1253,3 +1253,41 @@ harder to reason about. A rule that should fire for a whole subtree can be
 expressed directly: give the parent a profile condition on itself, or attach
 the action to each child. If real workflows demand Agenda's inherited firing,
 it can be added later as an opt-in category flag.
+
+---
+
+## 48. "last Friday" is the Friday just past; half-understood phrases set no date
+
+**Date**: 2026-12-23
+
+"last <weekday>" is the most recent such day before today. On a Friday, "last
+Friday" is a week ago. It used to give the coming Friday, because the parser
+found "Friday" and ignored the word before it.
+
+When the words around a date phrase change its meaning in a way the parser does
+not know, the item gets no date. "one week from today", "first Saturday of
+November", "end of next month", and "next week on Friday" used to give the date
+of the shorter phrase inside them, with no warning. An empty date is easy to
+notice and fill in; a wrong one is not.
+
+A weekday written before a calendar date does not replace it: "Friday, Jan 8" is
+January 8.
+
+---
+
+## 49. A datebook keeps its columns and sort in its first section
+
+**Date**: 2026-12-23
+
+A datebook makes its sections from dates, so `View.sections` had no use there.
+Its first entry now holds the columns, sort, and card size that every interval
+shares, and `View::layout_section` is the one place that says so. The other
+choice was a second set of the same fields in `DatebookConfig`, which every
+column, total, and sort function would have had to handle too.
+
+`view section add` and `remove` refuse a datebook, because no section with its
+own title or filter would ever be shown.
+
+A sort is stored on the section it orders. An exclusive category sorts in the
+order of its children, which is how a priority is ranked; other categories hold
+several values per item and sort by name.

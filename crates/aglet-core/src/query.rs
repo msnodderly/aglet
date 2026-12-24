@@ -17,31 +17,11 @@ pub fn category_name_map(categories: &[Category]) -> HashMap<CategoryId, String>
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortDirection {
-    Asc,
-    Desc,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortField {
-    ItemText,
-    WhenDate,
-    /// A numeric category sorts by its value. Any other category sorts by
-    /// the names of the item's assigned children, or by the category's own
-    /// name when it has no children.
-    Category(CategoryId),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SortKey {
-    pub field: SortField,
-    pub direction: SortDirection,
-}
+pub use crate::model::{SortDirection, SortField, SortKey};
 
 /// Order two items by `keys`; the first key that tells them apart wins.
 /// Items with no value for a key sort last in both directions. Shared by the
-/// CLI `--sort` flag and TUI column sorting.
+/// CLI `--sort` flag and the sort saved with a section.
 pub fn compare_items_by_sort_keys(
     left: &Item,
     right: &Item,
@@ -78,6 +58,9 @@ fn compare_items_by_sort_key(
                         .and_then(|assignment| assignment.numeric_value)
                 };
                 compare_optional(value(left), value(right), key.direction)
+            } else if category.is_exclusive {
+                let rank = |item: &Item| category_sort_rank(item, category);
+                compare_optional(rank(left), rank(right), key.direction)
             } else {
                 compare_optional(
                     category_sort_text(left, category, categories),
@@ -89,7 +72,16 @@ fn compare_items_by_sort_key(
     }
 }
 
-/// The lowercase text an item sorts by under a tag category.
+/// The position of the item's child of an exclusive category, such as a
+/// priority, in the order the children have in the category tree.
+fn category_sort_rank(item: &Item, category: &Category) -> Option<usize> {
+    category
+        .children
+        .iter()
+        .position(|child_id| item.assignments.contains_key(child_id))
+}
+
+/// The lowercase text an item sorts by under any other tag category.
 fn category_sort_text(item: &Item, category: &Category, categories: &[Category]) -> Option<String> {
     if category.children.is_empty() {
         return item
@@ -213,7 +205,8 @@ pub fn section_column_header(
 /// - `When` columns render the item's when-date humanely (midnight elided).
 /// - Numeric headings render the assignment value via the category's
 ///   `numeric_format`.
-/// - Tag headings list the heading's assigned child categories.
+/// - Tag headings list the heading's assigned child categories; one with no
+///   children shows its own name on the items assigned to it.
 pub fn section_column_cell(
     item: &Item,
     column: &crate::model::Column,
@@ -243,9 +236,11 @@ pub fn section_column_cell(
                     heading_category.and_then(|category| category.numeric_format.as_ref()),
                 )
             } else {
-                let mut matches: Vec<String> = heading_category
-                    .map(|category| category.children.as_slice())
-                    .unwrap_or(&[])
+                let shown = match heading_category {
+                    Some(category) if !category.children.is_empty() => category.children.as_slice(),
+                    _ => std::slice::from_ref(&column.heading),
+                };
+                let mut matches: Vec<String> = shown
                     .iter()
                     .filter(|child_id| item.assignments.contains_key(child_id))
                     .map(|child_id| {
@@ -897,6 +892,7 @@ mod tests {
             on_remove_unassign: HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         }
     }
 
@@ -975,6 +971,33 @@ mod tests {
                 .map(String::as_str),
             Some("Missing")
         );
+    }
+
+    #[test]
+    fn sort_by_an_exclusive_category_follows_the_order_of_its_children() {
+        let priority_id = Uuid::new_v4();
+        let vital = category(Uuid::new_v4(), "Vital", Some(priority_id), &[]);
+        let some = category(Uuid::new_v4(), "Some value", Some(priority_id), &[]);
+        let important = category(Uuid::new_v4(), "Important", Some(priority_id), &[]);
+        let children = [vital.id, important.id, some.id];
+        let mut priority = category(priority_id, "Priority", None, &children);
+        let item = |child: &Category| {
+            item_with_assignments(&child.name, None, None, &[priority_id, child.id])
+        };
+        let mut items = vec![item(&important), item(&some), item(&vital)];
+        let key = SortKey {
+            field: SortField::Category(priority_id),
+            direction: SortDirection::Asc,
+        };
+
+        let mut order = |priority: &Category| {
+            let categories = [priority, &vital, &some, &important].map(Clone::clone);
+            sorted_texts(&mut items, key, &categories)
+        };
+        priority.is_exclusive = true;
+        assert_eq!(order(&priority), ["Vital", "Important", "Some value"]);
+        priority.is_exclusive = false;
+        assert_eq!(order(&priority), ["Important", "Some value", "Vital"]);
     }
 
     #[test]

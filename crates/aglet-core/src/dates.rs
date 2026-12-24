@@ -102,36 +102,123 @@ impl BasicDateParser {
 type DateHit = Option<(Date, usize)>;
 
 impl DateParser for BasicDateParser {
-    /// Tries every expression at every word start; the earliest match wins,
-    /// then the longest, then the first listed below.
+    /// Tries every expression at every word start and drops those that are only
+    /// part of a longer phrase; the earliest match wins, then the longest, then
+    /// the first listed below.
     fn parse(&self, text: &str, reference_date: Date) -> Option<ParsedDate> {
+        use PhraseKind::{Calendar, Day, InUnits, Period, Weekday};
         let bytes = text.as_bytes();
         let mut hits = Vec::new();
         for start in word_starts(bytes) {
-            let at_start: [DateHit; 9] = [
-                relative_day(bytes, start, reference_date),
-                weekday_phrase(bytes, start, reference_date, self.weekday_policy),
-                period_phrase(bytes, start, reference_date),
-                in_n_units(bytes, start, reference_date),
-                month_day_year(bytes, start),
-                month_day(bytes, start, reference_date),
-                fixed_width_date(bytes, start, "-"),
-                fixed_width_date(bytes, start, ""),
-                numeric_mdy(bytes, start),
+            let weekday = weekday_phrase(bytes, start, reference_date, self.weekday_policy);
+            let at_start: [(PhraseKind, DateHit); 9] = [
+                (Day, relative_day(bytes, start, reference_date)),
+                (Weekday, weekday),
+                (Period, period_phrase(bytes, start, reference_date)),
+                (InUnits, in_n_units(bytes, start, reference_date)),
+                (Calendar, month_day_year(bytes, start)),
+                (Calendar, month_day(bytes, start, reference_date)),
+                (Calendar, fixed_width_date(bytes, start, "-")),
+                (Calendar, fixed_width_date(bytes, start, "")),
+                (Calendar, numeric_mdy(bytes, start)),
             ];
-            hits.extend(
-                at_start
-                    .into_iter()
-                    .flatten()
-                    .map(|(date, end)| ParsedDate {
-                        datetime: at_midnight(date),
-                        span: (start, end),
-                    }),
-            );
+            hits.extend(at_start.into_iter().filter_map(|(kind, hit)| {
+                let (date, end) = hit?;
+                let parsed = ParsedDate {
+                    datetime: at_midnight(date),
+                    span: (start, end),
+                };
+                is_whole_phrase(bytes, kind, parsed.span).then_some((kind, parsed))
+            }));
         }
-        hits.into_iter()
+        // "Friday, Jan 8" means January 8.
+        let names_a_calendar_date = |kind: PhraseKind, (_, end): (usize, usize)| {
+            let next = skip_comma(bytes, end);
+            kind == Weekday
+                && hits
+                    .iter()
+                    .any(|(kind, parsed)| *kind == Calendar && parsed.span.0 == next)
+        };
+        hits.iter()
+            .filter(|(kind, parsed)| !names_a_calendar_date(*kind, parsed.span))
+            .map(|(_, parsed)| *parsed)
             .min_by_key(|parsed| span_rank(parsed.span))
             .map(|parsed| attach_trailing_time(bytes, parsed))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PhraseKind {
+    /// "today", "tomorrow", "yesterday".
+    Day,
+    Weekday,
+    /// "next week", "end of month".
+    Period,
+    /// "in 2 weeks".
+    InUnits,
+    /// A month and day, or a numeric date.
+    Calendar,
+}
+
+/// Whether the words around `span` leave its meaning alone. "today" in "one week
+/// from today" and "Saturday" in "first Saturday of May" are parts of phrases
+/// this parser does not know, and no date is better than a wrong one.
+fn is_whole_phrase(bytes: &[u8], kind: PhraseKind, (start, end): (usize, usize)) -> bool {
+    const COUNTED: [&str; 11] = [
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "fortnight",
+        "month",
+        "months",
+        "quarter",
+        "quarters",
+        "year",
+        "years",
+    ];
+    const PART_OF_WEEKDAY: [&str; 16] = [
+        "last", "past", "previous", "every", "each", "other", "first", "second", "third", "fourth",
+        "fifth", "1st", "2nd", "3rd", "4th", "5th",
+    ];
+    let is = |word: &str, words: &[&str]| words.iter().any(|w| word.eq_ignore_ascii_case(w));
+    let is_weekday = |word: &str| WEEKDAYS.iter().any(|(w, _)| word.eq_ignore_ascii_case(w));
+    let is_month = |word: &str| month_names().any(|(m, _)| word.eq_ignore_ascii_case(m));
+
+    let (before, before_start) = word_before(bytes, start);
+    let (before_that, before_that_start) = word_before(bytes, before_start);
+    let (next, next_end) = word_after(bytes, end);
+    let (next_that, _) = word_after(bytes, next_end);
+
+    if is(before, &["from", "before", "after", "ago"]) && is(before_that, &COUNTED) {
+        return false;
+    }
+    match kind {
+        PhraseKind::Day | PhraseKind::Calendar => true,
+        PhraseKind::InUnits => !is(next, &["from", "after"]),
+        PhraseKind::Weekday => {
+            let counted = is(before, &PART_OF_WEEKDAY) || is(before, &COUNTED);
+            let of_a_period =
+                is(next, &["of"]) || (is(next, &["next", "last"]) && is(next_that, &COUNTED));
+            let numbered = next_that.starts_with(|c: char| c.is_ascii_digit());
+            let day_of_month = (is(next, &["the"]) && numbered)
+                || (next.parse::<u8>().is_ok() && is_month(next_that));
+            let on_day_of_a_period = is(before, &["on"])
+                && is(before_that, &COUNTED)
+                && is(
+                    word_before(bytes, before_that_start).0,
+                    &["next", "last", "this", "following"],
+                );
+            !(counted || of_a_period || day_of_month || on_day_of_a_period)
+        }
+        PhraseKind::Period => {
+            let part_of_it = is_weekday(before)
+                || is(before, &["late", "mid", "middle"])
+                || (is(before, &["of"]) && !is(before_that, &["beginning", "start"]));
+            let day_in_it = is_weekday(next)
+                || (is(next, &["on"]) && (is_weekday(next_that) || is(next_that, &["the"])));
+            !(part_of_it || day_in_it)
+        }
     }
 }
 
@@ -186,7 +273,7 @@ fn relative_day(bytes: &[u8], start: usize, reference: Date) -> DateHit {
     Some((add_days(reference, days)?, end))
 }
 
-/// "this <weekday>", "next <weekday>", or a bare weekday.
+/// "this <weekday>", "next <weekday>", "last <weekday>", or a bare weekday.
 fn weekday_phrase(
     bytes: &[u8],
     start: usize,
@@ -200,6 +287,10 @@ fn weekday_phrase(
     } else if let Some(pos) = after_word_space(bytes, start, "next") {
         let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
         (days_until_weekday_next(current, weekday, policy), end)
+    } else if let Some(pos) = after_word_space(bytes, start, "last") {
+        // The most recent one before the reference date.
+        let (weekday, end) = match_word(bytes, pos, &WEEKDAYS)?;
+        (days_until_weekday_this(current, weekday) - 7, end)
     } else {
         // Unlike "this tuesday", which can be today, a bare weekday always
         // advances: typing "monday" on a Monday means next Monday.
@@ -355,11 +446,7 @@ fn attach_trailing_time(bytes: &[u8], parsed: ParsedDate) -> ParsedDate {
 
 /// The hour, minute, and match end of an "at <time>" phrase.
 fn parse_trailing_time(bytes: &[u8], start_after_date: usize) -> Option<(i8, i8, usize)> {
-    let mut pos = skip_whitespace(bytes, start_after_date);
-    if bytes.get(pos) == Some(&b',') {
-        pos = skip_whitespace(bytes, pos + 1);
-    }
-    let start = after_word_space(bytes, pos, "at")?;
+    let start = after_word_space(bytes, skip_comma(bytes, start_after_date), "at")?;
     if let Some(end) = word_at(bytes, start, "noon") {
         return Some((12, 0, end));
     }
@@ -495,6 +582,46 @@ fn skip_whitespace(bytes: &[u8], mut pos: usize) -> usize {
         pos += 1;
     }
     pos
+}
+
+/// Skips whitespace with at most one comma in it.
+fn skip_comma(bytes: &[u8], pos: usize) -> usize {
+    let pos = skip_whitespace(bytes, pos);
+    match bytes.get(pos) {
+        Some(b',') => skip_whitespace(bytes, pos + 1),
+        _ => pos,
+    }
+}
+
+/// The word that ends just before `pos`, with only whitespace between, and its
+/// start; empty when there is none.
+fn word_before(bytes: &[u8], pos: usize) -> (&str, usize) {
+    let is_space = |at: usize| bytes[at].is_ascii_whitespace();
+    let end = (0..pos)
+        .rev()
+        .find(|&at| !is_space(at))
+        .map_or(0, |at| at + 1);
+    let start = (0..end)
+        .rev()
+        .find(|&at| !is_word_byte(bytes[at]))
+        .map_or(0, |at| at + 1);
+    (ascii_word(&bytes[start..end]), start)
+}
+
+/// The word that starts just after `pos`, with only whitespace between, and its
+/// end; empty when there is none.
+fn word_after(bytes: &[u8], pos: usize) -> (&str, usize) {
+    let start = skip_whitespace(bytes, pos);
+    let length = bytes[start..]
+        .iter()
+        .take_while(|byte| is_word_byte(**byte))
+        .count();
+    let end = start + length;
+    (ascii_word(&bytes[start..end]), end)
+}
+
+fn ascii_word(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).expect("word bytes are ASCII")
 }
 
 /// Positions where a word can start.
@@ -1648,19 +1775,76 @@ mod tests {
         assert_eq!(parsed.datetime, datetime(2026, 2, 23, 10, 0));
     }
 
+    /// The date found in `text` on Wednesday 2026-12-23.
+    fn on_wednesday(text: &str) -> Option<Date> {
+        BasicDateParser::default()
+            .parse(text, date(2026, 12, 23))
+            .map(|parsed| parsed.datetime.date())
+    }
+
     #[test]
-    fn last_tuesday_does_not_parse_as_relative_weekday() {
-        // "last <weekday>" is NOT supported — only "last week" and "last month".
-        // The bare weekday scanner should still pick up "tuesday" though.
-        let parser = BasicDateParser::default();
-        // 2026-02-18 is a Wednesday
-        let parsed = parser
-            .parse("last tuesday", date(2026, 2, 18))
-            .expect("bare tuesday within 'last tuesday' should parse");
-        // Bare "tuesday" from Wednesday = (1-2+7)%7 = 6 → next Tuesday 2026-02-24
-        assert_eq!(parsed.datetime, datetime(2026, 2, 24, 0, 0));
-        // The span should cover only "tuesday", not "last"
-        assert_eq!(&"last tuesday"[parsed.span.0..parsed.span.1], "tuesday");
+    fn last_weekday_is_the_one_just_past() {
+        for (text, day) in [
+            ("last friday", 18),
+            ("last tuesday", 22),
+            ("last Wednesday", 16),
+        ] {
+            assert_eq!(on_wednesday(text), Some(date(2026, 12, day)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_weekday_before_a_calendar_date_does_not_replace_it() {
+        for text in [
+            "Friday, Jan 8",
+            "Friday January 8, 2027",
+            "next friday 2027-01-08",
+        ] {
+            assert_eq!(on_wednesday(text), Some(date(2027, 1, 8)), "{text}");
+        }
+    }
+
+    #[test]
+    fn part_of_a_longer_phrase_is_not_a_date() {
+        for text in [
+            "one week from today",
+            "the day before yesterday",
+            "the day after tomorrow",
+            "in five working days from Wednesday",
+            "in 2 weeks from friday",
+            "two weeks after Jan 5",
+            "a week ago Friday",
+            "first Saturday of November",
+            "last friday of the month",
+            "every month last Friday",
+            "every second friday",
+            "previous friday",
+            "end of next month",
+            "first monday of next month",
+            "friday next week",
+            "next week on friday",
+            "next month on the 5th",
+            "Friday the 8th",
+            "Friday 8 January",
+        ] {
+            assert_eq!(on_wednesday(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn words_around_a_date_that_do_not_change_it_are_ignored() {
+        for (text, month, day) in [
+            ("Finish the report before Friday", 12, 25),
+            ("Away from Monday", 12, 28),
+            ("beginning of next month", 1, 1),
+            ("Plan next week's menu", 12, 28),
+            ("Friday 2 pm", 12, 25),
+            ("First Monday club meets on Jan 4", 1, 4),
+            ("Café friday", 12, 25),
+        ] {
+            let found = on_wednesday(text).map(|found| (found.month(), found.day()));
+            assert_eq!(found, Some((month, day)), "{text}");
+        }
     }
 
     #[test]

@@ -182,7 +182,7 @@ impl App {
             SlotContext::Unmatched => return None,
         };
 
-        let section = view.sections.get(section_index)?;
+        let section = view.layout_section(section_index)?;
         let section_column_index =
             Self::board_column_to_section_column_index(section, self.column_index)?;
         let column = section.columns.get(section_column_index)?;

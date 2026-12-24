@@ -161,6 +161,7 @@ const COLUMNS: &[KeyBinding] = &[
         ("F", "col summary"),
         NumericColumnFocused,
     ),
+    doc("W", "Set column width"),
     doc("s/S or </>", "Sort section by column (asc / desc)"),
 ];
 

@@ -701,6 +701,7 @@ impl App {
                 rows.text("");
                 rows.dim("  Generated from item dates.");
                 rows.dim("  No manual section add/delete/reorder.");
+                rows.dim("  Columns: + on the board adds one to every interval.");
             } else if state.draft.sections.is_empty() {
                 rows.text("  (no sections — n:add)");
             } else if visible.is_empty() {

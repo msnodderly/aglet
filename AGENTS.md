@@ -181,6 +181,10 @@ left/right lane navigation and remembers per-lane selection. View-level
 `hide_dependent_items` is persisted on `View.hide_dependent_items` and is
 applied in CLI/TUI view rendering paths.
 
+A section's saved sort is `Section.sort`. A datebook keeps the columns and sort
+of all its intervals in its first section: look sections up with
+`View::layout_section`.
+
 View-level category aliases live in `views.category_aliases_json` as
 `CategoryId -> alias` display metadata. Do not apply aliases to category
 identity, filters, section titles, generated subsection labels, or board column
@@ -221,6 +225,8 @@ non-actionable (`aglet::can_be_marked_done`). An item with none can be done.
 A title sets the item's date and repeat when its text changes ("every monday").
 Bare `daily`/`weekly`/`monthly` count only in a date field, since in a title they
 usually describe the item. See `BasicDateParser::parse_title`.
+A phrase only half understood ("one week from today") sets no date, and "last
+friday" is the one just past.
 
 `Aglet::unassign_item_manual(...)` reprocesses the item after removing the
 explicit assignment row, so callers generally do not need a second manual

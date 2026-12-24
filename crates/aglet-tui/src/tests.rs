@@ -112,6 +112,7 @@ fn open_category_direct_edit_initializes_rows_in_parent_order_with_alpha_fallbac
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -202,6 +203,7 @@ fn open_category_direct_edit_adds_single_blank_row_when_no_child_assignment_exis
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -337,6 +339,7 @@ fn category_direct_edit_empty_input_shows_full_child_suggestions_excluding_when(
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -422,6 +425,7 @@ fn category_direct_edit_suggestions_follow_active_row_input() {
                 on_remove_unassign: std::collections::HashSet::new(),
                 show_children: false,
                 board_display_mode_override: None,
+                sort: Vec::new(),
             });
             v
         }],
@@ -486,6 +490,7 @@ fn category_direct_edit_enter_prefers_exact_match_over_highlighted_suggestion() 
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -609,6 +614,7 @@ fn category_direct_edit_input_focus_allows_typing_n_a_x() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -675,6 +681,7 @@ fn category_direct_edit_input_focus_plus_adds_row_without_switching_focus() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -740,6 +747,7 @@ fn category_direct_edit_input_focus_plus_is_blocked_for_exclusive_parent() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -796,6 +804,7 @@ fn category_direct_edit_entries_focus_n_and_x_still_add_and_remove_rows() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -867,6 +876,7 @@ fn category_direct_edit_tab_cycles_focus_instead_of_autocomplete_from_suggestion
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -933,6 +943,7 @@ fn category_direct_edit_right_autocompletes_from_suggestions_focus() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -1008,6 +1019,7 @@ fn category_direct_edit_inline_create_confirm_resolves_row_and_stays_open() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
     let item = Item::new("Demo item".to_string());
@@ -1091,6 +1103,7 @@ fn category_direct_edit_save_applies_mixed_diff_and_preserves_non_column_assignm
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1180,6 +1193,7 @@ fn board_cell_enter_opens_category_column_picker_for_non_exclusive_parent() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1232,6 +1246,7 @@ fn board_cell_enter_opens_category_column_picker_for_exclusive_parent() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1282,6 +1297,7 @@ fn category_column_picker_filter_uses_fuzzy_mode_for_category_names() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1352,6 +1368,7 @@ fn category_column_picker_multi_toggle_save_applies_diff_and_preserves_other_ass
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1436,6 +1453,7 @@ fn category_column_picker_cancel_discards_staged_changes() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1505,6 +1523,7 @@ fn category_column_picker_exclusive_selection_replaces_previous_and_never_stages
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1586,6 +1605,7 @@ fn category_column_picker_enter_creates_child_and_saves() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1649,6 +1669,7 @@ fn category_column_picker_rejects_reserved_name_create() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1704,6 +1725,7 @@ fn category_column_picker_accepts_spaces_in_new_category_names() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1768,6 +1790,7 @@ fn category_column_picker_renders_wrapped_full_item_text_context() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1832,6 +1855,7 @@ fn normal_mode_plus_opens_add_column_picker_to_right_of_current_column() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1876,6 +1900,7 @@ fn board_item_column_enter_opens_the_item() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -1917,6 +1942,7 @@ fn board_when_column_enter_opens_when_datetime_editor() {
                 on_remove_unassign: std::collections::HashSet::new(),
                 show_children: false,
                 board_display_mode_override: None,
+                sort: Vec::new(),
             });
             view
         }],
@@ -1988,6 +2014,7 @@ fn setup_when_column_board(
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2254,6 +2281,7 @@ fn normal_mode_plus_opens_add_column_picker_from_item_column_any_position() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2325,6 +2353,7 @@ fn board_add_column_picker_insert_right_of_rightmost_item_column_preserves_item_
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2398,6 +2427,7 @@ fn board_add_column_picker_enter_inserts_exact_match_and_persists() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2470,6 +2500,7 @@ fn board_add_column_picker_allows_nested_non_leaf_heading() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2507,7 +2538,7 @@ fn board_add_column_picker_allows_nested_non_leaf_heading() {
 }
 
 #[test]
-fn board_add_column_picker_rejects_creating_new_leaf_heading() {
+fn board_add_column_picker_does_not_create_categories() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock")
@@ -2534,6 +2565,7 @@ fn board_add_column_picker_rejects_creating_new_leaf_heading() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2558,7 +2590,7 @@ fn board_add_column_picker_rejects_creating_new_leaf_heading() {
         .and_then(|s| s.create_confirm_name.as_deref());
     assert_eq!(confirm_name, None);
     assert!(
-        app.status.contains("must already have subcategories"),
+        app.status.contains("No category named 'BrandNew'"),
         "unexpected status: {}",
         app.status
     );
@@ -2580,73 +2612,6 @@ fn board_add_column_picker_rejects_creating_new_leaf_heading() {
 
     drop(store);
     remove_test_db(&db_path);
-}
-
-#[test]
-fn board_add_column_picker_does_not_reuse_child_category_name_as_column_heading() {
-    let store = Store::open_memory().expect("memory store");
-    let classifier = SubstringClassifier;
-    let aglet = Aglet::new(&store, &classifier);
-
-    let status = Category::new("Status".to_string());
-    let mut test_child = Category::new("Test".to_string());
-    test_child.parent = Some(status.id);
-    let mut base = Category::new("Base".to_string());
-    let mut base_child = Category::new("BaseChild".to_string());
-    base_child.parent = Some(base.id);
-    base.children = vec![base_child.id];
-    for cat in [&status, &test_child, &base, &base_child] {
-        store.create_category(cat).expect("create category");
-    }
-
-    let mut view = View::new("Board".to_string());
-    view.sections.push(Section {
-        title: "Main".to_string(),
-        criteria: Query::default(),
-        columns: vec![Column {
-            kind: ColumnKind::Standard,
-            heading: base.id,
-            width: 12,
-            summary_fn: None,
-        }],
-        item_column_index: 0,
-        on_insert_assign: std::collections::HashSet::new(),
-        on_remove_unassign: std::collections::HashSet::new(),
-        show_children: false,
-        board_display_mode_override: None,
-    });
-    store.create_view(&view).expect("create view");
-
-    let mut app = App::default();
-    app.refresh(&store).expect("refresh");
-    app.set_view_selection_by_name("Board");
-    app.refresh(&store).expect("refresh board");
-    app.column_index = 1;
-
-    app.handle_key(KeyCode::Char('+').into(), &aglet)
-        .expect("open add-column picker");
-    for ch in "Test".chars() {
-        app.handle_key(KeyCode::Char(ch).into(), &aglet)
-            .expect("type");
-    }
-    app.handle_key(KeyCode::Enter.into(), &aglet)
-        .expect("attempt insert/create");
-
-    assert_eq!(app.mode, Mode::BoardAddColumnPicker);
-    let confirm_name = app
-        .board_add_column
-        .as_ref()
-        .and_then(|s| s.create_confirm_name.as_deref());
-    assert_eq!(confirm_name, None);
-    assert!(
-        app.status.contains("exists under 'Status'"),
-        "unexpected status: {}",
-        app.status
-    );
-    let saved = store
-        .get_view(app.current_view().expect("current view").id)
-        .expect("saved view");
-    assert_eq!(saved.sections[0].columns.len(), 1, "no new column inserted");
 }
 
 #[test]
@@ -2697,6 +2662,7 @@ fn board_add_column_picker_excludes_existing_section_columns() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -2777,6 +2743,7 @@ fn board_add_column_picker_render_survives_empty_matches_after_typing() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
     store
@@ -3302,6 +3269,7 @@ fn board_column_reorder_shift_keys_move_item_column() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -3372,6 +3340,7 @@ fn board_column_reorder_and_remove_visidata_keys_update_columns() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -3460,6 +3429,7 @@ fn board_g_prefix_rejects_removed_gh_gl_bindings() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -3530,6 +3500,7 @@ fn board_column_reorder_preserves_slot_focus_when_item_exists_in_multiple_sectio
             on_remove_unassign: std::collections::HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
     }
     store.create_view(&view).expect("create view");
@@ -3671,6 +3642,7 @@ fn view_edit_auto_assign_lint_app(auto_assign_in_criteria: bool) -> App {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     let mut view = View::new("Board".to_string());
     view.sections.push(section);
@@ -5211,6 +5183,7 @@ fn normal_mode_u_toggles_hide_dependent_items_session_only() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -5286,6 +5259,7 @@ fn hide_dependent_session_toggle_resets_on_view_switch() {
             on_remove_unassign: std::collections::HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
         store.create_view(&view).expect("create view");
     }
@@ -5883,6 +5857,7 @@ fn normal_mode_f_cycles_numeric_column_format() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -5978,6 +5953,7 @@ fn normal_mode_f_format_cycle_does_not_reclassify_items() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -6049,6 +6025,7 @@ fn normal_mode_tab_and_backtab_switch_sections_without_wrapping() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section_alpha
         .criteria
@@ -6062,6 +6039,7 @@ fn normal_mode_tab_and_backtab_switch_sections_without_wrapping() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section_beta
         .criteria
@@ -6155,6 +6133,7 @@ fn normal_mode_z_toggles_view_card_display_mode() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section.criteria.set_criterion(CriterionMode::And, ready.id);
 
@@ -6217,6 +6196,7 @@ fn normal_mode_m_toggles_view_section_flow() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section.criteria.set_criterion(CriterionMode::And, ready.id);
 
@@ -6789,6 +6769,7 @@ fn compact_section_borders_keep_column_headers_in_top_border() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -7124,6 +7105,7 @@ fn normal_mode_footer_hints_hide_numeric_shortcuts_for_non_numeric_column_focus(
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -8804,6 +8786,7 @@ fn normal_mode_space_toggles_selection_and_esc_clears_before_filter() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -8851,6 +8834,7 @@ fn refresh_prunes_selected_items_that_are_no_longer_visible() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -8889,6 +8873,7 @@ fn cycle_view_clears_transient_selection() {
             on_remove_unassign: HashSet::new(),
             show_children: false,
             board_display_mode_override: None,
+            sort: Vec::new(),
         });
         store.create_view(&view).expect("create view");
     }
@@ -8926,6 +8911,7 @@ fn normal_mode_header_and_footer_reflect_active_selection() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -8993,6 +8979,7 @@ fn normal_mode_a_with_selection_opens_batch_assign_picker() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9043,6 +9030,7 @@ fn batch_assign_picker_space_assigns_existing_category_to_selected_items() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9104,6 +9092,7 @@ fn batch_assign_picker_enter_assigns_existing_category_and_closes() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9158,6 +9147,7 @@ fn batch_assign_input_creates_category_and_assigns_selected_items() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9230,6 +9220,7 @@ fn batch_assign_picker_renders_mixed_checkbox_state_for_selected_items() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9367,6 +9358,7 @@ fn item_assign_picker_backtab_cycles_between_panes() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -9659,6 +9651,7 @@ fn item_assign_view_pane_enter_applies_and_closes() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     backlog_section
         .criteria
@@ -9673,6 +9666,7 @@ fn item_assign_view_pane_enter_applies_and_closes() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     ready_section
         .criteria
@@ -9746,6 +9740,7 @@ fn item_assign_preview_matches_subsumption_driven_section_membership() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     work_section
         .criteria
@@ -10024,6 +10019,7 @@ fn batch_assign_picker_esc_preserves_selection_without_changes() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -10075,6 +10071,7 @@ fn batch_assign_picker_esc_after_changes_clears_selection() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -10349,6 +10346,7 @@ fn assign_picker_hides_system_views_from_assignment_targets() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store
         .create_view(&project_view)
@@ -10407,6 +10405,7 @@ fn normal_mode_x_with_selection_opens_batch_delete_confirm() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -10457,6 +10456,7 @@ fn batch_delete_confirm_y_deletes_selected_items_and_clears_selection() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -10509,6 +10509,7 @@ fn batch_delete_confirm_esc_preserves_selected_items() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -15062,6 +15063,7 @@ fn bucket_target_set_mut_supports_view_targets() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let view_virtual = bucket_target_set_mut(&mut view, BucketEditTarget::ViewVirtualInclude, None)
@@ -15260,6 +15262,7 @@ fn board_legacy_rows_keep_item_and_categories_visually_separated_when_truncated(
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15332,6 +15335,7 @@ fn board_legacy_when_column_shows_date_without_time() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15407,6 +15411,7 @@ fn board_dynamic_rows_keep_adjacent_columns_separated_when_truncated() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15492,6 +15497,7 @@ fn board_dynamic_when_column_shows_date_without_time() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15567,6 +15573,7 @@ fn board_column_header_uses_view_alias_for_numeric_heading() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15619,6 +15626,7 @@ fn board_legacy_column_labels_render_in_top_border() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15720,6 +15728,7 @@ fn board_dynamic_column_labels_render_in_top_border() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15829,6 +15838,7 @@ fn board_inline_border_keeps_adjacent_labels_visibly_separated() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15923,6 +15933,7 @@ fn board_inline_border_shows_item_label_when_item_column_is_reordered() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -15988,6 +15999,7 @@ fn store_section_roundtrip_smoke() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.update_view(&updated).expect("update_view");
     let saved = store
@@ -16067,6 +16079,7 @@ fn view_edit_section_details_render_plain_focus_prefix_and_field_footer() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
     if let Some(state) = &mut app.view_edit_state {
@@ -16658,6 +16671,7 @@ fn view_edit_inline_input_intercepts_keys_before_region() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17438,6 +17452,7 @@ fn view_edit_section_details_field_count_is_nine() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17534,6 +17549,7 @@ fn view_edit_section_details_enter_opens_picker_backed_rows() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17630,6 +17646,7 @@ fn view_edit_section_layout_space_toggles_split_mode() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17697,6 +17714,7 @@ fn view_edit_h_does_not_toggle_section_layout() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17757,6 +17775,7 @@ fn view_edit_section_x_prompts_before_delete_and_y_confirms() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -17834,6 +17853,7 @@ fn view_edit_section_details_x_prompts_before_delete() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18102,6 +18122,7 @@ fn view_edit_section_lowercase_n_inserts_below_current_and_starts_title_edit() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Bravo".to_string(),
@@ -18112,6 +18133,7 @@ fn view_edit_section_lowercase_n_inserts_below_current_and_starts_title_edit() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18166,6 +18188,7 @@ fn view_edit_section_uppercase_n_inserts_above_current_and_starts_title_edit() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Bravo".to_string(),
@@ -18176,6 +18199,7 @@ fn view_edit_section_uppercase_n_inserts_above_current_and_starts_title_edit() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18229,6 +18253,7 @@ fn view_edit_section_uppercase_jk_reorders_sections() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Bravo".to_string(),
@@ -18239,6 +18264,7 @@ fn view_edit_section_uppercase_jk_reorders_sections() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18290,6 +18316,7 @@ fn view_edit_sections_up_from_first_row_focuses_view_settings() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18413,6 +18440,7 @@ fn view_edit_slash_opens_section_filter_and_esc_clears_filter_before_close() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Bravo".to_string(),
@@ -18423,6 +18451,7 @@ fn view_edit_slash_opens_section_filter_and_esc_clears_filter_before_close() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
 
@@ -18489,6 +18518,7 @@ fn view_edit_section_filter_uses_fuzzy_mode_for_section_titles() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Backlog".to_string(),
@@ -18499,6 +18529,7 @@ fn view_edit_section_filter_uses_fuzzy_mode_for_section_titles() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let mut app = App {
@@ -18613,6 +18644,7 @@ fn view_edit_preview_renders_on_narrow_terminal_without_panic() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     app.open_view_edit(view, 0);
     app.handle_view_edit_key(KeyCode::Char('p').into(), &aglet)
@@ -18729,14 +18761,13 @@ fn view_edit_section_c_opens_columns_picker_and_toggles_column() {
 }
 
 #[test]
-fn section_column_picker_shows_but_blocks_leaf_tag_headings() {
-    let (store, db_path) = make_test_store_with_view("col-picker-leaf-tag");
+fn section_column_picker_accepts_an_empty_category() {
+    let (store, db_path) = make_test_store_with_view("col-picker-empty-tag");
     let classifier = SubstringClassifier;
     let aglet = Aglet::new(&store, &classifier);
 
-    // Leaf tag category — should be visible but ineligible in the column picker.
-    let leaf = Category::new("OrphanTag".to_string());
-    store.create_category(&leaf).expect("create leaf");
+    let empty = Category::new("Contacts".to_string());
+    store.create_category(&empty).expect("create empty");
 
     let mut app = App::default();
     app.refresh(&store).expect("refresh");
@@ -18757,49 +18788,21 @@ fn section_column_picker_shows_but_blocks_leaf_tag_headings() {
     app.handle_view_edit_key(KeyCode::Char('c').into(), &aglet)
         .unwrap();
 
-    let leaf_idx = app
+    let empty_idx = app
         .category_rows
         .iter()
-        .position(|r| r.name == "OrphanTag")
+        .position(|r| r.name == "Contacts")
         .unwrap();
-    let visible_indices = app
-        .view_edit_state
-        .as_ref()
-        .map(|state| app.view_edit_filtered_category_row_indices(state))
-        .unwrap();
-    assert!(
-        visible_indices.contains(&leaf_idx),
-        "leaf tag category should remain visible in column picker"
-    );
-    let backend = TestBackend::new(140, 35);
-    let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal.draw(|frame| app.draw(frame)).expect("render");
-    let rendered = terminal_buffer_lines(&terminal).join("\n");
-    assert!(rendered.contains("OrphanTag"));
-    assert!(
-        !rendered.contains("leaf tag"),
-        "ineligible reason should not be rendered inline: {rendered}"
-    );
-
-    // Attempt to toggle the ineligible leaf category.
     if let Some(state) = &mut app.view_edit_state {
-        state.picker_index = leaf_idx;
+        state.picker_index = empty_idx;
     }
     app.handle_view_edit_key(KeyCode::Enter.into(), &aglet)
         .unwrap();
 
-    // OrphanTag should NOT have been added (filtered out).
-    assert!(
-        !app.view_edit_state.as_ref().unwrap().draft.sections[0]
-            .columns
-            .iter()
-            .any(|c| c.heading == leaf.id),
-        "leaf tag category should not be selectable as a column heading"
-    );
-    assert!(
-        app.status.contains("leaf tag"),
-        "ineligible toggle should explain why it is blocked"
-    );
+    assert!(app.view_edit_state.as_ref().unwrap().draft.sections[0]
+        .columns
+        .iter()
+        .any(|column| column.heading == empty.id));
 
     remove_test_db(&db_path);
 }
@@ -19148,6 +19151,7 @@ fn make_two_section_store(suffix: &str) -> (Store, std::path::PathBuf) {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section_work
         .criteria
@@ -19162,6 +19166,7 @@ fn make_two_section_store(suffix: &str) -> (Store, std::path::PathBuf) {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section_personal
         .criteria
@@ -19433,6 +19438,7 @@ fn vertical_section_tab_keeps_section_scroll_offset_stable() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     backlog_section
         .criteria
@@ -19447,6 +19453,7 @@ fn vertical_section_tab_keeps_section_scroll_offset_stable() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     ready_section
         .criteria
@@ -19539,6 +19546,7 @@ fn horizontal_multiline_cards_wrap_titles_and_use_label_metadata() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     ready_section
         .criteria
@@ -19553,6 +19561,7 @@ fn horizontal_multiline_cards_wrap_titles_and_use_label_metadata() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     in_progress_section
         .criteria
@@ -19657,6 +19666,7 @@ fn render_non_datebook_empty_sections_mode(mode: EmptySections) -> String {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     view.sections.push(Section {
         title: "Empty".to_string(),
@@ -19667,6 +19677,7 @@ fn render_non_datebook_empty_sections_mode(mode: EmptySections) -> String {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
 
     let app_item = Item::new("visible item".to_string());
@@ -19767,6 +19778,7 @@ fn horizontal_section_tab_keeps_lane_scroll_offset_stable() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     backlog_section
         .criteria
@@ -19781,6 +19793,7 @@ fn horizontal_section_tab_keeps_lane_scroll_offset_stable() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     ready_section
         .criteria
@@ -19865,6 +19878,7 @@ fn horizontal_singleline_cards_preserve_glyphs() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section.criteria.set_criterion(CriterionMode::And, ready.id);
 
@@ -20192,6 +20206,7 @@ fn fuzzy_search_ranks_title_matches_before_substring_fallback_and_uses_sort_as_t
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -20268,6 +20283,7 @@ fn fuzzy_search_preserves_note_category_and_uuid_substring_fallbacks() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -20503,6 +20519,7 @@ fn board_sorting_new_column_becomes_primary_and_previous_becomes_secondary() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -20531,7 +20548,7 @@ fn board_sorting_new_column_becomes_primary_and_previous_becomes_secondary() {
             "Charlie".to_string()
         ]
     );
-    assert_eq!(app.slot_sort_keys[0].len(), 2);
+    assert_eq!(app.slot_sort(&app.slots[0]).len(), 2);
 
     remove_test_db(&db_path);
 }
@@ -20590,6 +20607,7 @@ fn board_sorting_numeric_missing_values_are_last_for_asc_and_desc() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -20601,7 +20619,10 @@ fn board_sorting_numeric_missing_values_are_last_for_asc_and_desc() {
     app.column_index = 1;
     app.handle_key(KeyCode::Char('s').into(), &aglet)
         .expect("sort cost asc");
-    assert_eq!(app.slot_sort_keys[0][0].direction, SortDirection::Asc);
+    assert_eq!(
+        app.slot_sort(&app.slots[0])[0].direction,
+        SortDirection::Asc
+    );
     let asc_order: Vec<String> = app.slots[0]
         .items
         .iter()
@@ -20614,7 +20635,10 @@ fn board_sorting_numeric_missing_values_are_last_for_asc_and_desc() {
 
     app.handle_key(KeyCode::Char('s').into(), &aglet)
         .expect("sort cost desc");
-    assert_eq!(app.slot_sort_keys[0][0].direction, SortDirection::Desc);
+    assert_eq!(
+        app.slot_sort(&app.slots[0])[0].direction,
+        SortDirection::Desc
+    );
     let desc_order: Vec<String> = app.slots[0]
         .items
         .iter()
@@ -20628,7 +20652,7 @@ fn board_sorting_numeric_missing_values_are_last_for_asc_and_desc() {
     app.handle_key(KeyCode::Char('s').into(), &aglet)
         .expect("clear sort");
     assert!(
-        app.slot_sort_keys[0].is_empty(),
+        app.slot_sort(&app.slots[0]).is_empty(),
         "third sort press on primary should clear that key"
     );
 
@@ -20687,6 +20711,7 @@ fn board_sorting_angle_brackets_alias_ascending_and_descending_sort() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create board view");
 
@@ -20698,11 +20723,17 @@ fn board_sorting_angle_brackets_alias_ascending_and_descending_sort() {
     app.column_index = 1;
     app.handle_key(KeyCode::Char('<').into(), &aglet)
         .expect("ascending sort alias");
-    assert_eq!(app.slot_sort_keys[0][0].direction, SortDirection::Asc);
+    assert_eq!(
+        app.slot_sort(&app.slots[0])[0].direction,
+        SortDirection::Asc
+    );
 
     app.handle_key(KeyCode::Char('>').into(), &aglet)
         .expect("descending sort alias");
-    assert_eq!(app.slot_sort_keys[0][0].direction, SortDirection::Desc);
+    assert_eq!(
+        app.slot_sort(&app.slots[0])[0].direction,
+        SortDirection::Desc
+    );
 
     remove_test_db(&db_path);
 }
@@ -20787,6 +20818,7 @@ fn board_render_summary_row_supports_all_summary_functions() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -20851,6 +20883,7 @@ fn shift_f_cycles_column_summary_fn() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -20916,6 +20949,7 @@ fn shift_f_on_non_numeric_column_is_noop() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -20988,6 +21022,7 @@ fn setup_numeric_column_board(
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -21196,6 +21231,7 @@ fn hide_dependent_items_view_setting_filters_blocked_items_from_slots() {
         on_remove_unassign: std::collections::HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     });
     store.create_view(&view).expect("create view");
 
@@ -21257,6 +21293,7 @@ fn moving_from_unmatched_to_section_preserves_view_remove_side_effect_categories
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     section.criteria.set_criterion(CriterionMode::And, ready.id);
     view.sections.push(section);
@@ -21323,6 +21360,7 @@ fn moving_between_sections_reports_on_remove_unassigned_categories() {
         on_remove_unassign: HashSet::from([needs_review.id]),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     ready_section
         .criteria
@@ -21337,6 +21375,7 @@ fn moving_between_sections_reports_on_remove_unassigned_categories() {
         on_remove_unassign: HashSet::new(),
         show_children: false,
         board_display_mode_override: None,
+        sort: Vec::new(),
     };
     in_progress_section
         .criteria

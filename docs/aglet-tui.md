@@ -72,6 +72,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `H` / `L`              | Move board column left / right                |
 | `f`                    | Cycle numeric column format                   |
 | `F`                    | Cycle column summary (Sum/Avg/Min/Max/Count)  |
+| `W`                    | Set column width                              |
 | `s` / `S` or `<` / `>` | Sort section by column (ascending/descending) |
 
 **Views**
@@ -951,8 +952,9 @@ have a per-section summary.
 TUI steps  
 Press `+` to add a board column and `-`, then
 `y`, to remove one.
-Use `H` / `L` to move a column left or right, and
-`Enter` on a column cell to edit a value.
+Use `H` / `L` to move a column left or right,
+`W` to set its width, and `Enter` on a column cell to
+edit a value.
 
 CLI steps  
     aglet view column add <VIEW> 0 Cost --summary sum    # in the first section
@@ -960,10 +962,19 @@ CLI steps
     aglet view column remove <VIEW> 0 Cost
 
 How it works  
-A column heading is a numeric category, When, or a category with
-subcategories, such as Status. The last kind shows which subcategory each
-item has. A numeric column can carry a summary function shown in the section
-footer.
+A column heading is a numeric category, When, or any other category, such as
+Status. The last kind shows which subcategory each item has; a name typed in
+a cell becomes a new subcategory, so the heading can start empty. A numeric
+column can carry a summary function shown in the section footer.
+
+Width  
+A column with no width of its own shares the space the item text does not
+need. `W` gives it a fixed width of 8 or more; an empty width
+makes it automatic again.
+
+Datebooks  
+A column added in one interval of a datebook is added to all of them. In the
+CLI, use section 0.
 
 Note  
 There is no free-text column type.
@@ -982,8 +993,7 @@ count.
 
 TUI steps  
 Press `F` to cycle a numeric column's summary (Sum / Avg / Min /
-Max / Count). Sort a section by a column with `s` / `S` (or
-`<` / `>`).
+Max / Count).
 
 CLI steps  
     aglet view set-summary <VIEW> 0 Cost avg
@@ -1000,6 +1010,33 @@ summary function.
 [Add a column](#add-a-column),
 [Numeric categories](aglet-manual.md#numeric-categories),
 [Format a numeric column](#format-a-numeric-column)
+
+### Sort a Section
+
+Purpose  
+Order the items of a section by a column. The sort is saved with the section.
+
+TUI steps  
+On the column, press `s` (or `<`) to sort up, again to
+sort down, and again to stop. `S` (or `>`) sorts down
+at once. Sort by a second column and the first one orders the ties.
+
+CLI steps  
+    aglet view section update <VIEW> 0 --sort Priority --sort When
+    aglet view section update <VIEW> 0 --clear-sort
+
+How it works  
+A numeric column sorts by its value and When by date. An exclusive category,
+such as Priority, sorts in the order of its subcategories in the category
+manager; any other category sorts by name. Items with no value come last.
+
+Note  
+Items outside every section, as in All Items, have nowhere to keep a sort. Theirs
+lasts until you change views.
+
+**See also**  
+[Add a column](#add-a-column),
+[Exclusive categories](aglet-manual.md#exclusive-categories)
 
 ### Create a Datebook View
 

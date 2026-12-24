@@ -83,7 +83,7 @@ impl App {
                     if let Some(existing_index) =
                         section.columns.iter().position(|col| col.heading == cat_id)
                     {
-                        section.columns.remove(existing_index);
+                        section.remove_column(existing_index);
                     } else if let Some(cat) = self.categories.iter().find(|c| c.id == cat_id) {
                         if let Some(reason) = column_heading_ineligibility_reason(cat) {
                             self.status = format!(
@@ -95,7 +95,7 @@ impl App {
                         section.columns.push(Column {
                             kind: column_kind_for_heading(cat),
                             heading: cat_id,
-                            width: 12,
+                            width: Column::DEFAULT_WIDTH,
                             summary_fn: None,
                         });
                     }

@@ -20,8 +20,10 @@ this file as a routing checklist when changing the named area.
 - Board/table columns are stored on `View.sections[*].columns` inside
   `views.sections_json`. `views.columns_json` is legacy and ignored by
   `Store::row_to_view`.
-- CLI `aglet view show` does not display section column definitions; board
-  column changes are TUI-visible today.
+- Find the section behind a lane with `View::layout_section`, not
+  `sections.get`: every interval of a datebook uses the first one.
+- `Column::DEFAULT_WIDTH` (12) means automatic: the column shares spare space.
+  Any other width is drawn as it is.
 - View creation via `ViewPicker -> n` opens a name input, then a new unsaved
   ViewEdit draft. Persist only from ViewEdit save; cancel paths must not create
   partial views.

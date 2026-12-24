@@ -129,6 +129,8 @@ pub(crate) enum NameInputContext {
         picker_index: usize,
     },
     NumericValueEdit,
+    /// The width of the board column under the cursor.
+    ColumnWidth,
     WhenDateEdit,
     CategoryCreate,
     OllamaBaseUrl,
@@ -201,42 +203,6 @@ pub(crate) struct BoardAddColumnState {
     pub(crate) create_confirm_name: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum SlotSortColumn {
-    ItemText,
-    SectionColumn {
-        heading: CategoryId,
-        kind: ColumnKind,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct SlotSortKey {
-    pub(crate) column: SlotSortColumn,
-    pub(crate) direction: SortDirection,
-}
-
-impl SlotSortKey {
-    /// The core sort key this board column sorts by.
-    pub(crate) fn to_sort_key(self) -> SortKey {
-        let field = match self.column {
-            SlotSortColumn::ItemText => SortField::ItemText,
-            SlotSortColumn::SectionColumn {
-                kind: ColumnKind::When,
-                ..
-            } => SortField::WhenDate,
-            SlotSortColumn::SectionColumn {
-                heading,
-                kind: ColumnKind::Standard,
-            } => SortField::Category(heading),
-        };
-        SortKey {
-            field,
-            direction: self.direction,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct GlobalSearchSession {
     pub(crate) return_view_name: Option<String>,
@@ -244,6 +210,6 @@ pub(crate) struct GlobalSearchSession {
     pub(crate) return_item_index: usize,
     pub(crate) return_column_index: usize,
     pub(crate) return_section_filters: Vec<Option<String>>,
-    pub(crate) return_slot_sort_keys: Vec<Vec<SlotSortKey>>,
+    pub(crate) return_unmatched_sort: Vec<SortKey>,
     pub(crate) return_search_text: String,
 }

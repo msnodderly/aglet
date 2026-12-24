@@ -288,11 +288,7 @@ fn summary_line(items: &[Item], layout: &SlotLayout) -> Option<Line<'static>> {
             ),
             None => format!("{}=-", spec.summary_fn.label()),
         };
-        let display = if label.len() > width {
-            label[..width].to_string()
-        } else {
-            format!("{:>width$}", label, width = width)
-        };
+        let display = format!("{:>width$}", truncate_board_cell(&label, width));
         spans.push(Span::styled(display, summary_style));
     }
     // Fill remaining width with reversed background.
@@ -329,7 +325,7 @@ impl App {
         let view = self.current_view();
         slot.context
             .section_index()
-            .and_then(|index| view?.sections.get(index)?.board_display_mode_override)
+            .and_then(|index| view?.layout_section(index)?.board_display_mode_override)
             .or(view.map(|view| view.board_display_mode))
             .unwrap_or(BoardDisplayMode::SingleLine)
     }
@@ -894,10 +890,8 @@ impl App {
         let multi_line =
             self.effective_board_display_mode_for_slot(slot) == BoardDisplayMode::MultiLine;
         let is_selected_slot = slot_index == self.slot_index;
-        let section = slot
-            .context
-            .section_index()
-            .and_then(|index| self.current_view()?.sections.get(index))
+        let section = self
+            .slot_section(slot)
             .filter(|section| !section.columns.is_empty());
         let layout = match section {
             Some(section) => {
@@ -967,7 +961,7 @@ impl App {
 
         // Split the slot area: table on top, optional 1-line summary footer.
         let (table_area, summary) = match summary_line(&slot.items, &layout) {
-            Some(summary) if slot_area.height > 4 => {
+            Some(summary) if slot_area.height > 3 => {
                 let [table_area, summary_area] =
                     Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(slot_area);
                 (table_area, Some((summary_area, summary)))
