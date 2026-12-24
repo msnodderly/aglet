@@ -101,7 +101,7 @@ pub(crate) fn cmd_edit(
         && values.is_empty()
     {
         return Err(
-            "nothing to update\n\nUsage: aglet edit <ITEM_ID> [TEXT] [--note <NOTE>] [--append-note <TEXT>] [--note-stdin] [--clear-note] [--done <true|false>] [--when <DATE>] [--clear-when] [--recurrence <RULE>] [--clear-recurrence] [--category <NAME>] [--value <CATEGORY=NUMBER>]\n\nExamples:\n  aglet edit <id> \"new text here\"\n  aglet edit <id> --note \"updated note\"\n  aglet edit <id> --append-note \"extra info\"\n  printf \"line one\\nline two\\n\" | aglet edit <id> --note-stdin\n  aglet edit <id> \"new text\" --note \"and note\"\n  aglet edit <id> --clear-note\n  aglet edit <id> --category Urgent --value Cost=300\n  aglet edit <id> --done true\n  aglet edit <id> --done false\n  aglet edit <id> --when 2026-02-20\n  aglet edit <id> --clear-when\n  aglet edit <id> --recurrence \"every friday\"\n  aglet edit <id> --clear-recurrence".into()
+            "nothing to update\n\nUsage: aglet edit <ITEM_ID> [TEXT] [--note <NOTE>] [--append-note <TEXT>] [--note-stdin] [--clear-note] [--done <true|false>] [--when <DATE>] [--clear-when] [--recurrence <RULE>] [--clear-recurrence] [--category <NAME>] [--value <CATEGORY=VALUE>]\n\nExamples:\n  aglet edit <id> \"new text here\"\n  aglet edit <id> --note \"updated note\"\n  aglet edit <id> --append-note \"extra info\"\n  printf \"line one\\nline two\\n\" | aglet edit <id> --note-stdin\n  aglet edit <id> \"new text\" --note \"and note\"\n  aglet edit <id> --clear-note\n  aglet edit <id> --category Urgent --value Cost=300 --value Due=friday\n  aglet edit <id> --done true\n  aglet edit <id> --done false\n  aglet edit <id> --when 2026-02-20\n  aglet edit <id> --clear-when\n  aglet edit <id> --recurrence \"every friday\"\n  aglet edit <id> --clear-recurrence".into()
         );
     }
     if when.is_some() && clear_when {
@@ -288,12 +288,16 @@ pub(crate) fn cmd_show(store: &Store, item_id_str: String) -> CliResult {
     rows.sort_by_key(|(name, _, _)| name.to_ascii_lowercase());
     for (name, category_id, assignment) in rows {
         let origin = assignment.origin.as_deref().unwrap_or("-");
-        let value_suffix = assignment.numeric_value.map_or(String::new(), |value| {
-            let category = categories.iter().find(|c| c.id == *category_id);
-            let format = category.and_then(|c| c.numeric_format.as_ref());
-            let cell = aglet_core::numeric_format::format_numeric_cell(Some(value), format);
-            format!(" = {cell}")
-        });
+        let value_suffix = match assignment.value() {
+            Some(CategoryValue::Number(number)) => {
+                let category = categories.iter().find(|c| c.id == *category_id);
+                let format = category.and_then(|c| c.numeric_format.as_ref());
+                let cell = aglet_core::numeric_format::format_numeric_cell(Some(number), format);
+                format!(" = {cell}")
+            }
+            Some(date) => format!(" = {date}"),
+            None => String::new(),
+        };
         println!(
             "  {name}{value_suffix} | {:?} | {origin}",
             assignment.source()

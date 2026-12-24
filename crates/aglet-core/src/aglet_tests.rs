@@ -17,8 +17,8 @@ use crate::error::AgletError;
 use crate::matcher::SubstringClassifier;
 use crate::model::{
     Action, Assignment, AssignmentExplanation, AssignmentSource, Category, CategoryId,
-    CategoryValueKind, Condition, CriterionMode, Item, ItemId, ItemLinkKind, Query, Section, View,
-    WhenBucket, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
+    CategoryValue, CategoryValueKind, Condition, CriterionMode, Item, ItemId, ItemLinkKind, Query,
+    Section, View, WhenBucket, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
 };
 use crate::query::{resolve_view, resolve_when_bucket};
 use crate::store::Store;
@@ -60,6 +60,7 @@ fn manual_assignment(origin: &str) -> Assignment {
         origin: Some(origin.to_string()),
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     }
 }
 
@@ -4573,4 +4574,86 @@ fn semantic_classification_after_cheap_save_queues_the_llm_suggestion() {
         .get_assignments_for_item(item.id)
         .unwrap()
         .contains_key(&work.id));
+}
+
+#[test]
+fn the_next_repeat_moves_dates_under_categories_by_as_many_days_as_when() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let mut due = category("Due", false);
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).unwrap();
+
+    let mut item = Item::new("Write the report".to_string());
+    item.when_date = Some(jiff::civil::date(2026, 12, 28).at(0, 0, 0, 0));
+    item.recurrence_rule = Some(RecurrenceRule {
+        frequency: RecurrenceFrequency::Weekly,
+        interval: 1,
+        weekday: None,
+        day_of_month: None,
+        month: None,
+        weekdays_only: None,
+    });
+    store.create_item(&item).unwrap();
+    let friday = jiff::civil::date(2027, 1, 1).at(17, 0, 0, 0);
+    aglet
+        .assign_item_value_manual(item.id, due.id, CategoryValue::Date(friday), None)
+        .unwrap();
+
+    let next = aglet.mark_item_done(item.id).unwrap().successor_item_id;
+    let next = store.get_item(next.unwrap()).unwrap();
+    assert_eq!(
+        next.when_date,
+        Some(jiff::civil::date(2027, 1, 4).at(0, 0, 0, 0))
+    );
+    assert_eq!(
+        next.assignments[&due.id].date_value,
+        Some(jiff::civil::date(2027, 1, 8).at(17, 0, 0, 0))
+    );
+}
+
+/// An item under a Date category always has a date there, so nothing that has
+/// no date to give can assign one.
+#[test]
+fn only_a_date_assigns_a_date_category() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let mut due = category("Due", true);
+    due.value_kind = CategoryValueKind::Date;
+    let work = category("Work", true);
+    store.create_category(&work).unwrap();
+    let requires = |category_id| {
+        let mut query = Query::default();
+        query.set_criterion(CriterionMode::And, category_id);
+        query
+    };
+    due.conditions.push(Condition::Profile {
+        criteria: Box::new(requires(work.id)),
+    });
+    store.create_category(&due).unwrap();
+
+    let item = Item::new("Work due soon".to_string());
+    aglet
+        .create_item_with(&item, SaveOptions::on(jiff::civil::date(2026, 12, 23)))
+        .unwrap();
+    let section = Section {
+        criteria: requires(due.id),
+        ..Section::default()
+    };
+    aglet
+        .insert_item_in_section(item.id, &View::new("Deadlines".to_string()), &section)
+        .unwrap();
+    let assignments = store.get_assignments_for_item(item.id).unwrap();
+    assert!(assignments.contains_key(&work.id));
+    assert!(!assignments.contains_key(&due.id));
+
+    let by_hand = aglet.assign_item_manual(item.id, due.id, None).unwrap_err();
+    assert!(by_hand.to_string().contains("needs a date"), "{by_hand}");
+    let targets = HashSet::from([due.id]);
+    let action = aglet
+        .add_category_action(work.id, Action::Assign { targets })
+        .unwrap_err();
+    assert!(action.to_string().contains("needs a date"), "{action}");
 }

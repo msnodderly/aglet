@@ -330,6 +330,11 @@ impl App {
                 let value = item.assignments[&category.id].numeric_value;
                 let text = format_numeric_cell(value, category.numeric_format.as_ref());
                 (category.name.clone(), text)
+            } else if let Some(date) = item.assignments[&category.id].date_value {
+                (
+                    category.name.clone(),
+                    aglet_core::dates::format_human_datetime(date),
+                )
             } else {
                 let parent = category.parent.and_then(|id| self.category_name(id));
                 let label = parent.unwrap_or("Categories").to_string();

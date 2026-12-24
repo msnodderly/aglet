@@ -145,7 +145,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 **Note** The reorder keys work in the tree, with no filter set.
 
-**Details** The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag or Numeric), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.
+**Details** The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag, Numeric, or Date), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.
 
 **See also**  
 [Categories](aglet-manual.md#categories),

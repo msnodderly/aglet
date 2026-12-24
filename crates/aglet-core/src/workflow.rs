@@ -71,8 +71,7 @@ pub fn resolve_workflow_config(store: &Store) -> Result<Option<ResolvedWorkflowC
     };
     // Reserved and numeric categories cannot serve as workflow states.
     let usable = |category: &Category| {
-        category.value_kind != CategoryValueKind::Numeric
-            && !is_reserved_category_name(&category.name)
+        category.value_kind == CategoryValueKind::Tag && !is_reserved_category_name(&category.name)
     };
     Ok(
         (usable(&ready) && usable(&claim)).then_some(ResolvedWorkflowConfig {

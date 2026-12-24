@@ -21,7 +21,7 @@ macro_rules! model_value_enum {
     };
 }
 
-model_value_enum!(CategoryTypeArg => CategoryValueKind { Tag, Numeric });
+model_value_enum!(CategoryTypeArg => CategoryValueKind { Tag, Numeric, Date });
 model_value_enum!(DateSourceArg => DateSource { When, Entry, Done });
 model_value_enum!(ConditionMatchModeArg => ConditionMatchMode { Any, All });
 model_value_enum!(CliSummaryFn => SummaryFn { None, Sum, Avg, Min, Max, Count });
@@ -220,7 +220,7 @@ pub(crate) struct AddArgs {
     /// Category to assign after item creation. Repeat for multiple categories.
     #[arg(long = "category")]
     pub(crate) categories: Vec<String>,
-    /// Numeric category assignment in CATEGORY=NUMBER form. Repeat as needed.
+    /// Number or date for a category, as CATEGORY=VALUE (Cost=300, Due=friday). Repeat as needed.
     #[arg(long = "value")]
     pub(crate) values: Vec<String>,
 }
@@ -262,7 +262,7 @@ pub(crate) struct EditArgs {
     /// Category to add. Repeat for multiple categories.
     #[arg(long = "category")]
     pub(crate) categories: Vec<String>,
-    /// Numeric category to set, in CATEGORY=NUMBER form. Repeat as needed.
+    /// Number or date for a category, as CATEGORY=VALUE (Cost=300, Due=friday). Repeat as needed.
     #[arg(long = "value")]
     pub(crate) values: Vec<String>,
 }
@@ -380,7 +380,7 @@ pub(crate) enum CategoryCommand {
         /// Disable implicit string matching for this category.
         #[arg(long = "disable-implicit-string")]
         disable_implicit_string: bool,
-        /// Category value type (`tag` or `numeric`).
+        /// Category value type (`tag`, `numeric`, or `date`).
         #[arg(long = "type", value_enum)]
         category_type: Option<CategoryTypeArg>,
     },
@@ -430,7 +430,7 @@ pub(crate) enum CategoryCommand {
         /// Clear note text.
         #[arg(long = "clear-note")]
         clear_note: bool,
-        /// Set category value type (`tag` or `numeric`).
+        /// Set category value type (`tag`, `numeric`, or `date`).
         #[arg(long = "type", value_enum)]
         category_type: Option<CategoryTypeArg>,
     },
@@ -443,13 +443,13 @@ pub(crate) enum CategoryCommand {
         category_name: String,
     },
 
-    /// Set a numeric value assignment for a numeric category
+    /// Set an item's number or date under a numeric or date category
     SetValue {
         /// Item id (full UUID or unique hex prefix).
         item_id: String,
-        /// Numeric category name (case-insensitive).
+        /// Numeric or date category name (case-insensitive).
         category_name: String,
-        /// Numeric value to assign.
+        /// A number, or a date such as `friday` or `2027-01-29`.
         value: String,
     },
 
@@ -965,7 +965,7 @@ pub(crate) enum ImportCommand {
         /// Vendor column mapping in SOURCE=PARENT form.
         #[arg(long = "vendor-col")]
         vendor_cols: Vec<String>,
-        /// Numeric value column mapping in SOURCE=CATEGORY form.
+        /// Number or date column mapping in SOURCE=CATEGORY form. A missing category is created as numeric.
         #[arg(long = "value-col")]
         value_cols: Vec<String>,
         /// Categories to assign to every imported row.

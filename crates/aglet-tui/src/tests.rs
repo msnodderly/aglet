@@ -89,6 +89,7 @@ fn open_category_direct_edit_initializes_rows_in_parent_order_with_alpha_fallbac
         origin: None,
         explanation: AssignmentExplanation::Manual { origin: None },
         numeric_value: None,
+        date_value: None,
     };
     item.assignments.insert(high.id, assignment.clone());
     item.assignments.insert(medium.id, assignment.clone());
@@ -15111,6 +15112,7 @@ fn item_assignment_labels_are_sorted_and_human_readable() {
             origin: None,
             explanation: aglet_core::model::AssignmentExplanation::Manual { origin: None },
             numeric_value: None,
+            date_value: None,
         },
     );
     item.assignments.insert(
@@ -15121,6 +15123,7 @@ fn item_assignment_labels_are_sorted_and_human_readable() {
             origin: None,
             explanation: aglet_core::model::AssignmentExplanation::Manual { origin: None },
             numeric_value: None,
+            date_value: None,
         },
     );
     let names = HashMap::from([
@@ -15147,6 +15150,7 @@ fn inspect_assignment_rows_include_explanation_summary() {
                 matched_source: TextMatchSource::AlsoMatch,
             },
             numeric_value: None,
+            date_value: None,
         },
     );
 
@@ -21277,6 +21281,7 @@ fn moving_from_unmatched_to_section_preserves_view_remove_side_effect_categories
                 origin: Some("manual:test".to_string()),
                 explanation: AssignmentExplanation::Manual { origin: None },
                 numeric_value: None,
+                date_value: None,
             },
         )
         .expect("assign pinned");

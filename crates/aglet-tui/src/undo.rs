@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use aglet_core::aglet::{Aglet, SaveOptions};
 use aglet_core::classification::SuggestionStatus;
 use aglet_core::error::AgletError;
-use aglet_core::model::{AssignmentSource, CategoryId, Item, ItemId};
+use aglet_core::model::{AssignmentSource, CategoryId, CategoryValue, Item, ItemId};
 use aglet_core::store::Store;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::Timestamp;
@@ -196,17 +196,17 @@ impl UndoEntry {
     }
 }
 
-/// Re-applies a manual assignment (numeric when `numeric_value` is set),
+/// Re-applies a manual assignment, with its number or date if it has one,
 /// ignoring failures, as undo/redo restores do.
 fn restore_manual_assignment(
     aglet: &Aglet<'_>,
     item_id: ItemId,
     category_id: CategoryId,
-    numeric_value: Option<Decimal>,
+    value: Option<CategoryValue>,
 ) {
     let origin = Some("undo:restore".to_string());
-    let _ = match numeric_value {
-        Some(value) => aglet.assign_item_numeric_manual(item_id, category_id, value, origin),
+    let _ = match value {
+        Some(value) => aglet.assign_item_value_manual(item_id, category_id, value, origin),
         None => aglet.assign_item_manual(item_id, category_id, origin),
     };
 }
@@ -369,12 +369,7 @@ impl App {
                 aglet.update_item_with(&restored, SaveOptions::on(reference_date))?;
                 for (cat_id, assignment) in &item.assignments {
                     if assignment.source() == AssignmentSource::Manual {
-                        restore_manual_assignment(
-                            aglet,
-                            item.id,
-                            *cat_id,
-                            assignment.numeric_value,
-                        );
+                        restore_manual_assignment(aglet, item.id, *cat_id, assignment.value());
                     }
                 }
                 select = Some(item.id);
@@ -398,7 +393,8 @@ impl App {
                         .and_then(|assignment| assignment.numeric_value)
                 });
                 if old_value.is_some() {
-                    restore_manual_assignment(aglet, item_id, category_id, old_value);
+                    let value = old_value.map(CategoryValue::Number);
+                    restore_manual_assignment(aglet, item_id, category_id, value);
                 } else {
                     let _ = aglet.unassign_item_manual(item_id, category_id);
                 }

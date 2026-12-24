@@ -142,8 +142,9 @@ impl App {
         if let Some(type_rect) = regions.type_picker {
             let type_focused = panel.focus == InputPanelFocus::TypePicker;
             let kinds = match panel.value_kind {
-                CategoryValueKind::Tag => "[Tag]   Numeric ",
-                CategoryValueKind::Numeric => " Tag   [Numeric]",
+                CategoryValueKind::Tag => "[Tag]   Numeric    Date ",
+                CategoryValueKind::Numeric => " Tag   [Numeric]   Date ",
+                CategoryValueKind::Date => " Tag    Numeric   [Date]",
             };
             let type_style = if type_focused {
                 fg(Color::Cyan)

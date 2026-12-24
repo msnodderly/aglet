@@ -51,7 +51,10 @@ fn compare_items_by_sort_key(
             let Some(category) = categories.iter().find(|c| c.id == category_id) else {
                 return Ordering::Equal;
             };
-            if category.value_kind == CategoryValueKind::Numeric {
+            if category.value_kind == CategoryValueKind::Date {
+                let date = |item: &Item| item.assignments.get(&category_id)?.date_value;
+                compare_optional(date(left), date(right), key.direction)
+            } else if category.value_kind == CategoryValueKind::Numeric {
                 let value = |item: &Item| {
                     item.assignments
                         .get(&category_id)
@@ -205,6 +208,7 @@ pub fn section_column_header(
 /// - `When` columns render the item's when-date humanely (midnight elided).
 /// - Numeric headings render the assignment value via the category's
 ///   `numeric_format`.
+/// - Date headings render the item's date under them like a `When` column.
 /// - Tag headings list the heading's assigned child categories; one with no
 ///   children shows its own name on the items assigned to it.
 pub fn section_column_cell(
@@ -224,9 +228,16 @@ pub fn section_column_cell(
             let heading_category = categories
                 .iter()
                 .find(|category| category.id == column.heading);
-            let is_numeric = heading_category
-                .is_some_and(|category| category.value_kind == CategoryValueKind::Numeric);
-            if is_numeric {
+            let kind = heading_category
+                .map(|category| category.value_kind)
+                .unwrap_or_default();
+            if kind == CategoryValueKind::Date {
+                item.assignments
+                    .get(&column.heading)
+                    .and_then(|assignment| assignment.date_value)
+                    .map(crate::dates::format_human_datetime)
+                    .unwrap_or_else(|| "\u{2013}".to_string())
+            } else if kind == CategoryValueKind::Numeric {
                 let value = item
                     .assignments
                     .get(&column.heading)
@@ -792,6 +803,7 @@ mod tests {
             origin: Some("manual:test".to_string()),
             explanation: AssignmentExplanation::Manual { origin: None },
             numeric_value: None,
+            date_value: None,
         }
     }
 

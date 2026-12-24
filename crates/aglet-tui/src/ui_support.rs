@@ -1228,6 +1228,7 @@ mod tests {
                 origin: None,
                 explanation: aglet_core::model::AssignmentExplanation::Manual { origin: None },
                 numeric_value: Some(Decimal::new(100, 0)),
+                date_value: None,
             },
         );
         let col = BoardColumnSpec {
@@ -1258,6 +1259,7 @@ mod tests {
                 origin: None,
                 explanation: aglet_core::model::AssignmentExplanation::Manual { origin: None },
                 numeric_value: Some(Decimal::new(100, 0)),
+                date_value: None,
             },
         );
         let mut item2 = Item::new("b".to_string());
@@ -1269,6 +1271,7 @@ mod tests {
                 origin: None,
                 explanation: aglet_core::model::AssignmentExplanation::Manual { origin: None },
                 numeric_value: Some(Decimal::new(250, 0)),
+                date_value: None,
             },
         );
         let item3 = Item::new("c".to_string()); // no assignment

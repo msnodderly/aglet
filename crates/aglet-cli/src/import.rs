@@ -81,7 +81,15 @@ pub(crate) fn cmd_import(aglet: &Aglet<'_>, store: &Store, command: ImportComman
                 if raw_value.is_empty() {
                     continue;
                 }
-                let value = parse_decimal_value(&raw_value)?;
+                let existing = store.get_hierarchy()?;
+                let date_category = category_by_name(&existing, category_name)
+                    .ok()
+                    .filter(|category| category.value_kind == CategoryValueKind::Date);
+                if let Some(category) = date_category {
+                    values.push((category.id, parse_category_value(category, &raw_value)?));
+                    continue;
+                }
+                let value = CategoryValue::Number(parse_decimal_value(&raw_value)?);
                 let numeric = CategoryValueKind::Numeric;
                 let category_id =
                     ensure_category_exists(aglet, store, category_name, None, numeric)?;

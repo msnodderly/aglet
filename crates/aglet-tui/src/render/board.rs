@@ -429,9 +429,20 @@ impl App {
                     .and_then(|a| a.numeric_value),
                 column.numeric_format.as_ref(),
             ),
+            ColumnKind::Standard if column.heading_value_kind == CategoryValueKind::Date => item
+                .assignments
+                .get(&column.heading_id)
+                .and_then(|assignment| assignment.date_value)
+                .map_or_else(
+                    || "\u{2013}".to_string(),
+                    aglet_core::dates::format_human_datetime,
+                ),
             ColumnKind::Standard => standard_column_value(item, &column.child_ids, category_names),
         };
-        if multi_line && column.kind == ColumnKind::Standard && !is_numeric_column {
+        if multi_line
+            && column.kind == ColumnKind::Standard
+            && column.heading_value_kind == CategoryValueKind::Tag
+        {
             if value == "\u{2013}" {
                 "-".to_string()
             } else {

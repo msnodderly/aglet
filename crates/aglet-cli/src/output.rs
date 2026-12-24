@@ -169,7 +169,7 @@ pub(crate) fn append_markdown_items(
             .iter()
             .filter_map(|(id, assignment)| {
                 let name = category_names.get(id)?;
-                Some(match assignment.numeric_value {
+                Some(match assignment.value() {
                     Some(value) => format!("{name} = {value}"),
                     None => name.clone(),
                 })
@@ -701,6 +701,7 @@ fn print_category_subtree(category: &Category, depth: usize, categories: &[Categ
             category.value_kind == CategoryValueKind::Numeric,
             " [numeric]",
         ),
+        (category.value_kind == CategoryValueKind::Date, " [date]"),
     ]
     .iter()
     .filter_map(|(on, flag)| on.then_some(*flag))
