@@ -1,3 +1,4 @@
+use crate::modes::classification::cycle_value;
 use crate::*;
 
 /// Rows of the view settings grid. Fields after `Criteria` belong to the
@@ -406,7 +407,10 @@ impl App {
                         0 => config.period = config.period.next(),
                         1 => config.interval = config.interval.next(),
                         2 => config.anchor = config.anchor.next(),
-                        3 => config.date_source = config.date_source.next(),
+                        3 => {
+                            config.date_source =
+                                cycle_value(&DateSource::BUILT_IN, config.date_source, true)
+                        }
                         _ => {}
                     }
                     // Auto-fix invalid combos

@@ -154,7 +154,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 ### TUI: View Editor Keys
 
-**Opening it** The view picker (`v`) lists the saved views. All Items cannot be renamed, edited, cloned, or deleted there.
+**Opening it** The view picker (`v`) lists the saved views. All Items cannot be renamed, edited, or deleted; clone it to change a copy.
 
 |                 |                                |
 |-----------------|--------------------------------|
@@ -454,8 +454,8 @@ field (`w`), which also takes `daily` and
 repeat. From the CLI, use
 `aglet edit <ITEM> --when "every friday"`, or
 `--recurrence` to keep the date as it is.
-Clearing the date in the TUI also clears the repeat; from the CLI, use
-`--clear-recurrence`.
+Clearing the date, here or with `--clear-when`, also clears the
+repeat; `--clear-recurrence` clears only the repeat.
 
 Examples  
 A monthly "Pay insurance" item set to recur reappears with next month's date
@@ -479,7 +479,8 @@ restored.
 
 TUI steps  
 Select the item(s), press `x`, then `y` to confirm.
-`Ctrl-Z` undoes it. (Press `r`
+`n` or `Esc` cancels, and `Ctrl-Z` undoes
+it. (Press `r`
 to remove an item from the current view without deleting it from the
 database.)
 
@@ -512,12 +513,13 @@ CLI steps
     aglet restore <LOG_ID>      # restore that entry
 
 How it works  
-Every delete appends an entry to the deletion log. Restoring recreates the
-item with its text, note, When date, done state, and categories.
+Every delete appends an entry to the deletion log. Restoring puts the item
+back as it was: text, note, dates, repeat, categories, and links.
 
 Note  
-Links to other items and the repeat rule are not restored, and the Entry
-date becomes the time of the restore.
+A link to another deleted item comes back when you restore that one too.
+Items deleted before the file was upgraded for aglet v0.3 come back without
+their links and repeat.
 
 **See also**  
 [Delete an item](#delete-an-item),
@@ -1104,7 +1106,7 @@ today.
 
 CLI steps  
     aglet view datebook-browse <VIEW> --offset 1
-    aglet view datebook-browse <VIEW> --offset=-1    # backward
+    aglet view datebook-browse <VIEW> --offset -1    # backward
 
 How it works  
 Browsing shifts which date interval is shown. The position is saved with the
@@ -1143,7 +1145,7 @@ lanes), unmatched-item visibility, and category aliases. A live preview
 reflects changes.
 
 Note  
-The All Items view is immutable; clone it from the CLI to edit a copy.
+The All Items view is immutable; clone it to edit a copy.
 
 **See also**  
 [Create a view](#create-a-view),
@@ -1185,8 +1187,7 @@ Make an editable copy of an existing view, including the immutable All Items
 view.
 
 TUI steps  
-In the view picker, press `c`. All Items can be cloned only from
-the CLI.
+In the view picker, press `c`.
 
 CLI steps  
     aglet view clone "All Items" "My Items"

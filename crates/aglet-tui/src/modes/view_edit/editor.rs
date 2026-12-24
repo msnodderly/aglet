@@ -171,7 +171,7 @@ impl App {
                     "View creation canceled; unsaved draft discarded",
                     "View edit canceled; unsaved changes discarded",
                 ),
-                KeyCode::Esc => {
+                KeyCode::Esc | KeyCode::Char('n') => {
                     if let Some(state) = &mut self.view_edit_state {
                         state.section_delete_confirm = None;
                         state.discard_confirm = false;

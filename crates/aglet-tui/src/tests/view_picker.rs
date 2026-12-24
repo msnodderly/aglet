@@ -75,3 +75,11 @@ fn view_picker_reopens_on_the_same_row_after_rename_or_edit_is_canceled() {
     h.keys("x <Esc>");
     assert_eq!(h.app.mode, on_bravo, "status: {}", h.app.status);
 }
+
+#[test]
+fn all_items_can_be_cloned() {
+    let mut h = Harness::with_store(Store::open_memory().expect("memory store"));
+    h.keys("v c").type_text("Everything").keys("<Enter>");
+    let views = h.store.list_views().expect("list views");
+    assert!(views.iter().any(|view| view.name == "Everything"));
+}

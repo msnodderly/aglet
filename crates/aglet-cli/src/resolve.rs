@@ -92,6 +92,26 @@ pub(crate) fn category_id_by_name(categories: &[Category], name: &str) -> CliRes
     Ok(category_by_name(categories, name)?.id)
 }
 
+/// `when`, `entry`, `done`, or the name of a Date category.
+pub(crate) fn date_source_by_name(categories: &[Category], name: &str) -> CliResult<DateSource> {
+    let is_named = |source: &DateSource| {
+        let built_in = source.built_in_name();
+        built_in.is_some_and(|built_in| built_in.eq_ignore_ascii_case(name))
+    };
+    if let Some(source) = DateSource::BUILT_IN.into_iter().find(is_named) {
+        return Ok(source);
+    }
+    let category = category_by_name(categories, name)?;
+    if category.value_kind != CategoryValueKind::Date {
+        let name = &category.name;
+        return Err(format!(
+            "category '{name}' has no dates; use when, entry, done, or a category of type date"
+        )
+        .into());
+    }
+    Ok(DateSource::Category(category.id))
+}
+
 pub(crate) fn names_to_category_ids(
     categories: &[Category],
     names: &[String],

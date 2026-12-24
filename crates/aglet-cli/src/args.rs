@@ -515,9 +515,9 @@ pub(crate) enum CategoryCommand {
     AddDateCondition {
         /// Category name to add the condition to (case-insensitive).
         name: String,
-        /// Which intrinsic item date to evaluate.
-        #[arg(long, value_enum)]
-        source: DateSourceArg,
+        /// The date to test: when, entry, done, or a category of type date.
+        #[arg(long)]
+        source: String,
         /// Match items whose date falls on the given expression.
         #[arg(long)]
         on: Option<String>,
@@ -778,7 +778,7 @@ pub(crate) enum ViewCommand {
         /// View name (case-insensitive).
         name: String,
         /// Offset to apply: +N forward, -N backward, 0 reset to anchor.
-        #[arg(long, default_value_t = 1)]
+        #[arg(long, default_value_t = 1, allow_negative_numbers = true)]
         offset: i32,
         /// Step granularity: a whole window (default) or one bucket interval.
         #[arg(long, value_enum, default_value_t = BrowseStepArg::Window)]

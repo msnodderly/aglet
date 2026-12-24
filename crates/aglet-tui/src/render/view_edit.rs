@@ -686,11 +686,12 @@ impl App {
 
             let mut rows = Rows::default();
             if let Some(config) = &state.draft.datebook_config {
+                let date_source = self.date_source_name(config.date_source);
                 let fields = [
                     ("Period", config.period.label()),
                     ("Interval", config.interval.label()),
                     ("Anchor", config.anchor.label()),
-                    ("Date source", config.date_source.label()),
+                    ("Date source", &date_source),
                 ];
                 for (idx, (label, value)) in fields.into_iter().enumerate() {
                     let selected = pane_focused

@@ -46,7 +46,7 @@ pub(crate) enum CategoryManagerDetailsFocus {
 impl CategoryManagerDetailsFocus {
     /// Details fields of a tag category in display order, grouped into the
     /// sections that Tab/Shift-Tab jump between.
-    pub(crate) const TAG_SECTIONS: &'static [&'static [Self]] = &[
+    const TAG_SECTIONS: &'static [&'static [Self]] = &[
         &[
             Self::Exclusive,
             Self::AutoMatch,
@@ -59,8 +59,12 @@ impl CategoryManagerDetailsFocus {
         &[Self::Actions],
         &[Self::Note],
     ];
+    /// Same for a date category: text and rules never assign one, and it has
+    /// no children.
+    const DATE_SECTIONS: &'static [&'static [Self]] =
+        &[&[Self::Actionable], &[Self::Actions], &[Self::Note]];
     /// Same for a numeric category.
-    pub(crate) const NUMERIC_SECTIONS: &'static [&'static [Self]] = &[
+    const NUMERIC_SECTIONS: &'static [&'static [Self]] = &[
         &[
             Self::Integer,
             Self::DecimalPlaces,
@@ -70,29 +74,36 @@ impl CategoryManagerDetailsFocus {
         &[Self::Note],
     ];
 
-    pub(crate) fn sections(is_numeric: bool) -> &'static [&'static [Self]] {
-        if is_numeric {
-            Self::NUMERIC_SECTIONS
-        } else {
-            Self::TAG_SECTIONS
+    pub(crate) fn sections(kind: CategoryValueKind) -> &'static [&'static [Self]] {
+        match kind {
+            CategoryValueKind::Tag => Self::TAG_SECTIONS,
+            CategoryValueKind::Numeric => Self::NUMERIC_SECTIONS,
+            CategoryValueKind::Date => Self::DATE_SECTIONS,
         }
     }
 
-    pub(crate) fn next(self, is_numeric: bool, integer_mode: bool) -> Self {
-        self.step(true, is_numeric, integer_mode)
+    /// Whether a category of this kind has the field.
+    pub(crate) fn applies_to(self, kind: CategoryValueKind) -> bool {
+        Self::sections(kind)
+            .iter()
+            .any(|section| section.contains(&self))
     }
 
-    pub(crate) fn prev(self, is_numeric: bool, integer_mode: bool) -> Self {
-        self.step(false, is_numeric, integer_mode)
+    pub(crate) fn next(self, kind: CategoryValueKind, integer_mode: bool) -> Self {
+        self.step(true, kind, integer_mode)
+    }
+
+    pub(crate) fn prev(self, kind: CategoryValueKind, integer_mode: bool) -> Self {
+        self.step(false, kind, integer_mode)
     }
 
     /// Field-by-field movement (j/k), wrapping. DecimalPlaces is skipped in
     /// integer mode.
-    fn step(self, forward: bool, is_numeric: bool, integer_mode: bool) -> Self {
-        let order: Vec<Self> = Self::sections(is_numeric).concat();
+    fn step(self, forward: bool, kind: CategoryValueKind, integer_mode: bool) -> Self {
+        let order: Vec<Self> = Self::sections(kind).concat();
         let Some(mut pos) = order.iter().position(|field| *field == self) else {
-            return match (forward, is_numeric) {
-                (false, false) => Self::Actionable,
+            return match (forward, kind) {
+                (false, CategoryValueKind::Tag) => Self::Actionable,
                 _ => order[0],
             };
         };

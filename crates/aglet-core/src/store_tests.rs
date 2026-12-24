@@ -4,9 +4,10 @@ use crate::classification::{
 };
 use crate::model::{
     Assignment, AssignmentExplanation, AssignmentSource, BoardDisplayMode, Category,
-    CategoryValueKind, Column, ColumnKind, CriterionMode, EmptySections, Item, ItemLink,
-    ItemLinkKind, NumericFormat, Query, Section, SectionFlow, TextMatchSource, View,
-    RESERVED_CATEGORY_NAMES, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
+    CategoryValueKind, Column, ColumnKind, CriterionMode, DateCompareOp, DateMatcher,
+    DateValueExpr, DatebookConfig, EmptySections, Item, ItemLink, ItemLinkKind, NumericFormat,
+    Query, Section, SectionFlow, TextMatchSource, View, RESERVED_CATEGORY_NAMES,
+    RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
 };
 use jiff::Timestamp;
 use rusqlite::params;
@@ -1280,6 +1281,41 @@ fn test_delete_category() {
 }
 
 #[test]
+fn a_date_category_in_use_cannot_be_deleted() {
+    let store = Store::open_memory().unwrap();
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).unwrap();
+    let source = DateSource::Category(due.id);
+
+    let mut late = Category::new("Late".to_string());
+    late.conditions.push(Condition::Date {
+        source,
+        matcher: DateMatcher::Compare {
+            op: DateCompareOp::Before,
+            value: DateValueExpr::Today,
+        },
+    });
+    store.create_category(&late).unwrap();
+    let mut deadlines = View::new("Deadlines".to_string());
+    deadlines.datebook_config = Some(DatebookConfig {
+        date_source: source,
+        ..DatebookConfig::default()
+    });
+    store.create_view(&deadlines).unwrap();
+
+    let error = store.delete_category(due.id).unwrap_err().to_string();
+    assert!(
+        error.contains("a condition on Late, the datebook Deadlines"),
+        "{error}"
+    );
+
+    store.delete_category(late.id).unwrap();
+    store.delete_view(deadlines.id).unwrap();
+    store.delete_category(due.id).unwrap();
+}
+
+#[test]
 fn test_delete_category_with_children_rejected() {
     let store = Store::open_memory().unwrap();
     let parent = new_category("Parent");
@@ -2164,12 +2200,16 @@ fn done_times_written_in_utc_become_local_once() {
 }
 
 #[test]
-fn v21_file_upgrades_with_backup_and_keeps_its_values() {
-    let path = temp_db_path("v21-upgrade");
+fn v21_and_v22_files_upgrade_with_backup_and_keep_their_values() {
+    upgrades_and_keeps_values(21, include_str!("testdata/schema_v21.sql"));
+    upgrades_and_keeps_values(22, include_str!("testdata/schema_v22.sql"));
+}
+
+fn upgrades_and_keeps_values(version: i32, schema: &str) {
+    let path = temp_db_path(&format!("v{version}-upgrade"));
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(include_str!("testdata/schema_v21.sql"))
-        .unwrap();
-    conn.pragma_update(None, "user_version", 21).unwrap();
+    conn.execute_batch(schema).unwrap();
+    conn.pragma_update(None, "user_version", version).unwrap();
     let (item_id, cost, log_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let explanation = r#"{"Manual":{"origin":"manual:cli.set-value"}}"#;
     let deleted = format!(
@@ -2199,10 +2239,13 @@ fn v21_file_upgrades_with_backup_and_keeps_its_values() {
     assert_eq!(value(item_id).as_deref(), Some("12.50"));
     let restored = store.restore_deleted_item(log_id).unwrap();
     assert_eq!(value(restored).as_deref(), Some("7"));
+    // The old log has only the day it was created.
+    let created = store.get_item(restored).unwrap().created_at.to_string();
+    assert!(created.starts_with("2026-01-01T"), "{created}");
 
-    let backup_path = format!("{}.v21-backup.ag", path.display());
+    let backup_path = format!("{}.v{version}-backup.ag", path.display());
     let backup = rusqlite::Connection::open(&backup_path).unwrap();
-    assert_eq!(user_version(&backup), 21);
+    assert_eq!(user_version(&backup), version);
 
     drop(store);
     drop(backup);
@@ -2211,4 +2254,18 @@ fn v21_file_upgrades_with_backup_and_keeps_its_values() {
     for file in [path.display().to_string(), backup_path] {
         let _ = std::fs::remove_file(file);
     }
+}
+
+#[test]
+fn a_built_in_category_keeps_its_flags() {
+    let store = Store::open_memory().unwrap();
+    let categories = store.get_hierarchy().unwrap();
+    let mut done = categories.into_iter().find(|c| c.name == "Done").unwrap();
+    done.is_exclusive = !done.is_exclusive;
+    let refused = store.update_category(&done).unwrap_err().to_string();
+    assert!(refused.contains("Done is built in"), "{refused}");
+
+    done.is_exclusive = !done.is_exclusive;
+    done.note = Some("Finished work".to_string());
+    store.update_category(&done).unwrap();
 }

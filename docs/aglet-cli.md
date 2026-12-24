@@ -238,8 +238,10 @@ CLI steps
     aglet category remove-condition <CATEGORY> <INDEX>
 
 How it works  
-A category can carry one or more explicit conditions. The condition mode
-controls how multiple conditions combine. When an item satisfies the
+A category can carry one or more explicit conditions. In mode
+`any`, one of them is enough, and so is the category's name in
+the text. In mode `all`, every condition must hold and the text
+must match too; `aglet category update Escalated --implicit-string false` leaves only the conditions. When an item satisfies the
 conditions, the category is derived automatically. Derived (non-sticky)
 assignments can break if the item stops matching.
 
@@ -257,20 +259,33 @@ change.
 ### Date Conditions
 
 Purpose  
-Assign a category based on an item's date — for example, to bucket items by
-when they are due.
+Assign a category based on an item's date — for example, Late when its Due
+date has passed.
 
 CLI steps  
+    aglet category add-date-condition Late --source Due --before today
     aglet category add-date-condition Urgent --source when --on today
     aglet category add-date-condition January --source when --from 2027-01-01 --through 2027-01-31
 
 How it works  
-A date condition tests an item's When, Entry, or Done date
-(`--source`) against a day or a range. When it matches, the
-category is derived. Such a category can be used in views and sections.
+A date condition tests one of an item's dates (`--source`)
+against a day or a range. The source is When, Entry, Done, or a
+[date category](aglet-manual.md#date-categories). When it
+matches, the category is derived. Such a category can be used in views and sections.
 Datebook views do not need one; they read the date itself.
 
+Leave out done items  
+An item keeps the category after it is done. To drop done items, add a
+second condition, require both, and turn off name matching, which would
+otherwise count as a third:
+
+    aglet category update Late --implicit-string false
+    aglet category add-condition Late --not Done
+    aglet category set-condition-mode Late all
+
 Note  
+A date category cannot be deleted while a condition reads it.
+
 Direct SQLite writes do not sync the reserved When assignment; use
 aglet/CLI logic so date conditions see the date.
 
@@ -388,20 +403,20 @@ pane.
 
 **Flags**
 
-|                              |                                    |
-|------------------------------|------------------------------------|
-| `--category <C>`             | Repeatable, AND semantics          |
-| `--any-category <C>`         | Repeatable, OR semantics           |
-| `--exclude-category <C>`     | Repeatable, NOT semantics          |
-| `--blocked / --not-blocked`  | Dependency-state filters (derived) |
-| `--value-eq <C> <V>`         | Numeric value equals               |
-| `--value-in <C> <CSV>`       | Numeric value in a set             |
-| `--value-max <C> <V>`        | Numeric value at most              |
-| `--sort <COLUMN[:asc|desc]>` | Sort order                         |
-| `--view <VIEW>`              | Use a specific view                |
-| `--include-done`             | Include done items                 |
-| `--format <FORMAT>`          | Output format (e.g. json)          |
-| `--verbose`                  | Multi-line human output            |
+|  |  |
+|----|----|
+| `--category <C>` | Repeatable, AND semantics |
+| `--any-category <C>` | Repeatable, OR semantics |
+| `--exclude-category <C>` | Repeatable, NOT semantics |
+| `--blocked / --not-blocked` | Dependency-state filters (derived) |
+| `--value-eq <C> <V>` | Numeric value equals |
+| `--value-in <C> <CSV>` | Numeric value in a set |
+| `--value-max <C> <V>` | Numeric value at most |
+| `--sort <COLUMN[:asc|desc]>` | Sort order |
+| `--view <VIEW>` | Use a specific view |
+| `--include-done` | Include done items |
+| `--format <FORMAT>` | `table` or `json`. A JSON row has the item's numbers and dates under `values`, by category |
+| `--verbose` | Multi-line human output |
 
 **Examples**
 

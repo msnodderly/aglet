@@ -62,33 +62,24 @@ impl App {
     ) -> TuiResult<bool> {
         match (key.code, target) {
             (KeyCode::Char('y'), DeleteTarget::Item(item_id)) => {
-                // Capture item state for undo before deletion.
-                if let Ok(item) = aglet.store().get_item(item_id) {
-                    self.push_undo(UndoEntry::ItemDeleted {
-                        item: Box::new(item),
-                    });
-                }
                 self.mode = Mode::Normal;
-                aglet.delete_item(item_id, "user:tui")?;
+                let deleted = Self::delete_item_undoably(aglet, item_id)?;
+                self.push_undo(deleted);
                 self.refresh(aglet.store())?;
                 self.status = "Item deleted".to_string();
             }
             (KeyCode::Char('y'), DeleteTarget::Items(item_ids)) => {
-                let captured_items: Vec<_> = item_ids
-                    .iter()
-                    .filter_map(|item_id| aglet.store().get_item(*item_id).ok())
-                    .collect();
+                let mut deletions = Vec::new();
                 let mut errors = Vec::new();
                 for item_id in &item_ids {
-                    if let Err(err) = aglet.delete_item(*item_id, "user:tui") {
-                        errors.push(err.to_string());
+                    match Self::delete_item_undoably(aglet, *item_id) {
+                        Ok(deleted) => deletions.push(deleted),
+                        Err(err) => errors.push(err.to_string()),
                     }
                 }
                 // Reverse order so undoing pops them back in original order.
-                for item in captured_items.into_iter().rev() {
-                    self.push_undo(UndoEntry::ItemDeleted {
-                        item: Box::new(item),
-                    });
+                for deleted in deletions.into_iter().rev() {
+                    self.push_undo(deleted);
                 }
                 self.clear_selected_items();
                 self.refresh(aglet.store())?;
@@ -101,7 +92,7 @@ impl App {
                     errors.into_iter().next(),
                 );
             }
-            (KeyCode::Esc, target) => {
+            (KeyCode::Esc | KeyCode::Char('n'), target) => {
                 self.mode = Mode::Normal;
                 self.status = match target {
                     DeleteTarget::Item(_) => "Delete canceled",
@@ -112,6 +103,13 @@ impl App {
             _ => {}
         }
         Ok(false)
+    }
+
+    /// Deletes the item and returns the entry that puts it back.
+    fn delete_item_undoably(aglet: &Aglet<'_>, item_id: ItemId) -> TuiResult<UndoEntry> {
+        let text = aglet.store().get_item(item_id)?.text;
+        let log_entry_id = aglet.delete_item(item_id, "user:tui")?;
+        Ok(UndoEntry::ItemDeleted { log_entry_id, text })
     }
 
     /// `y` removes the blocking links and marks done, `n` marks done and

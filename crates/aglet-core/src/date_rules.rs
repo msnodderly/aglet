@@ -1,9 +1,13 @@
+use std::collections::HashMap;
+
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Zoned};
 
 use crate::dates::{BasicDateParser, DateParser};
-use crate::model::{DateCompareOp, DateMatcher, DateSource, DateValueExpr, Item};
+use crate::model::{
+    Assignment, CategoryId, DateCompareOp, DateMatcher, DateSource, DateValueExpr, Item,
+};
 
 #[derive(Debug, Clone)]
 pub struct EvaluationContext {
@@ -99,8 +103,8 @@ pub fn parse_date_value_expr(input: &str) -> Result<DateValueExpr, String> {
     ))
 }
 
-pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> String {
-    let source = render_date_source(source);
+/// "Due before today". `source` is from [`DateSource::name`].
+pub fn render_date_condition(source: &str, matcher: &DateMatcher) -> String {
     match matcher {
         DateMatcher::Compare { op, value } => format!(
             "{source} {} {}",
@@ -128,14 +132,6 @@ pub fn render_date_condition(source: DateSource, matcher: &DateMatcher) -> Strin
     }
 }
 
-pub fn render_date_source(source: DateSource) -> &'static str {
-    match source {
-        DateSource::When => "When",
-        DateSource::Entry => "Entry",
-        DateSource::Done => "Done",
-    }
-}
-
 pub fn render_compare_op(op: DateCompareOp) -> &'static str {
     match op {
         DateCompareOp::On => "on",
@@ -158,13 +154,16 @@ pub fn render_date_value_expr(value: &DateValueExpr) -> String {
     }
 }
 
+/// `assignments` are the item's as they stand in this run, which `item` may
+/// not have yet.
 pub fn item_matches_date_condition(
     item: &Item,
+    assignments: &HashMap<CategoryId, Assignment>,
     source: DateSource,
     matcher: &DateMatcher,
     ctx: &EvaluationContext,
 ) -> bool {
-    let Some(item_value) = item_date_value(item, source, ctx) else {
+    let Some(item_value) = item_date_value(item, assignments, source, ctx) else {
         return false;
     };
 
@@ -217,7 +216,12 @@ fn is_at_or_before(item_value: DateTime, value: &DateValueExpr, ctx: &Evaluation
     }
 }
 
-fn item_date_value(item: &Item, source: DateSource, ctx: &EvaluationContext) -> Option<DateTime> {
+fn item_date_value(
+    item: &Item,
+    assignments: &HashMap<CategoryId, Assignment>,
+    source: DateSource,
+    ctx: &EvaluationContext,
+) -> Option<DateTime> {
     match source {
         DateSource::When => item.when_date,
         DateSource::Done => item.done_date,
@@ -226,6 +230,7 @@ fn item_date_value(item: &Item, source: DateSource, ctx: &EvaluationContext) -> 
                 .to_zoned(ctx.now.time_zone().clone())
                 .datetime(),
         ),
+        DateSource::Category(category_id) => assignments.get(&category_id)?.date_value,
     }
 }
 
@@ -364,6 +369,7 @@ mod tests {
         item.when_date = Some(DateTime::new(2026, 2, 15, 23, 59, 0, 0).unwrap());
         assert!(item_matches_date_condition(
             &item,
+            &item.assignments,
             DateSource::When,
             &DateMatcher::Compare {
                 op: DateCompareOp::Before,
@@ -384,6 +390,7 @@ mod tests {
         item.when_date = Some(DateTime::new(2026, 4, 5, 14, 0, 0, 0).unwrap());
         assert!(item_matches_date_condition(
             &item,
+            &item.assignments,
             DateSource::When,
             &DateMatcher::Compare {
                 op: DateCompareOp::AtOrAfter,

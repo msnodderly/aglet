@@ -88,8 +88,12 @@ impl App {
             .is_some_and(|row| row.is_reserved)
     }
 
-    pub(crate) fn selected_category_is_numeric(&self) -> bool {
+    pub(crate) fn selected_category_kind(&self) -> CategoryValueKind {
         self.selected_category_row()
-            .is_some_and(|row| row.value_kind == CategoryValueKind::Numeric)
+            .map_or(CategoryValueKind::Tag, |row| row.value_kind)
+    }
+
+    pub(crate) fn selected_category_is_numeric(&self) -> bool {
+        self.selected_category_kind() == CategoryValueKind::Numeric
     }
 }

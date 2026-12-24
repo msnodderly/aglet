@@ -328,6 +328,41 @@ fn the_item_view_sets_a_date_by_category_name() {
 }
 
 #[test]
+fn a_condition_on_a_date_category_follows_the_date() {
+    let (mut h, id) = date_board(&["Due"]);
+    let late = Category::new("Late".to_string());
+    h.store.create_category(&late).expect("create Late");
+    h.app.refresh(&h.store).expect("refresh");
+
+    // Conditions, add a date condition, then Source: When, Entry, Done, Due.
+    h.keys("c / ").type_text("Late").keys("<Enter>");
+    h.keys("<Tab> <Tab> <Enter> d l l l");
+    assert!(
+        h.screen().contains("Due before today -> Late"),
+        "{}",
+        h.screen()
+    );
+    h.keys("<Enter>");
+    assert!(
+        h.screen().contains("[Date] Due before today"),
+        "{}",
+        h.screen()
+    );
+    h.keys("<Esc> <Esc> <Esc> <Esc>");
+
+    let is_late = |h: &Harness| {
+        let item = h.store.get_item(id).expect("load item");
+        item.assignments.contains_key(&late.id)
+    };
+    h.keys("<Right> <Enter>")
+        .type_text("2020-01-08")
+        .keys("<Enter>");
+    assert!(is_late(&h), "{}", h.screen());
+    h.keys("<C-z>");
+    assert!(!is_late(&h));
+}
+
+#[test]
 fn entry_and_done_columns_show_their_day_and_cannot_be_edited() {
     let (mut h, id) = date_board(&["Entry", "Done"]);
     let today = jiff::Zoned::now().date().to_string();
@@ -377,4 +412,45 @@ fn undoing_a_delete_keeps_the_date_under_a_category() {
     assert!(!h.screen().contains("Write the report"), "{}", h.screen());
     h.keys("<C-z>");
     assert!(h.screen().contains("2027-01-08"), "{}", h.screen());
+}
+
+#[test]
+fn undoing_done_puts_back_the_claim_and_the_links_it_removed() {
+    let mut h = harness_with(&["Buy paint", "Paint the wall"]);
+    let id = |h: &Harness, text: &str| items(h).iter().find(|i| i.text == text).unwrap().id;
+    let (paint, wall) = (id(&h, "Buy paint"), id(&h, "Paint the wall"));
+    let ready = Category::new("Ready".to_string());
+    let doing = Category::new("Doing".to_string());
+    h.store.create_category(&ready).expect("create Ready");
+    h.store.create_category(&doing).expect("create Doing");
+    h.store
+        .set_workflow_config(&aglet_core::workflow::WorkflowConfig {
+            ready_category_id: Some(ready.id),
+            claim_category_id: Some(doing.id),
+        })
+        .expect("workflow");
+    {
+        let aglet = Aglet::new(&h.store, &SubstringClassifier);
+        aglet.assign_item_manual(paint, ready.id, None).unwrap();
+        aglet.claim_item_workflow(paint).unwrap();
+        aglet.link_items_depends_on(wall, paint).unwrap();
+    }
+    let state = |h: &Harness| {
+        let item = h.store.get_item(paint).unwrap();
+        let links = h.store.list_item_links_for_item(paint).unwrap();
+        (item.is_done, item.assignments, links)
+    };
+    h.refresh();
+    h.app.set_item_selection_by_id(paint);
+    let before = state(&h);
+    h.keys("d y");
+    let after = state(&h);
+    assert!(after.0 && after.2.is_empty() && !after.1.contains_key(&doing.id));
+
+    h.keys("<C-z>");
+    assert_eq!(state(&h), before);
+    h.keys("<C-y>");
+    assert_eq!(state(&h), after);
+    h.keys("<C-z>");
+    assert_eq!(state(&h), before);
 }

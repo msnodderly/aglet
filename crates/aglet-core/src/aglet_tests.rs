@@ -4657,3 +4657,108 @@ fn only_a_date_assigns_a_date_category() {
         .unwrap_err();
     assert!(action.to_string().contains("needs a date"), "{action}");
 }
+
+#[test]
+fn restoring_a_deleted_item_brings_back_all_of_it() {
+    let store = Store::open_memory().unwrap();
+    let aglet = Aglet::new(&store, &SubstringClassifier);
+    let work = category("Work", false);
+    let home = category("Home", false);
+    store.create_category(&work).unwrap();
+    store.create_category(&home).unwrap();
+    let blocked = make_item(&store, "Paint the wall");
+    let related = make_item(&store, "Choose a color");
+    let item = Item {
+        note: Some("Two coats".to_string()),
+        created_at: "2026-01-05T10:00:00Z".parse().unwrap(),
+        ..Item::new("Buy paint every monday".to_string())
+    };
+    aglet.create_item(&item).unwrap();
+    aglet.assign_item_manual(item.id, work.id, None).unwrap();
+    store
+        .add_assignment_veto(item.id, home.id, Some("test"))
+        .unwrap();
+    aglet.link_items_depends_on(blocked, item.id).unwrap();
+    aglet.link_items_related(item.id, related).unwrap();
+
+    let state = || {
+        let mut links = store.list_item_links_for_item(item.id).unwrap();
+        links.sort_by_key(|link| (link.item_id, link.other_item_id));
+        let item = store.get_item(item.id).unwrap();
+        let vetoes = store.get_vetoes_for_item(item.id).unwrap();
+        let kept = (item.created_at, item.when_date, item.recurrence_rule);
+        (item.note, kept, item.assignments, vetoes, links)
+    };
+    let before = state();
+    assert!(before.1 .2.is_some());
+
+    let log_entry_id = aglet.delete_item(item.id, "test").unwrap();
+    let restored = aglet.restore_deleted_item(log_entry_id).unwrap();
+    assert_eq!((restored.item_id, restored.missing_links), (item.id, 0));
+    assert_eq!(state(), before);
+
+    // Two linked items deleted: the link returns with the second one, in
+    // whichever order they are restored.
+    for first_back in [0, 1] {
+        let mut entries = vec![
+            aglet.delete_item(item.id, "test").unwrap(),
+            aglet.delete_item(blocked, "test").unwrap(),
+        ];
+        let first = aglet
+            .restore_deleted_item(entries.remove(first_back))
+            .unwrap();
+        aglet.restore_deleted_item(entries[0]).unwrap();
+        assert_eq!(first.missing_links, usize::from(first_back == 0));
+        assert_eq!(state(), before);
+    }
+}
+
+#[test]
+fn match_all_needs_the_name_and_the_conditions_on_every_run() {
+    let store = Store::open_memory().unwrap();
+    let aglet = Aglet::new(&store, &SubstringClassifier);
+    let work = category("Work", false);
+    store.create_category(&work).unwrap();
+    let mut late = category("Late", true);
+    late.condition_match_mode = crate::model::ConditionMatchMode::All;
+    let mut criteria = Query::default();
+    criteria.set_criterion(CriterionMode::And, work.id);
+    late.conditions.push(Condition::Profile {
+        criteria: Box::new(criteria),
+    });
+    store.create_category(&late).unwrap();
+    let add = |text: &str, at_work: bool| {
+        let item = Item::new(text.to_string());
+        aglet.create_item(&item).unwrap();
+        if at_work {
+            aglet.assign_item_manual(item.id, work.id, None).unwrap();
+        }
+        item.id
+    };
+    let (name_only, rule_only) = (add("Late fee", false), add("Fee", true));
+    let both = add("Late fee at the office", true);
+    let check = |when: &str| {
+        let has = |item_id| {
+            let assignments = store.get_assignments_for_item(item_id).unwrap();
+            assignments.contains_key(&late.id)
+        };
+        let got = [name_only, rule_only, both].map(has);
+        assert_eq!(got, [false, false, true], "{when}");
+    };
+    check("after adding");
+    let mut category = store.get_category(late.id).unwrap();
+    category.note = Some("Pay these first".to_string());
+    aglet.update_category(&category).unwrap();
+    check("after a category change");
+    for item_id in [name_only, rule_only, both] {
+        let mut item = store.get_item(item_id).unwrap();
+        item.note = Some("Checked".to_string());
+        aglet.update_item(&item).unwrap();
+    }
+    check("after an edit");
+    aglet.unassign_item_manual(both, work.id).unwrap();
+    assert!(!store
+        .get_assignments_for_item(both)
+        .unwrap()
+        .contains_key(&late.id));
+}

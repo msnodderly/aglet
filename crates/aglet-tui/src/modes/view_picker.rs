@@ -17,14 +17,19 @@ fn clamped(index: usize, views: &[View]) -> Option<usize> {
 }
 
 impl App {
+    /// The view at the highlighted row; without one the status is `missing`.
+    fn view_at(&mut self, index: usize, missing: &str) -> Option<View> {
+        let view = clamped(index, &self.views).map(|i| self.views[i].clone());
+        if view.is_none() {
+            self.status = missing.to_string();
+        }
+        view
+    }
+
     /// The view at the highlighted row, unless it is a system view, in which
     /// case the status says so.
     fn editable_view_at(&mut self, index: usize, missing: &str) -> Option<View> {
-        let Some(view) = clamped(index, &self.views).and_then(|i| self.views.get(i).cloned())
-        else {
-            self.status = missing.to_string();
-            return None;
-        };
+        let view = self.view_at(index, missing)?;
         if is_immutable_view(&view) {
             self.status = format!("{} view is immutable", view.name);
             return None;
@@ -99,7 +104,7 @@ impl App {
                 }
             }
             KeyCode::Char('c') => {
-                if let Some(view) = self.editable_view_at(index, "No selected view to clone") {
+                if let Some(view) = self.view_at(index, "No selected view to clone") {
                     self.input_panel = Some(InputPanel::new_name_input(
                         "",
                         &format!("Clone view '{}'", view.name),
@@ -167,7 +172,7 @@ impl App {
                     Err(err) => self.status = format!("Delete failed: {err}"),
                 }
             }
-            KeyCode::Esc => {
+            KeyCode::Esc | KeyCode::Char('n') => {
                 self.mode = Mode::ViewPicker { index };
                 self.status = "Delete canceled".to_string();
             }

@@ -90,7 +90,7 @@ use state::classification::{
     SuggestionReviewState,
 };
 use ui_support::*;
-use undo::{undo_key, DoneToggle, UndoEntry, UndoState};
+use undo::{undo_key, DoneToggle, NextOccurrence, UndoEntry, UndoState};
 
 type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 

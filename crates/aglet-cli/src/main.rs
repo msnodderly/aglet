@@ -164,7 +164,7 @@ fn run() -> CliResult {
             cmd_delete(&aglet, item_id)
         }
         Command::Deleted => cmd_deleted(&store),
-        Command::Restore { log_id } => cmd_restore(&store, log_id),
+        Command::Restore { log_id } => cmd_restore(&aglet, log_id),
         Command::Category { command } => cmd_category(&aglet, &store, command),
         Command::View { command } => cmd_view(&aglet, &store, command),
         Command::Import { command } => cmd_import(&aglet, &store, command),

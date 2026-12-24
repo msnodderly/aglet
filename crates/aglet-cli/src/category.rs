@@ -368,8 +368,8 @@ pub(crate) fn cmd_category(
                 (DateCompareOp::AtOrAfter, at_or_after),
             ];
             let matcher = build_date_matcher(compares, from, through)?;
-            let source = source.into_model();
-            let rendered = render_date_condition(source, &matcher);
+            let source = date_source_by_name(&categories, &source)?;
+            let rendered = render_date_condition(&source.name(&name_of), &matcher);
             category
                 .conditions
                 .push(Condition::Date { source, matcher });
@@ -428,6 +428,11 @@ pub(crate) fn cmd_category(
             category.condition_match_mode = mode.into_model();
             let mode = category.condition_match_mode.label().to_ascii_lowercase();
             save(&category, format!("set condition mode on {name} to {mode}"))?;
+            if category.needs_all_conditions() && category.enable_implicit_string {
+                println!(
+                    "the text must match {name} too; to use only the conditions: aglet category update \"{name}\" --implicit-string false"
+                );
+            }
         }
         CategoryCommand::RemoveCondition { name, index } => {
             let mut category = load(&name)?;

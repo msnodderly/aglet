@@ -61,7 +61,7 @@ enum DatebookBrowseStep {
 pub(super) fn inline_create_confirm_key_action(code: KeyCode) -> InlineCreateConfirmKeyAction {
     match code {
         KeyCode::Char('y') => InlineCreateConfirmKeyAction::Confirm,
-        KeyCode::Esc => InlineCreateConfirmKeyAction::Cancel,
+        KeyCode::Esc | KeyCode::Char('n') => InlineCreateConfirmKeyAction::Cancel,
         KeyCode::Char(_)
         | KeyCode::Backspace
         | KeyCode::Delete
@@ -403,17 +403,13 @@ impl App {
         origin: DoneToggleOrigin,
         clear_blocked_item_ids: &[ItemId],
     ) -> TuiResult<()> {
-        let toggle = DoneToggle::apply(aglet, item_id)?;
-        let next_when = toggle.next.as_ref().map(|next| next.item.when_date);
+        let toggle = DoneToggle::apply(aglet, item_id, clear_blocked_item_ids)?;
+        let next_when = match &toggle.next {
+            Some(NextOccurrence::Added(next)) => Some(next.item.when_date),
+            _ => None,
+        };
+        let removed_blocker_links = toggle.unblocked.len();
         self.push_undo(UndoEntry::ItemDoneToggled { toggle, was_done });
-
-        let mut removed_blocker_links = 0usize;
-        if !was_done {
-            for blocked_id in clear_blocked_item_ids {
-                aglet.unlink_items_blocks(item_id, *blocked_id)?;
-                removed_blocker_links += 1;
-            }
-        }
 
         self.refresh(aglet.store())?;
         self.set_item_selection_by_id(item_id);
@@ -552,20 +548,22 @@ impl App {
                         truncate_board_cell(&item.text, 24)
                     ))
                 }
-                Some(_) => match DoneToggle::apply(aglet, *item_id) {
-                    Ok(toggle) => {
-                        changed += 1;
-                        toggles.push(toggle);
-                        if mark_done && remove_blocking_links {
-                            for blocked_id in self.blocked_item_ids(*item_id) {
-                                aglet.unlink_items_blocks(*item_id, blocked_id)?;
-                                removed_links += 1;
-                            }
+                Some(_) => {
+                    let unblock = if mark_done && remove_blocking_links {
+                        self.blocked_item_ids(*item_id)
+                    } else {
+                        Vec::new()
+                    };
+                    match DoneToggle::apply(aglet, *item_id, &unblock) {
+                        Ok(toggle) => {
+                            changed += 1;
+                            removed_links += toggle.unblocked.len();
+                            toggles.push(toggle);
+                            None
                         }
-                        None
+                        Err(err) => Some(err.to_string()),
                     }
-                    Err(err) => Some(err.to_string()),
-                },
+                }
             };
             if let Some(error) = error {
                 failed += 1;

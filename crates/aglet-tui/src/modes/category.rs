@@ -1,8 +1,8 @@
 use crate::modes::classification::cycle_value;
 use crate::*;
 use aglet_core::date_rules::{
-    parse_date_value_expr, render_compare_op, render_date_source, render_date_value_expr,
-    resolve_date_value_expr, EvaluationContext,
+    parse_date_value_expr, render_compare_op, render_date_value_expr, resolve_date_value_expr,
+    EvaluationContext,
 };
 use aglet_core::model::{AssignmentSource, ConditionMatchMode, DateMatcher, DateValueExpr};
 use jiff::civil::{DateTime, Time};
@@ -274,10 +274,10 @@ fn resolve_range_bound(expr: &DateValueExpr, ctx: &EvaluationContext, end: bool)
 
 pub(crate) fn date_condition_draft_feedback(
     draft: &DateConditionDraft,
+    source: &str,
     category_name: &str,
 ) -> DateConditionDraftFeedback {
     use DateDraftMessageSeverity::{Error, Info, Warning};
-    let source = render_date_source(draft.source);
     let time = draft_uses_time_value(draft.kind);
     // Each input yields its parsed expression or error, plus preview text.
     let parse = |input: &text_buffer::TextBuffer| match parse_draft_value(time, input.text()) {
@@ -405,6 +405,14 @@ impl App {
     pub(crate) fn selected_category(&self) -> Option<&Category> {
         let id = self.selected_category_id()?;
         self.categories.iter().find(|category| category.id == id)
+    }
+
+    /// `When`, `Entry`, `Done`, or the name of a Date category.
+    pub(crate) fn date_source_name(&self, source: DateSource) -> String {
+        source.name(&|id| {
+            let category = self.categories.iter().find(|category| category.id == id);
+            category.map_or_else(|| "(deleted)".to_string(), |category| category.name.clone())
+        })
     }
 
     /// Reloads app state from the store and re-selects `category_id`.
@@ -723,7 +731,7 @@ impl App {
         let Some(details_focus) = self.category_manager_details_focus() else {
             return;
         };
-        let sections = Field::sections(self.selected_category_is_numeric());
+        let sections = Field::sections(self.selected_category_kind());
         let current = sections
             .iter()
             .position(|section| section.contains(&details_focus));
@@ -782,12 +790,8 @@ impl App {
             return Ok(false);
         };
 
-        // Snap focus to Note when viewing a numeric category (flags don't apply)
-        if self.selected_category_is_numeric()
-            && !Field::NUMERIC_SECTIONS
-                .iter()
-                .any(|section| section.contains(&details_focus))
-        {
+        // A field left focused on a category of another type.
+        if !details_focus.applies_to(self.selected_category_kind()) {
             details_focus = Field::Note;
             self.set_category_manager_details_focus(details_focus);
         }
@@ -1178,7 +1182,7 @@ impl App {
             ) => {
                 self.apply_category_inline_delete_confirm(aglet, category_id, category_name)?;
             }
-            (CategoryInlineAction::DeleteConfirm { .. }, KeyCode::Esc) => {
+            (CategoryInlineAction::DeleteConfirm { .. }, KeyCode::Esc | KeyCode::Char('n')) => {
                 self.set_category_manager_inline_action(None);
                 self.status = "Delete canceled".to_string();
             }
@@ -1426,7 +1430,7 @@ impl App {
                 let parent_id = if !child {
                     self.selected_category()
                         .and_then(|category| category.parent)
-                } else if self.selected_category_is_numeric()
+                } else if self.selected_category_kind() != CategoryValueKind::Tag
                     || self.selected_category_is_reserved()
                 {
                     None
@@ -1458,8 +1462,10 @@ impl App {
                     'g' => (Field::MatchCategoryName, "Match-category-name"),
                     _ => (Field::Actionable, "Actionable"),
                 };
-                if self.selected_category_is_numeric() {
-                    self.status = format!("{label} not applicable to numeric categories");
+                let kind = self.selected_category_kind();
+                if !field.applies_to(kind) {
+                    let kind = kind.label().to_ascii_lowercase();
+                    self.status = format!("{label} not applicable to {kind} categories");
                 } else {
                     self.toggle_selected_category_flag(aglet, field)?;
                 }
@@ -1806,7 +1812,8 @@ impl App {
             .selected_category_row()
             .map(|r| r.name.clone())
             .unwrap_or_default();
-        let feedback = date_condition_draft_feedback(&draft, &category_name);
+        let source = self.date_source_name(draft.source);
+        let feedback = date_condition_draft_feedback(&draft, &source, &category_name);
         if let Some(error) = feedback
             .messages
             .iter()
@@ -1974,6 +1981,7 @@ impl App {
             }
             _ => {}
         }
+        let sources = DateSource::available(&self.categories);
         let Some(edit) = self.category_manager_condition_edit_mut() else {
             self.condition_date_status();
             return Ok(());
@@ -2001,7 +2009,6 @@ impl App {
         } else if let Some(forward) = value_step {
             match draft.field_focus {
                 DateConditionField::Source => {
-                    let sources = [DateSource::When, DateSource::Entry, DateSource::Done];
                     draft.source = cycle_value(&sources, draft.source, forward);
                 }
                 DateConditionField::Match => cycle_date_match_mode(draft, forward),

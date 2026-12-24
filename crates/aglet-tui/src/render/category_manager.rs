@@ -52,9 +52,10 @@ fn edit_verb(index: Option<usize>) -> &'static str {
 
 /// Details pane sections. Tag categories:
 /// info, flags, also-match, conditions, actions, note, hint.
+/// Date categories: the same, with no room for also-match and conditions.
 /// Numeric categories: info, numeric format, note, hint.
-fn details_layout(inner: Rect, is_numeric: bool, flags_height: u16) -> Rc<[Rect]> {
-    if is_numeric {
+fn details_layout(inner: Rect, kind: CategoryValueKind, flags_height: u16) -> Rc<[Rect]> {
+    if kind == CategoryValueKind::Numeric {
         Layout::vertical([
             Constraint::Length(CATEGORY_DETAILS_INFO_HEIGHT_NUMERIC),
             Constraint::Length(flags_height),
@@ -71,11 +72,15 @@ fn details_layout(inner: Rect, is_numeric: bool, flags_height: u16) -> Rc<[Rect]
         } else {
             (2, 3, 3, 3, 1)
         };
+        let (info, also_match, conditions) = match kind {
+            CategoryValueKind::Date => (CATEGORY_DETAILS_INFO_HEIGHT, 0, 0),
+            _ => (info, also_match, list),
+        };
         Layout::vertical([
             Constraint::Length(info),
             Constraint::Length(flags_height),
             Constraint::Length(also_match),
-            Constraint::Length(list),
+            Constraint::Length(conditions),
             Constraint::Length(list),
             Constraint::Min(note),
             Constraint::Length(hint),
@@ -156,7 +161,10 @@ fn condition_summary(condition: &Condition, names: &HashMap<CategoryId, String>)
         )),
         Condition::Date { source, matcher } => Some(format!(
             "[Date] {}",
-            aglet_core::date_rules::render_date_condition(*source, matcher)
+            aglet_core::date_rules::render_date_condition(
+                &source.name(&|id| name_or_deleted(names, id)),
+                matcher
+            )
         )),
         _ => None,
     }
@@ -175,7 +183,11 @@ struct DateEditorRow {
 }
 
 /// Field rows of the date editor for a box `text_width` cells wide.
-fn date_editor_rows(draft: &DateConditionDraft, text_width: usize) -> Vec<DateEditorRow> {
+fn date_editor_rows(
+    draft: &DateConditionDraft,
+    source: String,
+    text_width: usize,
+) -> Vec<DateEditorRow> {
     let row = |field, label: &str, value: String, cursor: Option<usize>| {
         let focused = draft.field_focus == field;
         DateEditorRow {
@@ -201,11 +213,7 @@ fn date_editor_rows(draft: &DateConditionDraft, text_width: usize) -> Vec<DateEd
         row
     };
     let mut rows = vec![
-        fixed(
-            DateConditionField::Source,
-            "Source:   ",
-            render_date_source(draft.source).to_string(),
-        ),
+        fixed(DateConditionField::Source, "Source:   ", source),
         fixed(
             DateConditionField::Match,
             "Match:    ",
@@ -273,7 +281,7 @@ impl App {
         if !self.selected_category_is_numeric() {
             return None;
         }
-        let flags = details_layout(inner_area(area), true, 7)[1];
+        let flags = details_layout(inner_area(area), CategoryValueKind::Numeric, 7)[1];
         if flags.width < 3 || flags.height < 3 {
             return None;
         }
@@ -306,7 +314,8 @@ impl App {
         if fields.width < 3 || fields.height < 3 {
             return None;
         }
-        let rows = date_editor_rows(&edit.draft_date, usize::from(fields.width - 2));
+        let source = self.date_source_name(edit.draft_date.source);
+        let rows = date_editor_rows(&edit.draft_date, source, usize::from(fields.width - 2));
         let (line_offset, row) = rows
             .iter()
             .enumerate()
@@ -429,11 +438,18 @@ impl App {
                 } else {
                     "rules"
                 };
+                let needs_text = category
+                    .is_some_and(|cat| cat.needs_all_conditions() && cat.enable_implicit_string);
+                let header = if needs_text {
+                    format!("Auto-match and {mode_label} {rules} must match to assign:")
+                } else {
+                    format!("Items matching {mode_label} {rules} get assigned:")
+                };
                 render_editor_list(
                     frame,
                     overlay_area,
                     format!(" Rules: {category_name} [{mode_label}] "),
-                    format!("Items matching {mode_label} {rules} get assigned:"),
+                    header,
                     items,
                     selected,
                     5,
@@ -454,7 +470,8 @@ impl App {
         let Some(edit) = self.category_manager_condition_edit() else {
             return;
         };
-        let feedback = date_condition_draft_feedback(&edit.draft_date, category_name);
+        let source = self.date_source_name(edit.draft_date.source);
+        let feedback = date_condition_draft_feedback(&edit.draft_date, &source, category_name);
         let [header_area, fields_area, hint_area] = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(10),
@@ -481,7 +498,7 @@ impl App {
 
         let focused_label = fg(Color::Yellow).add_modifier(Modifier::BOLD);
         let text_width = usize::from(fields_area.width.saturating_sub(2));
-        let mut lines: Vec<Line<'_>> = date_editor_rows(&edit.draft_date, text_width)
+        let mut lines: Vec<Line<'_>> = date_editor_rows(&edit.draft_date, source, text_width)
             .into_iter()
             .map(|row| {
                 let style = if row.focused {
@@ -878,12 +895,14 @@ impl App {
         let is_ready_queue_role = self.selected_category_is_ready_queue_role();
         let is_claim_target_role = self.selected_category_is_claim_target_role();
         // Two rows per role are reserved although each role prints three lines.
+        let flags = Field::sections(row.value_kind)[0];
         let flags_height = if is_numeric {
             7
         } else {
-            7 + 2 * (u16::from(is_ready_queue_role) + u16::from(is_claim_target_role))
+            let roles = u16::from(is_ready_queue_role) + u16::from(is_claim_target_role);
+            flags.len() as u16 + 2 + 2 * roles
         };
-        let chunks = details_layout(inner_area(details_area), is_numeric, flags_height);
+        let chunks = details_layout(inner_area(details_area), row.value_kind, flags_height);
 
         let assigned_item_count = self
             .category_assignment_counts
@@ -904,9 +923,7 @@ impl App {
             }),
         ];
         if row.value_kind == CategoryValueKind::Date {
-            info_lines.push(Line::from(
-                "Type: Date. Entering a date assigns it; text never does",
-            ));
+            info_lines.push(Line::from("Type: Date. Assigned by entering a date"));
         }
         if is_numeric {
             let preview = format_numeric_cell(
@@ -989,7 +1006,7 @@ impl App {
                 ),
             ]
         } else {
-            let flags = [
+            let labels = [
                 (Field::Exclusive, "Exclusive", row.is_exclusive),
                 (Field::AutoMatch, "Auto-match", row.enable_implicit_string),
                 (
@@ -1004,8 +1021,9 @@ impl App {
                 ),
                 (Field::Actionable, "Actionable", row.is_actionable),
             ];
-            let mut lines: Vec<Line<'_>> = flags
+            let mut lines: Vec<Line<'_>> = labels
                 .into_iter()
+                .filter(|(field, ..)| flags.contains(field))
                 .map(|(field, label, on)| {
                     field_line(field, format!("{} {label}", checkbox(on)), false)
                 })
@@ -1051,7 +1069,7 @@ impl App {
             Field::AutoMatch | Field::DecimalPlaces => 1,
             Field::SemanticMatch | Field::CurrencySymbol => 2,
             Field::MatchCategoryName | Field::ThousandsSeparator => 3,
-            Field::Actionable => 4,
+            Field::Actionable => flags.len() as u16 - 1,
             _ => 0,
         };
         let scroll = (focused_flag + 1u16).saturating_sub(chunks[1].height.saturating_sub(2));

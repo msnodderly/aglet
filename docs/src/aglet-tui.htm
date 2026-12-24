@@ -135,7 +135,7 @@
   <a href="aglet-cli.htm#actions">Actions</a></p>
 
 <h3 id="tui-view-editor-keys">TUI: View Editor Keys</h3>
-<p class="lead"><strong>Opening it</strong> The view picker (<code>v</code>) lists the saved views. All Items cannot be renamed, edited, cloned, or deleted there.</p>
+<p class="lead"><strong>Opening it</strong> The view picker (<code>v</code>) lists the saved views. All Items cannot be renamed, edited, or deleted; clone it to change a copy.</p>
 <table><tbody>
       <tr><td><code>Enter</code></td><td>Switch to the view</td></tr>
       <tr><td><code>n</code> / <code>c</code> / <code>r</code></td><td>New view / clone / rename</td></tr>
@@ -408,8 +408,8 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
       repeat. From the CLI, use
       <code>aglet edit &lt;ITEM&gt; --when "every friday"</code>, or
       <code>--recurrence</code> to keep the date as it is.
-      Clearing the date in the TUI also clears the repeat; from the CLI, use
-      <code>--clear-recurrence</code>.</dd>
+      Clearing the date, here or with <code>--clear-when</code>, also clears the
+      repeat; <code>--clear-recurrence</code> clears only the repeat.</dd>
   <dt>Examples</dt>
   <dd>A monthly "Pay insurance" item set to recur reappears with next month's date
       each time you mark it done.</dd>
@@ -430,7 +430,8 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
       restored.</dd>
   <dt>TUI steps</dt>
   <dd>Select the item(s), press <code>x</code>, then <code>y</code> to confirm.
-      <code>Ctrl-Z</code> undoes it. (Press <code>r</code>
+      <code>n</code> or <code>Esc</code> cancels, and <code>Ctrl-Z</code> undoes
+      it. (Press <code>r</code>
       to remove an item from the current view without deleting it from the
       database.)</dd>
   <dt>CLI steps</dt>
@@ -462,11 +463,12 @@ aglet restore &lt;LOG_ID&gt;    # restore by log entry id</code></pre>
 aglet restore &lt;LOG_ID&gt;      # restore that entry</code></pre>
   </dd>
   <dt>How it works</dt>
-  <dd>Every delete appends an entry to the deletion log. Restoring recreates the
-      item with its text, note, When date, done state, and categories.</dd>
+  <dd>Every delete appends an entry to the deletion log. Restoring puts the item
+      back as it was: text, note, dates, repeat, categories, and links.</dd>
   <dt>Note</dt>
-  <dd>Links to other items and the repeat rule are not restored, and the Entry
-      date becomes the time of the restore.</dd>
+  <dd>A link to another deleted item comes back when you restore that one too.
+      Items deleted before the file was upgraded for aglet v0.3 come back without
+      their links and repeat.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#delete-an-item">Delete an item</a>,
@@ -1012,7 +1014,7 @@ aglet view section update &lt;VIEW&gt; 0 --clear-sort</code></pre></dd>
       today.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet view datebook-browse &lt;VIEW&gt; --offset 1
-aglet view datebook-browse &lt;VIEW&gt; --offset=-1    # backward</code></pre></dd>
+aglet view datebook-browse &lt;VIEW&gt; --offset -1    # backward</code></pre></dd>
   <dt>How it works</dt>
   <dd>Browsing shifts which date interval is shown. The position is saved with the
       view.</dd>
@@ -1045,7 +1047,7 @@ aglet view datebook-browse &lt;VIEW&gt; --offset=-1    # backward</code></pre></
       lanes), unmatched-item visibility, and category aliases. A live preview
       reflects changes.</dd>
   <dt>Note</dt>
-  <dd>The All Items view is immutable; clone it from the CLI to edit a copy.</dd>
+  <dd>The All Items view is immutable; clone it to edit a copy.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#create-a-view">Create a view</a>,
@@ -1084,8 +1086,7 @@ aglet view alias clear &lt;VIEW&gt; &lt;CATEGORY&gt;</code></pre>
   <dd>Make an editable copy of an existing view, including the immutable All Items
       view.</dd>
   <dt>TUI steps</dt>
-  <dd>In the view picker, press <code>c</code>. All Items can be cloned only from
-      the CLI.</dd>
+  <dd>In the view picker, press <code>c</code>.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet view clone "All Items" "My Items"</code></pre></dd>
   <dt>How it works</dt>

@@ -1174,6 +1174,8 @@ impl<'a> ClassificationService<'a> {
             if is_reserved_category_name(&category.name) {
                 continue;
             }
+            // The engine assigns these, once every condition holds.
+            let needs_all_conditions = category.needs_all_conditions();
             let descriptor = CategoryDescriptor {
                 id: category.id,
                 name: category.name,
@@ -1183,7 +1185,10 @@ impl<'a> ClassificationService<'a> {
                 value_kind: category.value_kind,
                 note: category.note,
             };
-            if descriptor.value_kind == CategoryValueKind::Tag && category.enable_implicit_string {
+            if descriptor.value_kind == CategoryValueKind::Tag
+                && category.enable_implicit_string
+                && !needs_all_conditions
+            {
                 literal_candidate_categories.push(descriptor.clone());
             }
             if descriptor.value_kind == CategoryValueKind::Tag

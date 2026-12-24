@@ -316,6 +316,14 @@ fn edit_when_then_clear_when() {
         "show should display cleared when, got:\n{}",
         show_cleared.stdout
     );
+
+    // A repeat has nothing to count from without a date, so it goes too.
+    env.run(["edit", &item_id, "--recurrence", "every friday"])
+        .assert_success();
+    let cleared = env.run(["edit", &item_id, "--clear-when"]);
+    assert!(cleared.stdout.contains("cleared recurrence"));
+    let shown = env.run(["show", &item_id]).stdout;
+    assert!(!shown.to_lowercase().contains("friday"), "{shown}");
 }
 
 #[test]
@@ -615,6 +623,67 @@ fn entry_and_done_columns_show_their_day() {
 }
 
 #[test]
+fn a_condition_reads_a_date_category() {
+    let env = AgletEnv::new();
+    for args in [
+        &["category", "create", "Due", "--type", "date"][..],
+        &["category", "create", "Late"],
+        &["category", "create", "Topic"],
+    ] {
+        env.run(args).assert_success();
+    }
+    // Dated before the condition exists, so adding it has to check old items.
+    let report = create_item(&env, "Write the report");
+    env.run(["edit", &report, "--value", "Due=2020-01-08"])
+        .assert_success();
+
+    let add_condition = |source: &str| {
+        let args = ["category", "add-date-condition", "Late"];
+        env.run([&args[..], &["--source", source, "--before", "today"]].concat())
+    };
+    let refused = add_condition("Topic");
+    assert!(
+        refused.stderr.contains("has no dates"),
+        "{}",
+        refused.stderr
+    );
+    let added = add_condition("due");
+    added.assert_success();
+    assert!(
+        added.stdout.contains("Due before today"),
+        "{}",
+        added.stdout
+    );
+
+    let late = || {
+        let list = env.run(["list", "--category", "Late"]);
+        list.stdout.contains("Write the report")
+    };
+    assert!(late());
+    env.run(["edit", &report, "--value", "Due=2999-01-08"])
+        .assert_success();
+    assert!(!late());
+    env.run(["edit", &report, "--value", "Due=2020-01-08"])
+        .assert_success();
+    assert!(late());
+    env.run(["category", "unassign", &report, "Due"])
+        .assert_success();
+    assert!(!late());
+
+    // The condition follows a rename, and protects its category.
+    env.run(["category", "rename", "Due", "Deadline"])
+        .assert_success();
+    let shown = env.run(["category", "show", "Late"]).stdout;
+    assert!(shown.contains("Deadline before today"), "{shown}");
+    let refused = env.run(["category", "delete", "Deadline"]);
+    assert!(
+        refused.stderr.contains("a condition on Late"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
 fn a_date_category_holds_a_date_next_to_when() {
     let env = AgletEnv::new();
     env.run(["category", "create", "Due", "--type", "date"])
@@ -718,4 +787,62 @@ fn csv_import_fills_a_date_category() {
         1,
         "{exported}"
     );
+}
+
+#[test]
+fn json_rows_carry_numbers_and_dates() {
+    let env = AgletEnv::new();
+    for (name, kind) in [("Cost", "numeric"), ("Due", "date")] {
+        env.run(["category", "create", name, "--type", kind])
+            .assert_success();
+    }
+    env.run([
+        "add",
+        "Paper",
+        "--value",
+        "Cost=12.50",
+        "--value",
+        "Due=2027-02-01",
+    ])
+    .assert_success();
+    env.run(["add", "Rest"]).assert_success();
+    let listed = env.run(["list", "--format", "json"]);
+    let output: serde_json::Value = serde_json::from_str(&listed.stdout).expect("json");
+    let rows = format!("{output}");
+    assert!(
+        rows.contains(r#""values":{"Cost":"12.50","Due":"2027-02-01T00:00:00"}"#),
+        "{rows}"
+    );
+    assert_eq!(rows.matches("\"values\"").count(), 1, "{rows}");
+}
+
+#[test]
+fn a_datebook_browses_backward_with_a_negative_offset() {
+    let env = AgletEnv::new();
+    env.run(["view", "create-datebook", "Days"])
+        .assert_success();
+    env.run(["view", "datebook-browse", "Days", "--offset", "-1"])
+        .assert_success();
+}
+
+#[test]
+fn restore_brings_back_links_and_says_which_it_cannot() {
+    let env = AgletEnv::new();
+    let paint = create_item(&env, "Buy paint");
+    let wall = create_item(&env, "Paint the wall");
+    env.run(["link", "depends-on", &wall, &paint])
+        .assert_success();
+    env.run(["delete", &paint]).assert_success();
+    env.run(["delete", &wall]).assert_success();
+    let deleted = env.run(["deleted"]).stdout;
+    let restore = |text: &str| {
+        let line = deleted.lines().find(|line| line.ends_with(text)).unwrap();
+        let run = env.run(["restore", line.split(' ').next().unwrap()]);
+        run.assert_success();
+        run.stdout
+    };
+    assert!(restore("Buy paint").contains("links not restored: 1"));
+    assert!(!restore("Paint the wall").contains("not restored"));
+    let shown = env.run(["show", &wall]).stdout;
+    assert!(shown.contains("Buy paint"), "{shown}");
 }

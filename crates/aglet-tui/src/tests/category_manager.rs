@@ -57,3 +57,30 @@ fn category_manager_condition_edit_add_and_save() {
     h.keys("<Esc>");
     assert!(h.app.category_manager_condition_edit().is_none());
 }
+
+#[test]
+fn a_date_category_shows_only_the_settings_it_has() {
+    let store = Store::open_memory().expect("memory store");
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).expect("create Due");
+    let mut h = Harness::with_store(store);
+    h.keys("c");
+    let rows = h.app.category_rows.len();
+    h.press_until("<Down>", rows, |app| {
+        app.selected_category_row()
+            .is_some_and(|row| row.name == "Due")
+    });
+    let screen = h.screen();
+    assert!(screen.contains("[x] Actionable"), "{screen}");
+    assert!(screen.contains("Actions"), "{screen}");
+    for absent in ["Auto-match", "Semantic Match", "Exclusive", "Conditions ["] {
+        assert!(!screen.contains(absent), "{absent}: {screen}");
+    }
+    h.keys("i");
+    assert!(h.screen().contains("not applicable to date categories"));
+    h.keys("<Tab> <Space>");
+    assert!(!h.store.get_category(due.id).expect("Due").is_actionable);
+    h.keys("<Tab> <Enter>");
+    assert!(h.app.category_manager_action_edit().is_some());
+}

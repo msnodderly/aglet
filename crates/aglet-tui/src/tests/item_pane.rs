@@ -3,6 +3,7 @@ use super::*;
 use crate::harness::Harness;
 use crate::Mode;
 use aglet_core::model::DatebookConfig;
+use aglet_core::model::{DateSource, DatebookInterval, DatebookPeriod};
 
 /// `fixture` with the side pane shown.
 fn with_pane() -> Fixture {
@@ -451,4 +452,36 @@ fn a_datebook_section_dates_a_new_item_unless_its_title_does() {
         let item = items.iter().find(|item| item.text == title);
         assert_eq!(item.expect("added").when_date, Some(date), "{title}");
     }
+}
+
+#[test]
+fn a_new_item_lands_in_the_hour_it_was_added_in() {
+    let mut h = Harness::with_store(Store::open_memory().expect("memory store"));
+    let mut view = View::new("Hours".to_string());
+    view.datebook_config = Some(DatebookConfig {
+        period: DatebookPeriod::Day,
+        interval: DatebookInterval::Hourly,
+        ..DatebookConfig::default()
+    });
+    h.store.create_view(&view).expect("create view");
+    let mut finished = View::new("Finished".to_string());
+    finished.datebook_config = Some(DatebookConfig {
+        date_source: DateSource::Done,
+        ..DatebookConfig::default()
+    });
+    h.store.create_view(&finished).expect("create view");
+    h.refresh().view("Hours");
+    h.app.slot_index = 9;
+    h.keys("n").type_text("Call Sam").keys("<Enter>");
+    h.app.slot_index = 9;
+    assert_eq!(h.slot_items(), ["Call Sam"]);
+
+    // `When` does not decide where a finished item goes.
+    h.view("Finished")
+        .keys("n")
+        .type_text("Rest")
+        .keys("<Enter>");
+    let items = h.store.list_items().expect("items");
+    let rest = items.iter().find(|item| item.text == "Rest");
+    assert_eq!(rest.expect("added").when_date, None);
 }

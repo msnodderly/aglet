@@ -15,8 +15,8 @@ All of those have shipped.
 
 ## Model
 
-- **Date values on categories.** Set in the CLI and TUI. Conditions and
-  datebooks cannot use one yet. Plan:
+- **Date values on categories.** Set in the CLI and TUI, and conditions read
+  them. Datebooks cannot use one yet. Plan:
   `docs/plans/date-categories.md`.
 - **Text values on categories.** `target.md` lists them; nothing has needed them.
 
@@ -31,5 +31,3 @@ All of those have shipped.
 
 - Some row decoding in `crates/aglet-core/src/store.rs` replaces a malformed
   value with a default (`unwrap_or_default`) and reports nothing.
-- Restoring a deleted item does not bring back its links, repeat rule, or
-  creation date.
