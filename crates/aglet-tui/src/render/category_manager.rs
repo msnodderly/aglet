@@ -440,16 +440,16 @@ impl App {
                 };
                 let needs_text = category
                     .is_some_and(|cat| cat.needs_all_conditions() && cat.enable_implicit_string);
-                let and_text = if needs_text {
-                    " and whose text matches (Auto-match)"
+                let header = if needs_text {
+                    format!("Auto-match and {mode_label} {rules} must match to assign:")
                 } else {
-                    ""
+                    format!("Items matching {mode_label} {rules} get assigned:")
                 };
                 render_editor_list(
                     frame,
                     overlay_area,
                     format!(" Rules: {category_name} [{mode_label}] "),
-                    format!("Items matching {mode_label} {rules}{and_text} get assigned:"),
+                    header,
                     items,
                     selected,
                     5,
@@ -923,9 +923,7 @@ impl App {
             }),
         ];
         if row.value_kind == CategoryValueKind::Date {
-            info_lines.push(Line::from(
-                "Type: Date. Entering a date assigns it; text never does",
-            ));
+            info_lines.push(Line::from("Type: Date. Assigned by entering a date"));
         }
         if is_numeric {
             let preview = format_numeric_cell(
