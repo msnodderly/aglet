@@ -1,6 +1,9 @@
 use super::*;
 use crate::harness::Harness;
-use aglet_core::model::{DatebookConfig, DatebookInterval, DatebookPeriod};
+use crate::ui_support::board_date_cell;
+use aglet_core::model::{
+    CriterionMode, DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod,
+};
 
 /// A store with a "Board" view: one section with one column headed by
 /// `heading`.
@@ -200,4 +203,78 @@ fn a_column_keeps_the_width_typed_for_it() {
     h.keys("W <C-u> <Enter>");
     assert_eq!(width(&h), Column::DEFAULT_WIDTH);
     assert!(drawn(&h) > 20);
+}
+
+#[test]
+fn a_new_item_starts_on_its_title() {
+    let mut h = Harness::with_store(board_store(&numeric_category("Cost")));
+    h.view("Board");
+    h.keys("n").type_text("Pay rent").keys("<Enter> l <Enter>");
+    h.type_text("900").keys("<Enter>");
+    assert_eq!(h.app.column_index, 1);
+    h.keys("n").type_text("Call Ana").keys("<Enter>");
+    assert_eq!(h.app.column_index, 0);
+}
+
+#[test]
+fn a_date_too_wide_for_its_column_is_written_short() {
+    let date = jiff::civil::date(2026, 12, 28);
+    assert_eq!(board_date_cell(date, 10), "2026-12-28");
+    assert_eq!(board_date_cell(date, 8), "12/28/26");
+}
+
+/// A date category needs a date, so the status must not say it was added.
+#[test]
+fn a_section_that_requires_a_date_category_does_not_claim_to_add_it() {
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    let store = board_store(&due);
+    let views = store.list_views().expect("views");
+    let mut view = views
+        .into_iter()
+        .find(|v| v.name == "Board")
+        .expect("board");
+    view.sections[0]
+        .criteria
+        .set_criterion(CriterionMode::And, due.id);
+    view.show_unmatched = false;
+    store.update_view(&view).expect("update view");
+    let mut h = Harness::with_store(store);
+    h.view("Board");
+    h.keys("n").type_text("Pay rent").keys("<Enter>");
+    assert!(
+        h.app.status.contains("not in this view"),
+        "{}",
+        h.app.status
+    );
+    assert!(
+        !h.app.status.contains("Categories: Due"),
+        "{}",
+        h.app.status
+    );
+}
+
+/// The cursor stayed on a hidden section, and the board drew nothing.
+#[test]
+fn stepping_a_datebook_past_its_last_items_keeps_the_cursor_on_a_shown_section() {
+    let store = Store::open_memory().expect("memory store");
+    let today = jiff::Zoned::now().date();
+    let next = today.checked_add(jiff::Span::new().days(7)).expect("date");
+    let mut item = Item::new("Pay rent".to_string());
+    item.when_date = Some(next.at(0, 0, 0, 0));
+    store.create_item(&item).expect("create item");
+    let mut view = View::new("Week".to_string());
+    view.datebook_config = Some(DatebookConfig {
+        anchor: DatebookAnchor::Today,
+        empty_sections: EmptySections::Hide,
+        ..DatebookConfig::default()
+    });
+    view.empty_sections = EmptySections::Hide;
+    store.create_view(&view).expect("create view");
+    let mut h = Harness::with_store(store);
+    // The last day of this week, then the same place a week later.
+    h.view("Week").keys("J J J J J J )");
+    assert!(h.screen().contains("Pay rent"), "{}", h.screen());
+    h.keys("J J");
+    assert!(h.screen().contains("Pay rent"), "{}", h.screen());
 }

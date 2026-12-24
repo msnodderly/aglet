@@ -415,7 +415,7 @@ impl App {
             ColumnKind::When => {
                 let date_str = item
                     .when_date
-                    .map(|dt| dt.date().to_string())
+                    .map(|dt| board_date_cell(dt.date(), column.width))
                     .unwrap_or_else(|| "\u{2013}".to_string());
                 if item.recurrence_rule.is_some() {
                     format!("{} \u{21BB}", date_str)
@@ -433,12 +433,18 @@ impl App {
                 .assignments
                 .get(&column.heading_id)
                 .and_then(|assignment| assignment.date_value)
-                .map_or_else(|| "\u{2013}".to_string(), |date| date.date().to_string()),
+                .map_or_else(
+                    || "\u{2013}".to_string(),
+                    |date| board_date_cell(date.date(), column.width),
+                ),
             ColumnKind::Entry | ColumnKind::Done => column
                 .kind
                 .date_source()
                 .and_then(|source| extract_item_date(item, source))
-                .map_or_else(|| "\u{2013}".to_string(), |date| date.date().to_string()),
+                .map_or_else(
+                    || "\u{2013}".to_string(),
+                    |date| board_date_cell(date.date(), column.width),
+                ),
             ColumnKind::Standard => standard_column_value(item, &column.child_ids, category_names),
         };
         if multi_line
@@ -730,6 +736,17 @@ impl App {
             return;
         }
 
+        // Leave no room below the last section while earlier ones are scrolled off.
+        let min_slot_height = self.min_slot_height();
+        let fitting_slots = (viewport_height / min_slot_height) as usize;
+        let last_page = (0..heights.len())
+            .rev()
+            .filter(|&i| heights[i] != 0)
+            .take(fitting_slots.max(1))
+            .last()
+            .unwrap_or(0);
+        self.board_scroll_offset = self.board_scroll_offset.min(last_page);
+
         // If focused slot is before the scroll offset, scroll up to it.
         if self.slot_index < self.board_scroll_offset {
             self.board_scroll_offset = self.slot_index;
@@ -737,7 +754,6 @@ impl App {
         }
 
         // Check if focused slot is within the current visible window.
-        let min_slot_height = self.min_slot_height();
         let visible = Self::visible_slot_window(
             &heights,
             self.board_scroll_offset,
@@ -751,7 +767,6 @@ impl App {
         // Focused slot is below the visible window. Walk backward from the
         // focused slot over as many shown slots as fit (matching the
         // windowing logic); the earliest one is the new scroll offset.
-        let fitting_slots = (viewport_height / min_slot_height) as usize;
         self.board_scroll_offset = (0..=self.slot_index)
             .rev()
             .filter(|&i| heights[i] != 0)

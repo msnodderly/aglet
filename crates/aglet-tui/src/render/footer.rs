@@ -286,6 +286,8 @@ impl App {
             DISCARD_CONFIRM_HINTS.to_vec()
         } else if state.section_delete_confirm.is_some() {
             CONFIRM_HINTS.to_vec()
+        } else if state.inline_input == Some(ViewEditInlineInput::PickerFilter) {
+            vec![("Enter", "keep"), ("Esc", "clear")]
         } else if state.inline_input.is_some() {
             vec![("Enter", "confirm"), ("Esc", "cancel")]
         } else if let Some(overlay) = &state.overlay {
@@ -302,10 +304,11 @@ impl App {
                     ("-/2", "exclude"),
                     ("3", "or"),
                     ("0", "clear"),
+                    ("/", "find"),
                     ("Esc", "done"),
                 ]
             } else {
-                vec![("Space", "toggle"), ("Esc", "done")]
+                vec![("Space", "toggle"), ("/", "find"), ("Esc", "done")]
             }
         } else if state.pane_focus == ViewEditPaneFocus::Sections {
             if state.draft.datebook_config.is_some() {
@@ -379,7 +382,7 @@ impl App {
                 ViewEditInlineInput::SectionTitle { .. } => Some("Title"),
                 ViewEditInlineInput::UnmatchedLabel => Some("Unmatched label"),
                 ViewEditInlineInput::CategoryAlias { .. } => Some("Alias"),
-                ViewEditInlineInput::SectionsFilter => None,
+                ViewEditInlineInput::SectionsFilter | ViewEditInlineInput::PickerFilter => None,
             };
         }
 

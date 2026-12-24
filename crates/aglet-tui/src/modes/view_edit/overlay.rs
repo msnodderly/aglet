@@ -168,6 +168,12 @@ impl App {
                     return Ok(true);
                 }
                 match code {
+                    KeyCode::Char('/') => {
+                        if let Some(state) = &mut self.view_edit_state {
+                            state.inline_input = Some(ViewEditInlineInput::PickerFilter);
+                        }
+                        self.status = Self::VIEW_EDIT_PICKER_FILTER_STATUS.to_string();
+                    }
                     KeyCode::Tab | KeyCode::BackTab => {
                         self.close_view_edit_overlay();
                         self.cycle_view_edit_pane_focus(code == KeyCode::Tab);

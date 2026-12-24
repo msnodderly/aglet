@@ -1,5 +1,6 @@
 use super::*;
 use crate::harness::Harness;
+use aglet_core::model::{DatebookAnchor, DatebookPeriod};
 
 #[test]
 fn view_picker_delete_uses_x_and_removes_selected_view() {
@@ -82,4 +83,45 @@ fn all_items_can_be_cloned() {
     h.keys("v c").type_text("Everything").keys("<Enter>");
     let views = h.store.list_views().expect("list views");
     assert!(views.iter().any(|view| view.name == "Everything"));
+}
+
+#[test]
+fn slash_finds_a_category_in_the_view_editor_picker() {
+    let store = Store::open_memory().expect("memory store");
+    for name in ["Alpha", "Beta", "Goals"] {
+        store
+            .create_category(&Category::new(name.to_string()))
+            .expect("create category");
+    }
+    let mut h = Harness::with_store(store);
+    h.keys("v n").type_text("Plan").keys("<Enter> <Tab> f /");
+    // j and k are text here.
+    h.type_text("goa");
+    let screen = h.screen();
+    assert!(
+        screen.contains("Goals") && !screen.contains("Beta"),
+        "{screen}"
+    );
+    h.keys("<Enter> <Space> <Enter> S");
+    let goals = h.app.category_rows.iter().find(|r| r.name == "Goals");
+    let section = &h.app.current_view().expect("view").sections[0];
+    assert_eq!(section.title, "Goals");
+    assert_eq!(
+        section.criteria.and_category_ids().collect::<Vec<_>>(),
+        vec![goals.expect("Goals").id]
+    );
+}
+
+#[test]
+fn an_unchanged_datebook_anchor_follows_the_period() {
+    let mut h = Harness::new();
+    // Week, Month, Quarter, Year, Day.
+    h.keys("v n")
+        .type_text("Day log")
+        .keys("<Tab> <Space> <Tab>");
+    h.keys("<Enter> <Enter> <Enter> <Enter> S");
+    let view = h.app.current_view().expect("view");
+    let config = view.datebook_config.clone().expect("datebook");
+    assert_eq!(config.period, DatebookPeriod::Day);
+    assert_eq!(config.anchor, DatebookAnchor::Today);
 }

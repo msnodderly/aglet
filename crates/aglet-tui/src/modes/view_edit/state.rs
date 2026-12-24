@@ -52,8 +52,15 @@ pub(crate) enum ViewEditOverlay {
 pub(crate) enum ViewEditInlineInput {
     ViewName,
     SectionsFilter,
-    CategoryAlias { category_id: CategoryId },
-    SectionTitle { section_index: usize, is_new: bool },
+    /// `/` in a category picker.
+    PickerFilter,
+    CategoryAlias {
+        category_id: CategoryId,
+    },
+    SectionTitle {
+        section_index: usize,
+        is_new: bool,
+    },
     UnmatchedLabel,
 }
 
@@ -77,6 +84,7 @@ pub(crate) struct ViewEditState {
     pub(crate) preview_visible: bool,
     pub(crate) preview_scroll: usize,
     pub(crate) sections_filter_buf: text_buffer::TextBuffer,
+    pub(crate) picker_filter_buf: text_buffer::TextBuffer,
     pub(crate) dirty: bool,
     pub(crate) discard_confirm: bool,
     pub(crate) section_delete_confirm: Option<usize>,

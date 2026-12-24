@@ -19084,7 +19084,7 @@ fn view_edit_save_persists_view() {
     // Save with S (save + exit)
     app.handle_view_edit_key(KeyCode::Char('S').into(), &aglet)
         .expect("S save");
-    assert!(matches!(app.mode, Mode::ViewPicker { .. }));
+    assert_eq!(app.mode, Mode::Normal);
     assert!(app.view_edit_state.is_none());
     assert!(
         app.status.contains("Saved"),

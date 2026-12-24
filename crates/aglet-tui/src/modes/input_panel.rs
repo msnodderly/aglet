@@ -326,7 +326,10 @@ impl App {
                         self.set_item_selection_by_id(target.item_id);
                         match parsed_when {
                             Some(value) => {
-                                format!("When set to {}", value.strftime("%Y-%m-%d %H:%M"))
+                                format!(
+                                    "When set to {}",
+                                    aglet_core::dates::format_human_datetime(value)
+                                )
                             }
                             None => "When cleared".to_string(),
                         }
@@ -417,6 +420,7 @@ impl App {
             Ok(result) => {
                 self.refresh(aglet.store())?;
                 self.set_category_selection_by_id(category.id);
+                self.show_selected_category_past_filter();
                 self.set_category_manager_inline_action(None);
                 self.finish_name_input(
                     Mode::CategoryManager,

@@ -60,6 +60,20 @@ impl App {
         };
         let inline = state.inline_input.clone();
         let editing_filter = matches!(inline, Some(SectionsFilter));
+        if matches!(inline, Some(PickerFilter)) {
+            match code {
+                KeyCode::Enter => state.inline_input = None,
+                KeyCode::Esc => {
+                    state.inline_input = None;
+                    state.picker_filter_buf.clear();
+                }
+                _ => {
+                    state.picker_filter_buf.handle_key_event(key, false);
+                }
+            }
+            self.keep_view_edit_picker_row_visible();
+            return Ok(true);
+        }
         match code {
             KeyCode::Esc => {
                 state.inline_input = None;
@@ -95,6 +109,8 @@ impl App {
                 state.inline_buf.clear();
                 let default = Self::VIEW_EDIT_STATUS.to_string();
                 let (changed, status) = match inline {
+                    // Handled above.
+                    Some(PickerFilter) => (false, default),
                     Some(SectionsFilter) => {
                         let status = Self::view_edit_filter_status(state, default);
                         self.normalize_view_edit_sections_selection_for_filter();

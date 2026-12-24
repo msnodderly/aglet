@@ -1,5 +1,6 @@
 use crate::modes::classification::cycle_value;
 use crate::*;
+use aglet_core::model::DatebookAnchor;
 
 /// Rows of the view settings grid. Fields after `Criteria` belong to the
 /// `Unmatched` region and are stored as `unmatched_field_index`.
@@ -135,7 +136,14 @@ impl App {
                 target: CategoryEditTarget::SectionColumns,
             })
         );
+        let filter = Self::view_edit_filter_query(&state.picker_filter_buf).unwrap_or_default();
         (0..self.category_rows.len())
+            .filter(|&i| {
+                self.category_rows[i]
+                    .name
+                    .to_ascii_lowercase()
+                    .contains(&filter)
+            })
             .filter(|&i| {
                 !is_column_picker
                     || self
@@ -405,7 +413,15 @@ impl App {
             KeyCode::Char(' ') | KeyCode::Enter => {
                 if let Some(config) = &mut state.draft.datebook_config {
                     match state.datebook_field_index {
-                        0 => config.period = config.period.next(),
+                        0 => {
+                            // An anchor nobody changed follows the period.
+                            let follows =
+                                config.anchor == DatebookAnchor::for_period(config.period);
+                            config.period = config.period.next();
+                            if follows {
+                                config.anchor = DatebookAnchor::for_period(config.period);
+                            }
+                        }
                         1 => config.interval = config.interval.next(),
                         2 => config.anchor = config.anchor.next(),
                         3 => config.date_source = cycle_value(&sources, config.date_source, true),
@@ -431,6 +447,25 @@ impl App {
         if let Some(state) = &mut self.view_edit_state {
             state.overlay = Some(ViewEditOverlay::CategoryPicker { target });
             state.picker_index = first;
+            state.picker_filter_buf.clear();
+        }
+    }
+
+    /// Moves the picker cursor to the category whose whole name was typed, or to
+    /// the first match when the filter hides its row.
+    pub(crate) fn keep_view_edit_picker_row_visible(&mut self) {
+        let Some(state) = &self.view_edit_state else {
+            return;
+        };
+        let visible = self.view_edit_filtered_category_row_indices(state);
+        let filter = state.picker_filter_buf.trimmed();
+        let exact = visible
+            .iter()
+            .find(|&&i| self.category_rows[i].name.eq_ignore_ascii_case(filter));
+        let hidden = !visible.contains(&state.picker_index);
+        let target = exact.or(visible.first().filter(|_| hidden)).copied();
+        if let (Some(state), Some(target)) = (&mut self.view_edit_state, target) {
+            state.picker_index = target;
         }
     }
 

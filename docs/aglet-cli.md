@@ -127,10 +127,11 @@ upgraded file, but it can open that copy.
 
 **Options**
 
-|               |                                          |
-|---------------|------------------------------------------|
-| `--db <PATH>` | SQLite database path (or set AGLET_DB)   |
-| `-h, --help`  | Print help for any command or subcommand |
+|                 |                                          |
+|-----------------|------------------------------------------|
+| `--db <PATH>`   | SQLite database path (or set AGLET_DB)   |
+| `-h, --help`    | Print help for any command or subcommand |
+| `-V, --version` | Print the version                        |
 
 **Note** Run `aglet` with no command to launch the TUI. Every command accepts `--help` for its own options.
 

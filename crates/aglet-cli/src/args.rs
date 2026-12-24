@@ -36,7 +36,7 @@ model_value_enum!(CliDatebookAnchor => DatebookAnchor {
 });
 
 #[derive(Parser, Debug)]
-#[command(name = "aglet")]
+#[command(name = "aglet", version)]
 #[command(about = "Aglet CLI/TUI")]
 #[command(
     after_help = "Run without a command to launch the TUI. Use `aglet list` for the scriptable list view."

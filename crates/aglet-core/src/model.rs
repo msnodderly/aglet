@@ -1112,6 +1112,17 @@ pub enum DatebookAnchor {
 }
 
 impl DatebookAnchor {
+    /// Where a window of `period` starts unless another anchor is chosen.
+    pub fn for_period(period: DatebookPeriod) -> Self {
+        match period {
+            DatebookPeriod::Day => Self::Today,
+            DatebookPeriod::Week => Self::StartOfWeek,
+            DatebookPeriod::Month => Self::StartOfMonth,
+            DatebookPeriod::Quarter => Self::StartOfQuarter,
+            DatebookPeriod::Year => Self::StartOfYear,
+        }
+    }
+
     pub fn next(&self) -> Self {
         match self {
             Self::Today => Self::StartOfWeek,

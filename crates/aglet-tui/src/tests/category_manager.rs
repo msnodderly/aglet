@@ -84,3 +84,34 @@ fn a_date_category_shows_only_the_settings_it_has() {
     h.keys("<Tab> <Enter>");
     assert!(h.app.category_manager_action_edit().is_some());
 }
+
+#[test]
+fn a_new_category_the_filter_would_hide_clears_the_filter() {
+    let store = Store::open_memory().expect("memory store");
+    for name in ["Visit", "Report"] {
+        store
+            .create_category(&Category::new(name.to_string()))
+            .expect("create category");
+    }
+    let mut h = Harness::with_store(store);
+    h.keys("c /").type_text("Vis").keys("<Enter> <Esc> n");
+    h.type_text("Goal").keys("<Enter>");
+    let row = h.app.selected_category_row().expect("selected row");
+    assert_eq!(row.name, "Goal");
+    let screen = h.screen();
+    assert!(screen.contains("> Goal"), "{screen}");
+    assert!(screen.contains("  Report"), "{screen}");
+}
+
+#[test]
+fn the_filter_selects_the_category_with_that_exact_name() {
+    let store = Store::open_memory().expect("memory store");
+    for name in ["Report", "Routine Tasks", "Routine"] {
+        store
+            .create_category(&Category::new(name.to_string()))
+            .expect("create category");
+    }
+    let mut h = Harness::with_store(store);
+    h.keys("c /").type_text("routine").keys("<Enter>");
+    assert_eq!(h.app.selected_category_row().unwrap().name, "Routine");
+}

@@ -163,11 +163,12 @@
 <table><tbody>
       <tr><td><code>Space</code></td><td>Cycle the category through the choices below</td></tr>
       <tr><td><code>1</code> / <code>2</code> / <code>3</code> / <code>0</code></td><td>Require / exclude / OR-include / clear</td></tr>
+      <tr><td><code>/</code></td><td>Find a category by name. <code>Enter</code> keeps the filter, <code>Esc</code> clears it</td></tr>
     </tbody></table>
 <p class="lead"><strong>Edit</strong> Edit criteria (include / exclude / OR-include), date ranges, display mode (single-line or multi-line), section flow (vertical stacked or horizontal lanes), unmatched-item visibility, and category aliases.</p>
 <p class="group"><strong>Save</strong></p>
 <table><tbody>
-      <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save the view</td></tr>
+      <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save the view and return to the board</td></tr>
       <tr><td><code>Esc</code></td><td>Close. With unsaved changes it asks: <code>y</code> saves, <code>n</code> discards, <code>Esc</code> keeps editing</td></tr>
     </tbody></table>
 <p class="lead"><strong>Note</strong> Section and per-section filters are reset when you switch views or save the editor.</p>
@@ -1046,7 +1047,7 @@ aglet view datebook-browse &lt;VIEW&gt; --offset -1    # backward</code></pre></
       between the view settings, the sections (or the datebook settings), and the
       section details. <code>Enter</code>
       operates the focused row or inline input. Save with <code>S</code> or
-      <code>Ctrl-S</code>.</dd>
+      <code>Ctrl-S</code>, which returns to the board.</dd>
   <dt>How it works</dt>
   <dd>The editor edits mutable view properties: include/exclude criteria, date
       ranges, display mode (single- or multi-line), section flow (stacked or
