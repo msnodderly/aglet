@@ -29,14 +29,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest          # cross-compiled on Apple Silicon
-            target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
 
-    steps:
+    steps: &package-steps
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -62,6 +58,20 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
+
+  # Only for version tags and manual runs since 2026-12-24: GitHub often had no
+  # Mac runner, which cancelled the job and blocked the prerelease.
+  package-mac:
+    name: Package ${{ matrix.target }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin       # cross-compiled on Apple Silicon
+    steps: *package-steps
 
   nightly:
     name: Publish continuous prerelease
@@ -97,13 +107,16 @@ jobs:
             Standalone aglet binaries built from the latest merged pull request.
 
             Commit: ${{ github.sha }}
+
+            Mac packages are built only for versioned releases for now. Any
+            listed here are from an earlier commit.
           prerelease: true
           make_latest: false
           files: release-assets/*
 
   release:
     name: Publish versioned release
-    needs: package
+    needs: [package, package-mac]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     outputs:

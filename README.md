@@ -268,7 +268,8 @@ The package is written to `dist/aglet-<version>-<platform>.tar.gz` with a
 matching SHA-256 checksum file. GitHub Actions runs the same procedure on every
 pull request, publishes the packaged binaries to the rolling `aglet-latest`
 prerelease when changes land on `main` or `master`, and cuts a versioned release
-(updating the Homebrew tap) when a `v*.*.*` tag is pushed.
+(updating the Homebrew tap) when a `v*.*.*` tag is pushed. Mac packages are
+built only for those tags and for manual runs.
 
 ### Cutting a release
 
