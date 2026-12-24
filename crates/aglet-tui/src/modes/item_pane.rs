@@ -171,15 +171,26 @@ impl App {
     /// and categories the item will get.
     pub(crate) fn begin_new_item(&mut self) {
         let mut draft = Item::new(String::new());
-        draft.when_date = self.datebook_slot_start();
-        for category_id in self.new_item_categories() {
+        let mut categories: Vec<(CategoryId, Option<DateTime>)> = self
+            .new_item_categories()
+            .into_iter()
+            .map(|category_id| (category_id, None))
+            .collect();
+        match self.datebook_slot_date() {
+            Some((DateSource::Category(category_id), date)) => {
+                categories.push((category_id, Some(date)));
+            }
+            Some((_, date)) => draft.when_date = Some(date),
+            None => {}
+        }
+        for (category_id, date_value) in categories {
             let assignment = Assignment {
                 assigned_at: draft.created_at,
                 sticky: true,
                 origin: None,
                 explanation: AssignmentExplanation::Manual { origin: None },
                 numeric_value: None,
-                date_value: None,
+                date_value,
             };
             draft.assignments.insert(category_id, assignment);
         }
@@ -224,7 +235,10 @@ impl App {
     fn update_draft_date(&mut self) {
         let config = &self.classification.ui.config;
         let reads_dates = config.should_run_continuously() && config.run_on_item_save;
-        let default_date = self.datebook_slot_start();
+        let default_date = match self.datebook_slot_date() {
+            Some((DateSource::When, date)) => Some(date),
+            _ => None,
+        };
         let Some(pane) = &mut self.item_pane else {
             return;
         };
@@ -257,7 +271,7 @@ impl App {
             id: item_id,
             ..Item::new(title)
         };
-        let slot_date = self.datebook_slot_start();
+        let slot_date = self.datebook_slot_date();
         let place = self
             .current_view()
             .filter(|view| view.datebook_config.is_none())
@@ -265,10 +279,17 @@ impl App {
         let added = aglet.transaction(|| -> TuiResult<_> {
             let options = SaveOptions::on(jiff::Zoned::now().date()).without_semantic();
             let result = aglet.create_item_with(&item, options)?;
-            // A date in the title wins over the datebook section's.
-            if slot_date.is_some() && aglet.store().get_item(item_id)?.when_date.is_none() {
-                let origin = Some("manual:tui.add".to_string());
-                aglet.set_item_when_date(item_id, slot_date, origin)?;
+            let origin = Some("manual:tui.add".to_string());
+            match slot_date {
+                Some((DateSource::Category(category_id), date)) => {
+                    let value = CategoryValue::Date(date);
+                    aglet.assign_item_value_manual(item_id, category_id, value, origin)?;
+                }
+                // A date in the title wins over the datebook section's.
+                Some((_, date)) if aglet.store().get_item(item_id)?.when_date.is_none() => {
+                    aglet.set_item_when_date(item_id, Some(date), origin)?;
+                }
+                _ => {}
             }
             if let Some((view, slot)) = place {
                 self.insert_into_context(aglet, item_id, view, &slot.context)?;
@@ -291,6 +312,10 @@ impl App {
         let mut status = "Item added.".to_string();
         if let Some(date) = self.item_by_id(item_id).and_then(when_label) {
             status.push_str(&format!(" When {date}."));
+        }
+        if let Some((source @ DateSource::Category(_), date)) = slot_date {
+            let date = aglet_core::dates::format_human_datetime(date);
+            status.push_str(&format!(" {} {date}.", self.date_source_name(source)));
         }
         if !categories.is_empty() {
             let names = self.category_names_joined(&categories);

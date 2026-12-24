@@ -473,8 +473,8 @@ be formatted with decimals, a currency symbol, and thousands separators.
 
 Purpose  
 A date category gives an item a date besides When: Due, Sent, Reply,
-Renewal. When stays the date that titles set and that repeats and
-datebooks use.
+Renewal. When stays the date that titles set and that repeats
+use.
 
 How to make  
     aglet category create Due --type date
@@ -640,7 +640,8 @@ appointments, renewals, and deadlines line up by date.
 Configure  
 A datebook view has:
 
-- A date source — When, Entry, or Done.
+- A date source — When, Entry, Done, or a
+  [date category](#date-categories) such as Due.
 - A period — how much time the window shows: day, week, month, quarter, or year.
 - An interval — the size of each bucket: hourly, daily, weekly, or monthly.
 - An anchor — where the window starts.
@@ -652,7 +653,7 @@ Browse
 In the TUI, `{` and `}` step buckets, `(`
 and `)` step the window, and `0` jumps to today. From
 the CLI, `aglet view datebook-browse` shifts the window with
-`--offset` (backward: `--offset=-1`) and
+`--offset` (backward: `--offset -1`) and
 `--step`.
 
 Note  

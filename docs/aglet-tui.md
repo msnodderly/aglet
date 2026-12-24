@@ -281,7 +281,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `)` | Step the browse window forward   |
 | `0` | Jump to today                    |
 
-**Note** A datebook view groups items by a date source (When, Entry, or Done) over a period such as day, week, or month.
+**Note** A datebook view groups items by a date source (When, Entry, Done, or a date category) over a period such as day, week, or month.
 
 **See also**  
 [Datebook views](aglet-manual.md#datebook-views),
@@ -1073,16 +1073,23 @@ Build a view that buckets dated items into calendar ranges.
 
 TUI steps  
 In the view picker, press `n`, type a name, and press
-`Enter`. Then `t` sets the view type to Datebook, and
-`S` saves.
+`Enter`. Then `t` sets the view type to Datebook,
+`Tab` goes to its period, interval, anchor, and date source,
+which `Enter` changes, and `S` saves.
 
 CLI steps  
     aglet view create-datebook "Scheduling" --period month --interval weekly
+    aglet view create-datebook "Deadlines" --date-source Due
 
 How it works  
 A datebook view is a distinct view type that groups items by their When,
-Entry, or Done date into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
+Entry, or Done date, or by a date category such as Due, into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
 work, appointments, renewals, and deadlines.
+
+Add an item  
+`n` gives the new item the date of the section it is added in:
+When, or Due in a datebook of Due. In a When datebook, a date in the title
+wins. In a datebook of Entry or Done it sets no date.
 
 Note  
 A standard view and a datebook view are different types; one cannot be

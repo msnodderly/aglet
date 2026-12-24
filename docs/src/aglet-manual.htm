@@ -486,8 +486,8 @@ Letters
 <dl>
   <dt>Purpose</dt>
   <dd>A date category gives an item a date besides When: Due, Sent, Reply,
-      Renewal. When stays the date that titles set and that repeats and
-      datebooks use.</dd>
+      Renewal. When stays the date that titles set and that repeats
+      use.</dd>
   <dt>How to make</dt>
   <dd>
     <pre><code>aglet category create Due --type date</code></pre>
@@ -645,7 +645,8 @@ aglet category unassign &lt;item&gt; Due</code></pre>
   <dt>Configure</dt>
   <dd>A datebook view has:
     <ul>
-      <li>A date source — When, Entry, or Done.</li>
+      <li>A date source — When, Entry, Done, or a
+        <a href="#date-categories">date category</a> such as Due.</li>
       <li>A period — how much time the window shows: day, week, month, quarter, or year.</li>
       <li>An interval — the size of each bucket: hourly, daily, weekly, or monthly.</li>
       <li>An anchor — where the window starts.</li>
@@ -657,7 +658,7 @@ aglet category unassign &lt;item&gt; Due</code></pre>
   <dd>In the TUI, <code>{</code> and <code>}</code> step buckets, <code>(</code>
       and <code>)</code> step the window, and <code>0</code> jumps to today. From
       the CLI, <code>aglet view datebook-browse</code> shifts the window with
-      <code>--offset</code> (backward: <code>--offset=-1</code>) and
+      <code>--offset</code> (backward: <code>--offset -1</code>) and
       <code>--step</code>.</dd>
   <dt>Note</dt>
   <dd>You create a datebook view with <code>aglet view create-datebook</code> or

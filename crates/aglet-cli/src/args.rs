@@ -22,7 +22,6 @@ macro_rules! model_value_enum {
 }
 
 model_value_enum!(CategoryTypeArg => CategoryValueKind { Tag, Numeric, Date });
-model_value_enum!(DateSourceArg => DateSource { When, Entry, Done });
 model_value_enum!(ConditionMatchModeArg => ConditionMatchMode { Any, All });
 model_value_enum!(CliSummaryFn => SummaryFn { None, Sum, Avg, Min, Max, Count });
 model_value_enum!(CliColumnKind => ColumnKind { Standard, When });
@@ -768,9 +767,9 @@ pub(crate) enum ViewCommand {
         /// Date anchor for the window start.
         #[arg(long, value_enum, default_value_t = CliDatebookAnchor::StartOfWeek)]
         anchor: CliDatebookAnchor,
-        /// Which date field to use for item placement.
-        #[arg(long, value_enum, default_value_t = DateSourceArg::When)]
-        date_source: DateSourceArg,
+        /// The date that places an item: when, entry, done, or a category of type date.
+        #[arg(long, value_name = "SOURCE", default_value = "when")]
+        date_source: String,
     },
 
     /// Shift a datebook view's browse window

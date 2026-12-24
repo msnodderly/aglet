@@ -772,13 +772,13 @@ impl App {
         self.item_index = 0;
     }
 
-    /// The `When` that puts a new item in the current datebook section: its
-    /// start. None in other views, and in a datebook of another date, where
-    /// `When` decides nothing.
-    pub(crate) fn datebook_slot_start(&self) -> Option<DateTime> {
+    /// The date that puts a new item in the current datebook section, and
+    /// where it goes: `When` or a date category. None in other views, and in a
+    /// datebook of Entry or Done, which are not set by hand.
+    pub(crate) fn datebook_slot_date(&self) -> Option<(DateSource, DateTime)> {
         let view = self.current_view()?;
         let config = view.datebook_config.as_ref()?;
-        if config.date_source != DateSource::When {
+        if matches!(config.date_source, DateSource::Entry | DateSource::Done) {
             return None;
         }
         let slot = self.current_slot()?;
@@ -789,7 +789,7 @@ impl App {
         };
         let today = jiff::Zoned::now().date();
         let sections = generate_datebook_sections(config, today);
-        Some(sections.get(section_index)?.range_start)
+        Some((config.date_source, sections.get(section_index)?.range_start))
     }
 
     /// What sorting by the column under the cursor sorts by.

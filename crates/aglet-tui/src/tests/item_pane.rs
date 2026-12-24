@@ -439,7 +439,7 @@ fn a_datebook_section_dates_a_new_item_unless_its_title_does() {
     h.refresh();
     h.app.set_view_selection_by_name("Days");
     h.refresh();
-    let slot = h.app.datebook_slot_start().expect("a dated section");
+    let (_, slot) = h.app.datebook_slot_date().expect("a dated section");
     for (title, date) in [
         ("Call Sam", slot),
         (
@@ -484,4 +484,45 @@ fn a_new_item_lands_in_the_hour_it_was_added_in() {
     let items = h.store.list_items().expect("items");
     let rest = items.iter().find(|item| item.text == "Rest");
     assert_eq!(rest.expect("added").when_date, None);
+}
+
+#[test]
+fn a_datebook_of_a_date_category_sets_that_date_on_a_new_item() {
+    let store = Store::open_memory().expect("memory store");
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).expect("create Due");
+    let mut h = Harness::with_store(store);
+    // Make it in the view editor: Datebook, then Date source to Due.
+    h.keys("v n")
+        .type_text("Deadlines")
+        .keys("<Enter> t <Tab> j j j");
+    h.press_until("<Space>", 4, |app| {
+        let config = &app.view_edit_state.as_ref().unwrap().draft.datebook_config;
+        config
+            .as_ref()
+            .is_some_and(|config| config.date_source == DateSource::Category(due.id))
+    });
+    let screen = h.screen();
+    assert!(screen.contains("Due"), "{screen}");
+    h.keys("S").view("Deadlines");
+
+    h.app.slot_index = 3;
+    let (_, day) = h.app.datebook_slot_date().expect("a dated section");
+    h.keys("n").type_text("Send the report 2031-02-03");
+    let label = aglet_core::dates::format_human_datetime(day);
+    let screen = h.screen();
+    let shown = |line: &str| line.contains("Due") && line.contains(&label);
+    assert!(screen.lines().any(shown), "{screen}");
+    h.keys("<Enter>");
+    assert!(h.app.status.contains(&format!("Due {label}")));
+    let item = h.store.list_items().expect("items").remove(0);
+    assert_eq!(item.assignments[&due.id].date_value, Some(day));
+    // The title still sets When, which does not move it.
+    let when = item.when_date.map(|date| date.date().to_string());
+    assert_eq!(when.as_deref(), Some("2031-02-03"));
+    h.app.slot_index = 3;
+    assert_eq!(h.slot_items(), ["Send the report 2031-02-03"]);
+    h.keys("<C-z>");
+    assert!(h.store.list_items().expect("items").is_empty());
 }

@@ -46,7 +46,7 @@ The general course has procedures, not named exercises. Entering items, categori
 
 ### Recommended order
 
-1. **The rest of date categories.** Datebooks cannot use one yet. The datebook End category depends on it. Plan: `docs/plans/date-categories.md`.
+1. **The datebook End category.** Date categories are done (`docs/plans/date-categories.md`), so an item can hold an end date. The datebook does not use it yet. Needs its own plan.
 2. **Date display format** on a When column (relative, day of week).
 
 PDF output is on the roadmap, but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
@@ -57,8 +57,8 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 
 | Agenda feature | Source | Aglet status | Workaround | Blocks | Size |
 |---|---|---|---|---|---|
-| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Mostly. `--type date` works in the CLI and TUI, with columns, sorting, and conditions. Datebooks cannot use it yet | A tag parent with ISO dates as children | Nothing | Small for what is left: the datebook source |
-| Datebook End category | ASM 4.4 | Not possible. An item sits on one date | None | projplan | Medium after date categories: change bucketing from a point to an overlap |
+| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Works. `--type date` in the CLI and TUI, with columns, sorting, conditions, and datebooks | - | Nothing | None needed |
+| Datebook End category | ASM 4.4 | Not possible. An item sits on one date | None | projplan | Medium: change bucketing from a point to an overlap |
 | Sort sections alphabetically | ASM 7.4 | Not possible | Reorder the children with `J` / `K` in the category manager | Nothing | Small |
 | Sort the children of a category | LA 3.6 | Not possible | `J` / `K` one at a time | Nothing | Small |
 | Date phrases | LA 7.4, 7.5 | Partly (table below) | Type ISO dates | All, lightly | Medium, all in `dates.rs` |

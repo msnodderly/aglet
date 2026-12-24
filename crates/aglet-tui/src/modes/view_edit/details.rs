@@ -390,6 +390,7 @@ impl App {
     }
 
     pub(crate) fn handle_view_edit_datebook_key(&mut self, key: KeyEvent) -> TuiResult<bool> {
+        let sources = DateSource::available(&self.categories);
         let Some(state) = &mut self.view_edit_state else {
             return Ok(true);
         };
@@ -407,10 +408,7 @@ impl App {
                         0 => config.period = config.period.next(),
                         1 => config.interval = config.interval.next(),
                         2 => config.anchor = config.anchor.next(),
-                        3 => {
-                            config.date_source =
-                                cycle_value(&DateSource::BUILT_IN, config.date_source, true)
-                        }
+                        3 => config.date_source = cycle_value(&sources, config.date_source, true),
                         _ => {}
                     }
                     // Auto-fix invalid combos

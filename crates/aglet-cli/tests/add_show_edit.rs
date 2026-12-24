@@ -846,3 +846,45 @@ fn restore_brings_back_links_and_says_which_it_cannot() {
     let shown = env.run(["show", &wall]).stdout;
     assert!(shown.contains("Buy paint"), "{shown}");
 }
+
+#[test]
+fn a_datebook_places_items_by_a_date_category() {
+    let env = AgletEnv::new();
+    for (name, kind) in [("Due", "date"), ("Work", "tag")] {
+        env.run(["category", "create", name, "--type", kind])
+            .assert_success();
+    }
+    let datebook = |name: &'static str, source: &'static str| {
+        env.run([
+            "view",
+            "create-datebook",
+            name,
+            "--anchor",
+            "today",
+            "--date-source",
+            source,
+        ])
+    };
+    datebook("Deadlines", "due").assert_success();
+    let refused = datebook("Broken", "Work");
+    refused.assert_failure();
+    assert!(
+        refused.stderr.contains("has no dates"),
+        "{}",
+        refused.stderr
+    );
+
+    env.run(["add", "Pay rent", "--value", "Due=tomorrow"])
+        .assert_success();
+    env.run(["add", "Call Sam", "--when", "tomorrow"])
+        .assert_success();
+    let shown = env.run(["view", "show", "Deadlines"]).stdout;
+    let (rent, sam) = (shown.find("Pay rent"), shown.find("Call Sam"));
+    let undated = shown.find("## Other");
+    assert!(rent.is_some() && rent < undated, "{shown}");
+    assert!(undated.is_some() && undated < sam, "{shown}");
+
+    let refused = env.run(["category", "delete", "Due"]);
+    refused.assert_failure();
+    assert!(refused.stderr.contains("the datebook Deadlines"));
+}

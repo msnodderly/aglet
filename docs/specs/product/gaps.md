@@ -15,9 +15,8 @@ All of those have shipped.
 
 ## Model
 
-- **Date values on categories.** Set in the CLI and TUI, and conditions read
-  them. Datebooks cannot use one yet. Plan:
-  `docs/plans/date-categories.md`.
+- **An End date in the datebook.** An item sits on one date, not on every day
+  from a start to an end. Needs a plan.
 - **Text values on categories.** `target.md` lists them; nothing has needed them.
 
 ## Dates
