@@ -129,7 +129,7 @@
     <pre><code>aglet --db work.ag</code></pre>
     Running aglet with no command opens the TUI. On a new database aglet creates
     the reserved categories and the All Items view for you. Press
-    <code>?</code> at any time for the in-app help panel.
+    <code>?</code> on the board for the in-app help panel.
   </dd>
   <dt>Add an item</dt>
   <dd>
@@ -174,7 +174,7 @@ aglet --db work.ag list</code></pre>
   <dt>Parts</dt>
   <dd>
     <ul>
-      <li>Text — the short title (up to about 350 characters).</li>
+      <li>Text — the short title.</li>
       <li>Note — optional longer text attached to the item.</li>
       <li>Dates — Entry (created), When (to happen), Done.</li>
       <li>Status — open or done.</li>
@@ -211,7 +211,7 @@ aglet --db work.ag list</code></pre>
       <thead><tr><th>Kind</th><th>Symbol</th><th>Contents</th></tr></thead>
       <tbody>
         <tr><td>Tag</td><td></td><td>Boolean membership: the item is in it or not.</td></tr>
-        <tr><td>Numeric</td><td><code>N</code></td><td>Carries a decimal value per item (Cost, Qty).</td></tr>
+        <tr><td>Numeric</td><td><code>[numeric]</code></td><td>Carries a decimal value per item (Cost, Qty).</td></tr>
       </tbody>
     </table>
     In addition, categories can be marked Exclusive (only one child assignable
@@ -220,7 +220,7 @@ aglet --db work.ag list</code></pre>
   </dd>
   <dt>Reserved</dt>
   <dd>Every database has the reserved categories Done, When, and Entry. They
-      cannot be modified, deleted, or used as child category names.</dd>
+      cannot be renamed, deleted, or used as child category names.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#tag-categories">Tag categories</a>,
@@ -309,9 +309,9 @@ Letters
   <dd>
     <ul>
       <li>Numeric column — shows a numeric category's value per item, and can
-          carry a per-section summary (Sum, Avg, Min, Max).</li>
-      <li>Date column — shows a date such as When or Entry.</li>
-      <li>Category value — shows whether/which category applies.</li>
+          carry a per-section summary (Sum, Avg, Min, Max, Count).</li>
+      <li>Date column — shows the When date.</li>
+      <li>Category value — shows which subcategory of the heading applies.</li>
     </ul>
   </dd>
   <dt>In the TUI</dt>
@@ -326,7 +326,7 @@ Letters
     <pre><code>Renewals                        Cost
   · Domain renewal                12.00
   · Insurance                    480.00
-                            Sum  492.00</code></pre>
+                            sum=492.00</code></pre>
   </dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -351,7 +351,8 @@ Letters
   <dt>How to add</dt>
   <dd>Select the item, press <code>o</code>, and type. To edit a long note in your external editor, press <code>Ctrl-G</code>
       to open <code>$EDITOR</code>. From the CLI, use <code>--note</code>,
-      <code>--append-note</code>, or <code>--note-stdin</code> on add and edit.</dd>
+      <code>--append-note</code>, or <code>--note-stdin</code> on edit; <code>add</code> takes only
+      <code>--note</code>.</dd>
   <dt>Note</dt>
   <dd>Automatic assignment scans note text as well as item text. A category name
       appearing only in the note can still trigger an automatic assignment.</dd>
@@ -397,7 +398,7 @@ Letters
 <dl>
   <dt>Purpose</dt>
   <dd>Every aglet database contains a few built-in categories with special
-      meaning. They are created automatically and cannot be modified, deleted, or
+      meaning. They are created automatically and cannot be renamed, deleted, or
       reused as child category names.</dd>
   <dt>The reserved categories</dt>
   <dd>
@@ -466,7 +467,7 @@ Letters
     category to an item.
   </dd>
   <dt>Display</dt>
-  <dd>Numeric columns can show a per-section summary (Sum, Avg, Min, Max) and can
+  <dd>Numeric columns can show a per-section summary (Sum, Avg, Min, Max, Count) and can
       be formatted with decimals, a currency symbol, and thousands separators.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -517,8 +518,8 @@ Letters
   </dd>
   <dt>Where</dt>
   <dd>You see and change the hierarchy in the category manager (<code>c</code> or
-      <code>F9</code>). <code>H/J/K/L</code> reorder a category; <code>&lt;&lt;</code>
-      and <code>&gt;&gt;</code> change its depth.</dd>
+      <code>F9</code>). <code>J</code> / <code>K</code> reorder a category; <code>H</code> /
+      <code>L</code> or <code>&lt;&lt;</code> / <code>&gt;&gt;</code> change its depth.</dd>
   <dt>Note</dt>
   <dd>A category cannot be deleted while it still has children; reparent or
       delete the children first. Reparenting to the root level is done with
@@ -592,20 +593,21 @@ Letters
   <dt>Configure</dt>
   <dd>A datebook view has:
     <ul>
-      <li>A date source — When, Entry, Done, or a date category.</li>
-      <li>A period — day, week, month, and so on.</li>
-      <li>An interval — how many periods per bucket.</li>
-      <li>An anchor — where the buckets start.</li>
+      <li>A date source — When, Entry, or Done.</li>
+      <li>A period — how much time the window shows: day, week, month, quarter, or year.</li>
+      <li>An interval — the size of each bucket: hourly, daily, weekly, or monthly.</li>
+      <li>An anchor — where the window starts.</li>
     </ul>
   </dd>
   <dt>Browse</dt>
   <dd>In the TUI, <code>{</code> and <code>}</code> step buckets, <code>(</code>
       and <code>)</code> step the window, and <code>0</code> jumps to today. From
       the CLI, <code>aglet view datebook-browse</code> shifts the window with
-      <code>--offset</code> and <code>--step</code>.</dd>
+      <code>--offset</code> (backward: <code>--offset=-1</code>) and
+      <code>--step</code>.</dd>
   <dt>Note</dt>
-  <dd>You create a datebook view with <code>aglet view create-datebook</code>; a
-      standard view and a datebook view are different types and one cannot be
+  <dd>You create a datebook view with <code>aglet view create-datebook</code> or
+      from the TUI's view picker; a standard view and a datebook view are different types and one cannot be
       converted to the other.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -645,8 +647,9 @@ Letters
   <dd>When implicit string matching is enabled for a category, aglet checks both
       the item title and the full note text. If the category name is present, the
       category is assigned automatically. Assigning a child also subsumes its
-      parent. These live matches can break automatically if the text changes;
-      manual, action, and accepted-suggestion assignments remain sticky.</dd>
+      parent. Such a category goes away when the name is no longer in the
+      text, or when the condition that added it no longer holds. Renaming a
+      category keeps the items that matched its old name.</dd>
   <dt>Examples</dt>
   <dd>Adding "Refactor Backend auth module" auto-assigns Backend (and its parent
       Area) because "Backend" appears in the title.</dd>
@@ -654,8 +657,7 @@ Letters
   <dd>Command examples or acceptance criteria inside a note can accidentally
       match categories such as Ready, CLI, or TUI. Inspect <code>aglet show</code>
       provenance before assuming an assignment was manual. Turning off
-      <code>enable_implicit_string</code> evicts live matches but not older sticky
-      derived assignments.</dd>
+      Auto-match also removes the category from the items it matched.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#categories">Categories</a>,

@@ -30,7 +30,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `Enter` | Open the item full screen (adds one when the section is empty) |
 | `e` / `w` / `a` / `o` | Edit the title / date / categories / note. On a selection, `a` opens the assign picker |
 | `d` / `D` | Toggle done on selected item(s) |
-| `r` / `x` | Remove from view / delete selected item(s) |
+| `r` / `x` | Remove the current item from the view / delete selected item(s) |
 | `b` / `B` | Link: blocked by / blocks another item |
 | `=` | Classify selected item(s) now |
 | `p` / `i` | Show or hide the side pane / switch it to info |
@@ -71,7 +71,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `+` / `-`              | Add / remove a board column                   |
 | `H` / `L`              | Move board column left / right                |
 | `f`                    | Cycle numeric column format                   |
-| `F`                    | Cycle column summary (Sum/Avg/Min/Max)        |
+| `F`                    | Cycle column summary (Sum/Avg/Min/Max/Count)  |
 | `s` / `S` or `<` / `>` | Sort section by column (ascending/descending) |
 
 **Views**
@@ -92,17 +92,18 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 **Global**
 
-|                |                                           |
-|----------------|-------------------------------------------|
-| `C`            | Review pending classification suggestions |
-| `g s` / `F10`  | Open Global Settings                      |
-| `c` / `F9`     | Open the category manager                 |
-| `u`            | Toggle the hide-dependent-items filter    |
-| `Ctrl-L`       | Reload data from disk                     |
-| `Ctrl-Z`       | Undo                                      |
-| `Ctrl-Shift-Z` | Redo                                      |
-| `?`            | Toggle the help panel                     |
-| `q`            | Quit                                      |
+|               |                                           |
+|---------------|-------------------------------------------|
+| `C`           | Review pending classification suggestions |
+| `g s` / `F10` | Open Global Settings                      |
+| `c` / `F9`    | Open the category manager                 |
+| `u`           | Toggle the hide-dependent-items filter    |
+| `Ctrl-G`      | Edit the note in `$EDITOR`                |
+| `Ctrl-L`      | Reload data from disk                     |
+| `Ctrl-Z`      | Undo                                      |
+| `Ctrl-Y`      | Redo                                      |
+| `?`           | Toggle the help panel                     |
+| `q`           | Quit                                      |
 
 **See also**  
 [Category manager keys](#tui-category-manager-keys),
@@ -111,25 +112,28 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 ### TUI: Category Manager Keys
 
-**Purpose** The category manager is a full-screen mode for working with the category hierarchy. Open it with `c`; `F9` opens and closes it. `Esc` goes from the details pane to the tree, and from the tree back to the main view.
+**Purpose** The category manager is a full-screen mode for working with the category hierarchy. Open it with `c`; `F9` opens and closes it. `Esc` goes from the details pane to the tree, and from the tree back to the main view. With a filter set, the first `Esc` clears it.
 
 **Navigation**
 
-|                     |                                                  |
-|---------------------|--------------------------------------------------|
-| `Up`/`k` `Down`/`j` | Move through the category tree                   |
-| `Tab`               | Move focus between the tree and the details pane |
+|  |  |
+|----|----|
+| `Up`/`k` `Down`/`j` | Move through the category tree |
+| `Tab` | Move focus through the filter, the tree, and the sections of the details pane |
+| `Enter` | Open the details of the selected category |
+| `/` | Filter the tree by name |
 
 **Edit**
 
-|                |                                         |
-|----------------|-----------------------------------------|
-| `n`            | Create a sibling at the selected level  |
-| `N`            | Create a child of the selected category |
-| `r`            | Rename the selected category            |
-| `e`            | Turn Exclusive on or off                |
-| `S` / `Ctrl-S` | Save category edits                     |
-| `Esc`          | Save and go back one level              |
+|                 |                                                          |
+|-----------------|----------------------------------------------------------|
+| `n`             | Create a sibling at the selected level                   |
+| `N`             | Create a child of the selected category                  |
+| `r`             | Rename the selected category                             |
+| `x`             | Delete the selected category (`y` confirms)              |
+| `e` / `i` / `a` | Turn Exclusive / Auto-match / Actionable on or off       |
+| `S` / `Ctrl-S`  | Save the note and match text. Other changes save at once |
+| `Esc`           | Go back one level; from the details pane it saves first  |
 
 **Reorder**
 
@@ -137,6 +141,8 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 |---------------------------|------------------------------------------------|
 | `J` / `K`                 | Move the category down / up among its siblings |
 | `H` / `L`, or `<<` / `>>` | Change the category's depth (promote / demote) |
+
+**Note** The reorder keys work in the tree, with no filter set.
 
 **Details** The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag or Numeric), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.
 
@@ -147,23 +153,52 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 ### TUI: View Editor Keys
 
+**Opening it** The view picker (`v`) lists the saved views. All Items cannot be renamed, edited, cloned, or deleted there.
+
+|                 |                                |
+|-----------------|--------------------------------|
+| `Enter`         | Switch to the view             |
+| `n` / `c` / `r` | New view / clone / rename      |
+| `e`             | Open the view in the editor    |
+| `x`             | Delete the view (`y` confirms) |
+| `Esc`           | Close the picker               |
+
 **Purpose** The view editor configures a view's filter criteria, sections, columns, layout, and aliases.
 
 **Navigation**
 
 |  |  |
 |----|----|
-| `Tab` | Move between the editor regions (such as SECTIONS and DETAILS) |
+| `Tab` | Move between the view settings, the sections, and the section details |
 | `Up`/`k` `Down`/`j` | Move within a region |
+| `Enter` | Edit the focused row |
+| `p` / `P` | Show or hide the preview / move to it |
+
+**Sections**
+
+|                 |                                       |
+|-----------------|---------------------------------------|
+| `n` / `N`       | Add a section after / before this one |
+| `x`             | Delete the section (`y` confirms)     |
+| `J` / `K`       | Move the section down / up            |
+| `t` / `f` / `c` | Edit its title / criteria / columns   |
+| `/`             | Filter the section list               |
+
+**Criteria list**
+
+|                       |                                              |
+|-----------------------|----------------------------------------------|
+| `Space`               | Cycle the category through the choices below |
+| `1` / `2` / `3` / `0` | Require / exclude / OR-include / clear       |
 
 **Edit** Edit criteria (include / exclude / OR-include), date ranges, display mode (single-line or multi-line), section flow (vertical stacked or horizontal lanes), unmatched-item visibility, and category aliases.
 
 **Save**
 
-|                |                       |
-|----------------|-----------------------|
-| `S` / `Ctrl-S` | Save the view         |
-| `Esc`          | Cancel without saving |
+|  |  |
+|----|----|
+| `S` / `Ctrl-S` | Save the view |
+| `Esc` | Close. With unsaved changes it asks: `y` saves, `n` discards, `Esc` keeps editing |
 
 **Note** Section and per-section filters are reset when you switch views or save the editor.
 
@@ -182,8 +217,9 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `n` | New item: type its title |
 | `e` / `w` / `a` / `o` | Edit the title / date / categories / note |
 | `Enter` | Save the field (in the note: a new line) |
+| `Ctrl-S` | Save the field |
 | `Tab` / `S-Tab` | Save the field and go to the next / previous one (in the note, `Tab` types a tab) |
-| `Esc` | Save and stop editing. An empty new item is canceled |
+| `Esc` | Save and stop editing. An empty new item is canceled, and an unreadable date is dropped. In categories, leave without a change |
 | `Ctrl-G` | Edit the title or note in `$EDITOR` |
 
 **See also**  
@@ -203,9 +239,12 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `w` | Type a date over the old one; empty clears it. `Enter` or `Esc` saves |
 | `a` | Type part of a category name, or press `Down` to browse; `Enter` adds it, or removes it if assigned. `cost 300` sets a number. `Esc` leaves without a change |
 | `o` | Write in the note; `Esc` saves |
+| `d` | Toggle done |
 | `i` | Switch to info: id, times, and why the item has each category |
 | `Ctrl-G` | Open the note, or the title being edited, in `$EDITOR` |
 | `j` / `k` | Next / previous item |
+| `PgUp` / `PgDn` | Scroll |
+| `Ctrl-Z` | Undo |
 | `Esc` | Full screen: back to the list |
 
 **Columns** The side pane needs 100 columns; on a narrower terminal, or with horizontal lanes, it goes under the board. Beside the board it replaces the All Categories column. Other columns keep their width, and the ones on the right are hidden until the item column is at least 28 wide. The section title counts them (`+2 columns`). The column under the cursor always shows, and `p` hides the pane to bring them all back.
@@ -241,7 +280,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 | `)` | Step the browse window forward   |
 | `0` | Jump to today                    |
 
-**Note** A datebook view groups items by a date source (When, Entry, Done, or a date category) over a period such as day, week, or month.
+**Note** A datebook view groups items by a date source (When, Entry, or Done) over a period such as day, week, or month.
 
 **See also**  
 [Datebook views](aglet-manual.md#datebook-views),
@@ -279,7 +318,8 @@ When an item is saved, aglet scans its text and note against category names.
 Categories whose names appear are assigned automatically (see Automatic
 assignment), and recognizable dates are parsed into the When date. "Every
 monday" also makes the item repeat (see Recurrence). The CLI
-prints the new item id and a new_assignments count.
+prints the new item id, then `parsed_when=` and
+`new_assignments=` lines when there are any.
 
 Note  
 Short item-id prefixes returned by `aglet add` can be used
@@ -312,14 +352,14 @@ CLI steps
     aglet edit <ITEM> --done false      # reopen
 
 How it works  
-Editing text re-runs automatic assignment: implicit-string matches may be
-added or evicted, but manual and accepted-suggestion assignments stay
-sticky. Press `Ctrl-G` in the TUI text or note field to open the
-item in `$EDITOR`.
+Editing text re-runs automatic assignment: a category is added when its
+name appears and removed when its name is gone. Categories you assigned
+yourself stay. Press `Ctrl-G` in the TUI title
+or note field to open that text in `$EDITOR`.
 
 Note  
-On an empty section, pressing Enter starts a new item rather than
-editing.
+`Enter` on an item opens it full screen. On an empty section it
+starts a new item.
 
 **See also**  
 [Add an item](#add-an-item),
@@ -368,8 +408,9 @@ drives recurrence and dependency resolution.
 
 TUI steps  
 Select an item (or several with `Space`) and press `d`
-to toggle done. `D` toggles done on the whole current
-selection.
+to toggle done. If other items depend on it, aglet asks: `y`
+marks it done and removes those links, `n` only marks it done,
+and `Esc` cancels.
 
 CLI steps  
     aglet done <ITEM> <ITEM>...
@@ -378,7 +419,7 @@ CLI steps
 How it works  
 Completing an item assigns the reserved Done category. A done prerequisite
 no longer blocks items that depend on it. If the item carries a recurrence
-rule, completing it schedules the next occurrence (see Recurrence).
+rule, completing it adds the next occurrence (see Recurrence).
 
 Note  
 An item whose categories are all marked not Actionable cannot be done. An
@@ -399,10 +440,9 @@ Make an item repeat on a schedule. When a recurring item is completed, aglet
 generates the next occurrence automatically.
 
 How it works  
-A recurrence rule is attached to a dated item. Completing the current
-occurrence (marking it Done) advances the When date to the next scheduled
-date and reopens the item, so recurring chores, bills, and maintenance
-reappear without re-entry.
+The completed item stays done. Aglet adds a new open item with the same
+title, note, rule, and manual categories, and the next scheduled When date,
+so recurring chores, bills, and maintenance reappear without re-entry.
 
 How to set it  
 Write it in the title ("Take out the trash every monday", "Pay rent
@@ -410,13 +450,17 @@ monthly on the 1st") or in the date field (`w`), which also
 takes `daily` and `weekly`. In a title those two
 words alone are not read as a repeat. From the CLI, use
 `aglet edit <ITEM> --recurrence "every friday"`.
+Clearing the date in the TUI also clears the repeat; from the CLI, use
+`--clear-recurrence`.
 
 Examples  
 A monthly "Pay insurance" item set to recur reappears with next month's date
 each time you mark it done.
 
 Note  
-Recurrence works together with the reserved When and Done categories.
+Undoing with `Ctrl-Z` also removes the next one, unless it has
+been changed since. Reopening the completed item with `d`
+keeps it.
 
 **See also**  
 [Mark an item done](#mark-an-item-done),
@@ -430,7 +474,8 @@ Remove an item from the database. Deletion is logged so the item can be
 restored.
 
 TUI steps  
-Select the item(s) and press `x` to delete. (Press `r`
+Select the item(s), press `x`, then `y` to confirm.
+`Ctrl-Z` undoes it. (Press `r`
 to remove an item from the current view without deleting it from the
 database.)
 
@@ -464,11 +509,11 @@ CLI steps
 
 How it works  
 Every delete appends an entry to the deletion log. Restoring recreates the
-item with its text, note, and recorded state.
+item with its text, note, When date, done state, and categories.
 
 Note  
-Restore brings the item back exactly as it was deleted; the deletion log
-keeps a history you can recover from.
+Links to other items and the repeat rule are not restored, and the Entry
+date becomes the time of the restore.
 
 **See also**  
 [Delete an item](#delete-an-item),
@@ -507,8 +552,9 @@ Find items by text in their title or note.
 
 TUI steps  
 Press `/` to search within the focused section, or `g/`
-to search across all sections. Type the query; press `Esc` to
-clear the active section filter.
+to search across all sections. Type the query. `Enter` goes to
+the first match, `Down` or `Tab` returns to the list
+with the filter on, and `Esc` clears the filter.
 
 CLI steps  
     aglet search "budget"
@@ -574,9 +620,10 @@ TUI steps
 2.  Press `n` to create a category at the selected level, or
     `N` to create a child of the selected category.
 3.  Type the name (Work, Personal, Urgent, ...).
-4.  Adjust flags such as exclusive, implicit matching, and notes in the
-    details pane.
-5.  Press `Ctrl-S` to save, `Esc` to return.
+4.  Press `Enter` to adjust flags such as Exclusive and
+    Auto-match, and the note, in the details pane.
+5.  Press `Esc` to save and go back to the tree, and again to
+    return.
 
 CLI steps  
     aglet category create "Work"
@@ -608,9 +655,11 @@ TUI steps
     `a` to open the assign picker. It can also put items into a
     section of another view.
 3.  In the picker, press `Space` to toggle a category's assignment without
-    closing, or `Enter` to apply the current result and close.
-4.  Type a name to filter the list; Tab, Shift-Tab, Up, or Down goes back to
-    it.
+    closing. `Enter` closes it, and first assigns the highlighted
+    category if you have changed nothing yet.
+4.  Press `/` and type a name to filter the list; Tab, Shift-Tab,
+    Up, or Down goes back to it. In the list, `Tab` goes to the
+    views and sections.
 
 CLI steps  
     aglet category assign <ITEM> Work
@@ -622,8 +671,8 @@ changes. Assigning a child also displays its parent (assigning High also
 shows Priority). For exclusive parents, only one child can be assigned.
 
 Note  
-The new-item form has a category checklist, to assign categories while
-adding an item.
+For a new item, press `Tab` twice after typing its title to
+reach its categories.
 
 **See also**  
 [Unassign a category](#unassign-a-category),
@@ -666,7 +715,9 @@ ones, before they are applied.
 TUI steps  
 Press `=` to classify the selected item(s) now. Press
 `C` to review pending classification suggestions in the
-suggestion-review mode, where you can accept or dismiss each one.
+suggestion-review mode. All suggestions start accepted: `Space`
+changes one, `Enter` confirms the item, `A` accepts
+everything, `s` skips the item, and `Esc` closes.
 
 How it works  
 Classification proposes categories for an item from its text and rules.
@@ -676,7 +727,8 @@ review.
 
 Note  
 aglet has experimental support for LLM-based categorization in addition to
-implicit-string and profile-condition matching.
+implicit-string and profile-condition matching. It is off until you turn on
+Semantic classify in Global Settings.
 
 **See also**  
 [Automatic assignment](aglet-manual.md#automatic-assignment),
@@ -700,7 +752,7 @@ CLI steps
 How it works  
 The value is stored on the assignment edge between the item and the numeric
 category. A numeric column then displays the value and can be summarized per
-section (sum, average, min, max).
+section (sum, average, min, max, count).
 
 Note  
 Editing a numeric column cell is the primary way to assign a value to an
@@ -723,7 +775,7 @@ On a numeric column, press `f` to cycle the column's display
 format.
 
 CLI steps  
-    aglet category format <CATEGORY> ...
+    aglet category format Cost --decimals 2 --currency '$' --thousands
 
 How it works  
 Formatting is a display property of the numeric category; it does not change
@@ -745,9 +797,9 @@ Purpose
 Rearrange categories — reparent, promote, demote, and reorder siblings.
 
 TUI steps  
-In the category manager, use `H/J/K/L` to reorder and move
-categories, and `<<` / `>>` to change a
-category's depth level.
+In the category manager, use `J` / `K` to move a
+category among its siblings, and `H` / `L` (or
+`<<` / `>>`) to change its depth.
 
 CLI steps  
     aglet category reparent <CATEGORY> --parent <NEW_PARENT>
@@ -775,18 +827,20 @@ Purpose
 Delete a category you no longer need.
 
 TUI steps  
-In the category manager, select the category and delete it.
+In the category manager, select the category, press `x`, then
+`y` to confirm.
 
 CLI steps  
     aglet category delete "Old Category"
 
 How it works  
 Deleting a category removes it and its assignments. Reserved categories
-(Done, When, Entry) cannot be deleted.
+(Done, When, Entry) cannot be deleted, nor can a category that still has
+children.
 
 Note  
-Consider turning off implicit matching instead of deleting if you only want
-to stop auto-assignment but keep past filings.
+To stop only the automatic matches, turn off Auto-match instead. Items you
+filed by hand keep the category.
 
 **See also**  
 [Add a category](#add-a-category),
@@ -840,7 +894,8 @@ Control which items a view includes.
 
 CLI steps  
     aglet view create "My View" --include High --include Pending
-    aglet view edit <VIEW> ...
+    aglet view edit <VIEW> --hide-dependent-items true
+    aglet view edit <VIEW> --hide-unmatched true
 
 How it works  
 Include filters are AND-based — every included category must be present. Do
@@ -849,7 +904,7 @@ and In Progress; use separate sections or views instead. Views also persist
 hide_dependent_items, which hides items that are blocked dependents.
 
 Note  
-Toggle the hide-dependent-items filter in the TUI with `u`.
+To change the criteria of an existing view, use the view editor; `aglet view edit` sets only the two options above. Toggle the hide-dependent-items filter in the TUI with `u`.
 
 **See also**  
 [Create a view](#create-a-view),
@@ -863,13 +918,13 @@ Purpose
 Group a view's items into labelled lanes by category criteria.
 
 CLI steps  
-    aglet view section add <VIEW> ...
-    aglet view section update <VIEW> ...
-    aglet view section remove <VIEW> ...
+    aglet view section add <VIEW> "Urgent" --include Urgent
+    aglet view section update <VIEW> 0 --title "Now"    # 0 is the first section
+    aglet view section remove <VIEW> 0
 
 TUI steps  
-Open the view editor (from the view picker), focus the SECTIONS pane, and
-add or edit sections there. A section you leave unnamed takes the name of the
+Open the view editor (from the view picker), press `Tab` for the
+SECTIONS pane, and press `n` to add a section. A section you leave unnamed takes the name of the
 category it includes.
 
 How it works  
@@ -890,25 +945,28 @@ the destination section.
 ### Add a Column to a Section
 
 Purpose  
-Show a numeric category's value as a column beside each item, with an
-optional per-section summary.
+Show a number, a date, or a category beside each item. Numeric columns can
+have a per-section summary.
 
 TUI steps  
-Press `+` to add a board column and `-` to remove one.
+Press `+` to add a board column and `-`, then
+`y`, to remove one.
 Use `H` / `L` to move a column left or right, and
 `Enter` on a column cell to edit a value.
 
 CLI steps  
-    aglet view column add <VIEW> ...
-    aglet view column update <VIEW> ...
-    aglet view column remove <VIEW> ...
+    aglet view column add <VIEW> 0 Cost --summary sum    # in the first section
+    aglet view column update <VIEW> 0 Cost --width 14
+    aglet view column remove <VIEW> 0 Cost
 
 How it works  
-Columns display numeric category values. Each column can carry a summary
-function shown in the section footer.
+A column heading is a numeric category, When, or a category with
+subcategories, such as Status. The last kind shows which subcategory each
+item has. A numeric column can carry a summary function shown in the section
+footer.
 
 Note  
-Columns are numeric in aglet; there is no free-text column type.
+There is no free-text column type.
 
 **See also**  
 [Columns](aglet-manual.md#columns),
@@ -919,16 +977,16 @@ Columns are numeric in aglet; there is no free-text column type.
 ### Column Summary Functions
 
 Purpose  
-Aggregate a numeric column across a section — a total, average, or
-extreme.
+Aggregate a numeric column across a section — a total, average, extreme, or
+count.
 
 TUI steps  
 Press `F` to cycle a numeric column's summary (Sum / Avg / Min /
-Max). Sort a section by a column with `s` / `S` (or
+Max / Count). Sort a section by a column with `s` / `S` (or
 `<` / `>`).
 
 CLI steps  
-    aglet view set-summary <VIEW> ...
+    aglet view set-summary <VIEW> 0 Cost avg
 
 How it works  
 The summary is computed over the items in the section and shown in the
@@ -948,12 +1006,17 @@ summary function.
 Purpose  
 Build a view that buckets dated items into calendar ranges.
 
+TUI steps  
+In the view picker, press `n`, type a name, and press
+`Enter`. Then `t` sets the view type to Datebook, and
+`S` saves.
+
 CLI steps  
-    aglet view create-datebook "Scheduling" ...
+    aglet view create-datebook "Scheduling" --period month --interval weekly
 
 How it works  
-A datebook view is a distinct view type that groups items by their When date
-into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
+A datebook view is a distinct view type that groups items by their When,
+Entry, or Done date into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
 work, appointments, renewals, and deadlines.
 
 Note  
@@ -977,11 +1040,12 @@ TUI steps
 today.
 
 CLI steps  
-    aglet view datebook-browse <VIEW> ...
+    aglet view datebook-browse <VIEW> --offset 1
+    aglet view datebook-browse <VIEW> --offset=-1    # backward
 
 How it works  
-Browsing shifts which date interval is shown without changing the view
-definition.
+Browsing shifts which date interval is shown. The position is saved with the
+view.
 
 Note  
 `0` (today) is the quickest way to recenter after browsing.
@@ -1004,7 +1068,8 @@ behavior in one screen.
 
 TUI steps  
 Open a view in the editor from the view picker. `Tab` moves
-between regions (Criteria, Datebook, Sections, Unmatched). `Enter`
+between the view settings, the sections (or the datebook settings), and the
+section details. `Enter`
 operates the focused row or inline input. Save with `S` or
 `Ctrl-S`.
 
@@ -1015,7 +1080,7 @@ lanes), unmatched-item visibility, and category aliases. A live preview
 reflects changes.
 
 Note  
-The All Items view is immutable; clone it first to edit a copy.
+The All Items view is immutable; clone it from the CLI to edit a copy.
 
 **See also**  
 [Create a view](#create-a-view),
@@ -1029,6 +1094,9 @@ The All Items view is immutable; clone it first to edit a copy.
 Purpose  
 Show a category under a different display name inside one view, without
 changing the category itself.
+
+TUI steps  
+In the view editor's settings, press `a`.
 
 CLI steps  
     aglet view alias set <VIEW> <CATEGORY> "Display Name"
@@ -1053,6 +1121,10 @@ Purpose
 Make an editable copy of an existing view, including the immutable All Items
 view.
 
+TUI steps  
+In the view picker, press `c`. All Items can be cloned only from
+the CLI.
+
 CLI steps  
     aglet view clone "All Items" "My Items"
 
@@ -1073,6 +1145,10 @@ edited.
 
 Purpose  
 Delete a view you no longer need.
+
+TUI steps  
+In the view picker, press `x`, then `y` to confirm.
+`r` renames a view.
 
 CLI steps  
     aglet view delete "Old View"
@@ -1126,6 +1202,11 @@ claim for that. Links are for real prerequisites.
 
 Purpose  
 Delete a dependency or related link between two items.
+
+TUI steps  
+The link wizard can clear all of an item's dependencies: press
+`b`, `Tab`, `c`, then `Enter`.
+To remove one link, use the CLI.
 
 CLI steps  
     aglet unlink depends-on <ITEM> <PREREQUISITE>
@@ -1186,7 +1267,7 @@ Press `b` or `B` on an item or a multi-item selection
 to open the wizard. Type part of the other item's title and press
 `Enter` to link it. `b` means blocked by,
 `B` means blocks; `Tab` goes to the relationship to
-choose another.
+choose another: depends on, related, or clear dependencies.
 
 How it works  
 The wizard writes the same depends-on / blocks links as the CLI. With a
@@ -1210,10 +1291,14 @@ Adjust application-wide preferences and workflow roles.
 
 TUI steps  
 Press `g s` or `F10` to open Global Settings.
+`Left` / `Right` change a setting and
+`Enter` edits it. In a workflow category list, `x`
+clears the choice.
 
 How it works  
 Global Settings control display and behavior preferences such as
-auto-refresh, section borders, note glyphs, and search mode, and they define
+auto-refresh, section borders, note glyphs, search mode, and
+classification (including the LLM provider and model), and they define
 workflow roles — which categories act as Ready and as the claim target used
 by claim/release/ready.
 
@@ -1239,8 +1324,8 @@ Normal view, the category manager, the view editor, and the item
 editor.
 
 Note  
-Press `?` at any time to open the full in-app help panel, which
-lists every key for the current context.
+Press `?` on the board or in a full-screen item to open the
+in-app help panel, which lists the board keys.
 
 **See also**  
 [Normal mode keys](#tui-normal-mode-keys),

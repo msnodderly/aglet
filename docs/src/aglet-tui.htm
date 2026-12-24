@@ -36,7 +36,7 @@
       <tr><td><code>Enter</code></td><td>Open the item full screen (adds one when the section is empty)</td></tr>
       <tr><td><code>e</code> / <code>w</code> / <code>a</code> / <code>o</code></td><td>Edit the title / date / categories / note. On a selection, <code>a</code> opens the assign picker</td></tr>
       <tr><td><code>d</code> / <code>D</code></td><td>Toggle done on selected item(s)</td></tr>
-      <tr><td><code>r</code> / <code>x</code></td><td>Remove from view / delete selected item(s)</td></tr>
+      <tr><td><code>r</code> / <code>x</code></td><td>Remove the current item from the view / delete selected item(s)</td></tr>
       <tr><td><code>b</code> / <code>B</code></td><td>Link: blocked by / blocks another item</td></tr>
       <tr><td><code>=</code></td><td>Classify selected item(s) now</td></tr>
       <tr><td><code>p</code> / <code>i</code></td><td>Show or hide the side pane / switch it to info</td></tr>
@@ -69,7 +69,7 @@
       <tr><td><code>+</code> / <code>-</code></td><td>Add / remove a board column</td></tr>
       <tr><td><code>H</code> / <code>L</code></td><td>Move board column left / right</td></tr>
       <tr><td><code>f</code></td><td>Cycle numeric column format</td></tr>
-      <tr><td><code>F</code></td><td>Cycle column summary (Sum/Avg/Min/Max)</td></tr>
+      <tr><td><code>F</code></td><td>Cycle column summary (Sum/Avg/Min/Max/Count)</td></tr>
       <tr><td><code>s</code> / <code>S</code> or <code>&lt;</code> / <code>&gt;</code></td><td>Sort section by column (ascending/descending)</td></tr>
     </tbody></table>
 <p class="group"><strong>Views</strong></p>
@@ -90,9 +90,10 @@
       <tr><td><code>g s</code> / <code>F10</code></td><td>Open Global Settings</td></tr>
       <tr><td><code>c</code> / <code>F9</code></td><td>Open the category manager</td></tr>
       <tr><td><code>u</code></td><td>Toggle the hide-dependent-items filter</td></tr>
+      <tr><td><code>Ctrl-G</code></td><td>Edit the note in <code>$EDITOR</code></td></tr>
       <tr><td><code>Ctrl-L</code></td><td>Reload data from disk</td></tr>
       <tr><td><code>Ctrl-Z</code></td><td>Undo</td></tr>
-      <tr><td><code>Ctrl-Shift-Z</code></td><td>Redo</td></tr>
+      <tr><td><code>Ctrl-Y</code></td><td>Redo</td></tr>
       <tr><td><code>?</code></td><td>Toggle the help panel</td></tr>
       <tr><td><code>q</code></td><td>Quit</td></tr>
     </tbody></table>
@@ -102,26 +103,30 @@
   <a href="#select-multiple-items">Select multiple items</a></p>
 
 <h3 id="tui-category-manager-keys">TUI: Category Manager Keys</h3>
-<p class="lead"><strong>Purpose</strong> The category manager is a full-screen mode for working with the category hierarchy. Open it with <code>c</code>; <code>F9</code> opens and closes it. <code>Esc</code> goes from the details pane to the tree, and from the tree back to the main view.</p>
+<p class="lead"><strong>Purpose</strong> The category manager is a full-screen mode for working with the category hierarchy. Open it with <code>c</code>; <code>F9</code> opens and closes it. <code>Esc</code> goes from the details pane to the tree, and from the tree back to the main view. With a filter set, the first <code>Esc</code> clears it.</p>
 <p class="group"><strong>Navigation</strong></p>
 <table><tbody>
       <tr><td><code>Up</code>/<code>k</code> <code>Down</code>/<code>j</code></td><td>Move through the category tree</td></tr>
-      <tr><td><code>Tab</code></td><td>Move focus between the tree and the details pane</td></tr>
+      <tr><td><code>Tab</code></td><td>Move focus through the filter, the tree, and the sections of the details pane</td></tr>
+      <tr><td><code>Enter</code></td><td>Open the details of the selected category</td></tr>
+      <tr><td><code>/</code></td><td>Filter the tree by name</td></tr>
     </tbody></table>
 <p class="group"><strong>Edit</strong></p>
 <table><tbody>
       <tr><td><code>n</code></td><td>Create a sibling at the selected level</td></tr>
       <tr><td><code>N</code></td><td>Create a child of the selected category</td></tr>
       <tr><td><code>r</code></td><td>Rename the selected category</td></tr>
-      <tr><td><code>e</code></td><td>Turn Exclusive on or off</td></tr>
-      <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save category edits</td></tr>
-      <tr><td><code>Esc</code></td><td>Save and go back one level</td></tr>
+      <tr><td><code>x</code></td><td>Delete the selected category (<code>y</code> confirms)</td></tr>
+      <tr><td><code>e</code> / <code>i</code> / <code>a</code></td><td>Turn Exclusive / Auto-match / Actionable on or off</td></tr>
+      <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save the note and match text. Other changes save at once</td></tr>
+      <tr><td><code>Esc</code></td><td>Go back one level; from the details pane it saves first</td></tr>
     </tbody></table>
 <p class="group"><strong>Reorder</strong></p>
 <table><tbody>
       <tr><td><code>J</code> / <code>K</code></td><td>Move the category down / up among its siblings</td></tr>
       <tr><td><code>H</code> / <code>L</code>, or <code>&lt;&lt;</code> / <code>&gt;&gt;</code></td><td>Change the category's depth (promote / demote)</td></tr>
     </tbody></table>
+<p class="lead"><strong>Note</strong> The reorder keys work in the tree, with no filter set.</p>
 <p class="lead"><strong>Details</strong> The details pane shows flags (Exclusive, Auto-match, Actionable), the value type (Tag or Numeric), conditions, actions, and a free-form note. Workflow roles (such as the claim category) are set in Global Settings.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-manual.htm#categories">Categories</a>,
@@ -129,17 +134,40 @@
   <a href="aglet-cli.htm#actions">Actions</a></p>
 
 <h3 id="tui-view-editor-keys">TUI: View Editor Keys</h3>
+<p class="lead"><strong>Opening it</strong> The view picker (<code>v</code>) lists the saved views. All Items cannot be renamed, edited, cloned, or deleted there.</p>
+<table><tbody>
+      <tr><td><code>Enter</code></td><td>Switch to the view</td></tr>
+      <tr><td><code>n</code> / <code>c</code> / <code>r</code></td><td>New view / clone / rename</td></tr>
+      <tr><td><code>e</code></td><td>Open the view in the editor</td></tr>
+      <tr><td><code>x</code></td><td>Delete the view (<code>y</code> confirms)</td></tr>
+      <tr><td><code>Esc</code></td><td>Close the picker</td></tr>
+    </tbody></table>
 <p class="lead"><strong>Purpose</strong> The view editor configures a view's filter criteria, sections, columns, layout, and aliases.</p>
 <p class="group"><strong>Navigation</strong></p>
 <table><tbody>
-      <tr><td><code>Tab</code></td><td>Move between the editor regions (such as SECTIONS and DETAILS)</td></tr>
+      <tr><td><code>Tab</code></td><td>Move between the view settings, the sections, and the section details</td></tr>
       <tr><td><code>Up</code>/<code>k</code> <code>Down</code>/<code>j</code></td><td>Move within a region</td></tr>
+      <tr><td><code>Enter</code></td><td>Edit the focused row</td></tr>
+      <tr><td><code>p</code> / <code>P</code></td><td>Show or hide the preview / move to it</td></tr>
+    </tbody></table>
+<p class="group"><strong>Sections</strong></p>
+<table><tbody>
+      <tr><td><code>n</code> / <code>N</code></td><td>Add a section after / before this one</td></tr>
+      <tr><td><code>x</code></td><td>Delete the section (<code>y</code> confirms)</td></tr>
+      <tr><td><code>J</code> / <code>K</code></td><td>Move the section down / up</td></tr>
+      <tr><td><code>t</code> / <code>f</code> / <code>c</code></td><td>Edit its title / criteria / columns</td></tr>
+      <tr><td><code>/</code></td><td>Filter the section list</td></tr>
+    </tbody></table>
+<p class="group"><strong>Criteria list</strong></p>
+<table><tbody>
+      <tr><td><code>Space</code></td><td>Cycle the category through the choices below</td></tr>
+      <tr><td><code>1</code> / <code>2</code> / <code>3</code> / <code>0</code></td><td>Require / exclude / OR-include / clear</td></tr>
     </tbody></table>
 <p class="lead"><strong>Edit</strong> Edit criteria (include / exclude / OR-include), date ranges, display mode (single-line or multi-line), section flow (vertical stacked or horizontal lanes), unmatched-item visibility, and category aliases.</p>
 <p class="group"><strong>Save</strong></p>
 <table><tbody>
       <tr><td><code>S</code> / <code>Ctrl-S</code></td><td>Save the view</td></tr>
-      <tr><td><code>Esc</code></td><td>Cancel without saving</td></tr>
+      <tr><td><code>Esc</code></td><td>Close. With unsaved changes it asks: <code>y</code> saves, <code>n</code> discards, <code>Esc</code> keeps editing</td></tr>
     </tbody></table>
 <p class="lead"><strong>Note</strong> Section and per-section filters are reset when you switch views or save the editor.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -154,8 +182,9 @@
       <tr><td><code>n</code></td><td>New item: type its title</td></tr>
       <tr><td><code>e</code> / <code>w</code> / <code>a</code> / <code>o</code></td><td>Edit the title / date / categories / note</td></tr>
       <tr><td><code>Enter</code></td><td>Save the field (in the note: a new line)</td></tr>
+      <tr><td><code>Ctrl-S</code></td><td>Save the field</td></tr>
       <tr><td><code>Tab</code> / <code>S-Tab</code></td><td>Save the field and go to the next / previous one (in the note, <code>Tab</code> types a tab)</td></tr>
-      <tr><td><code>Esc</code></td><td>Save and stop editing. An empty new item is canceled</td></tr>
+      <tr><td><code>Esc</code></td><td>Save and stop editing. An empty new item is canceled, and an unreadable date is dropped. In categories, leave without a change</td></tr>
       <tr><td><code>Ctrl-G</code></td><td>Edit the title or note in <code>$EDITOR</code></td></tr>
     </tbody></table>
 <p class="seealso"><strong>See also</strong> &nbsp;
@@ -172,9 +201,12 @@
       <tr><td><code>w</code></td><td>Type a date over the old one; empty clears it. <code>Enter</code> or <code>Esc</code> saves</td></tr>
       <tr><td><code>a</code></td><td>Type part of a category name, or press <code>Down</code> to browse; <code>Enter</code> adds it, or removes it if assigned. <code>cost 300</code> sets a number. <code>Esc</code> leaves without a change</td></tr>
       <tr><td><code>o</code></td><td>Write in the note; <code>Esc</code> saves</td></tr>
+      <tr><td><code>d</code></td><td>Toggle done</td></tr>
       <tr><td><code>i</code></td><td>Switch to info: id, times, and why the item has each category</td></tr>
       <tr><td><code>Ctrl-G</code></td><td>Open the note, or the title being edited, in <code>$EDITOR</code></td></tr>
       <tr><td><code>j</code> / <code>k</code></td><td>Next / previous item</td></tr>
+      <tr><td><code>PgUp</code> / <code>PgDn</code></td><td>Scroll</td></tr>
+      <tr><td><code>Ctrl-Z</code></td><td>Undo</td></tr>
       <tr><td><code>Esc</code></td><td>Full screen: back to the list</td></tr>
     </tbody></table>
 <p class="lead"><strong>Columns</strong> The side pane needs 100 columns; on a narrower terminal, or with horizontal lanes, it goes under the board. Beside the board it replaces the All Categories column. Other columns keep their width, and the ones on the right are hidden until the item column is at least 28 wide. The section title counts them (<code>+2 columns</code>). The column under the cursor always shows, and <code>p</code> hides the pane to bring them all back.</p>
@@ -202,7 +234,7 @@
       <tr><td><code>)</code></td><td>Step the browse window forward</td></tr>
       <tr><td><code>0</code></td><td>Jump to today</td></tr>
     </tbody></table>
-<p class="lead"><strong>Note</strong> A datebook view groups items by a date source (When, Entry, Done, or a date category) over a period such as day, week, or month.</p>
+<p class="lead"><strong>Note</strong> A datebook view groups items by a date source (When, Entry, or Done) over a period such as day, week, or month.</p>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-manual.htm#datebook-views">Datebook views</a>,
   <a href="#create-a-datebook-view">Create a datebook view</a>,
@@ -242,7 +274,8 @@ aglet add "Pay insurance" --note "Renews annually in March"</code></pre>
       Categories whose names appear are assigned automatically (see Automatic
       assignment), and recognizable dates are parsed into the When date. "Every
       monday" also makes the item repeat (see Recurrence). The CLI
-      prints the new item id and a new_assignments count.</dd>
+      prints the new item id, then <code>parsed_when=</code> and
+      <code>new_assignments=</code> lines when there are any.</dd>
   <dt>Note</dt>
   <dd>Short item-id prefixes returned by <code>aglet add</code> can be used
       anywhere an item id is accepted. Parse the "created " line for the id; it is
@@ -277,13 +310,13 @@ aglet edit &lt;ITEM&gt; --category High --value Cost=300
 aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   </dd>
   <dt>How it works</dt>
-  <dd>Editing text re-runs automatic assignment: implicit-string matches may be
-      added or evicted, but manual and accepted-suggestion assignments stay
-      sticky. Press <code>Ctrl-G</code> in the TUI text or note field to open the
-      item in <code>$EDITOR</code>.</dd>
+  <dd>Editing text re-runs automatic assignment: a category is added when its
+      name appears and removed when its name is gone. Categories you assigned
+      yourself stay. Press <code>Ctrl-G</code> in the TUI title
+      or note field to open that text in <code>$EDITOR</code>.</dd>
   <dt>Note</dt>
-  <dd>On an empty section, pressing Enter starts a new item rather than
-      editing.</dd>
+  <dd><code>Enter</code> on an item opens it full screen. On an empty section it
+      starts a new item.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#add-an-item">Add an item</a>,
@@ -333,8 +366,9 @@ aglet edit &lt;ITEM&gt; --note "Revised plan"</code></pre>
       drives recurrence and dependency resolution.</dd>
   <dt>TUI steps</dt>
   <dd>Select an item (or several with <code>Space</code>) and press <code>d</code>
-      to toggle done. <code>D</code> toggles done on the whole current
-      selection.</dd>
+      to toggle done. If other items depend on it, aglet asks: <code>y</code>
+      marks it done and removes those links, <code>n</code> only marks it done,
+      and <code>Esc</code> cancels.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet done &lt;ITEM&gt; &lt;ITEM&gt;...
@@ -343,7 +377,7 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   <dt>How it works</dt>
   <dd>Completing an item assigns the reserved Done category. A done prerequisite
       no longer blocks items that depend on it. If the item carries a recurrence
-      rule, completing it schedules the next occurrence (see Recurrence).</dd>
+      rule, completing it adds the next occurrence (see Recurrence).</dd>
   <dt>Note</dt>
   <dd>An item whose categories are all marked not Actionable cannot be done. An
       item with no categories can.</dd>
@@ -361,21 +395,24 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   <dd>Make an item repeat on a schedule. When a recurring item is completed, aglet
       generates the next occurrence automatically.</dd>
   <dt>How it works</dt>
-  <dd>A recurrence rule is attached to a dated item. Completing the current
-      occurrence (marking it Done) advances the When date to the next scheduled
-      date and reopens the item, so recurring chores, bills, and maintenance
-      reappear without re-entry.</dd>
+  <dd>The completed item stays done. Aglet adds a new open item with the same
+      title, note, rule, and manual categories, and the next scheduled When date,
+      so recurring chores, bills, and maintenance reappear without re-entry.</dd>
   <dt>How to set it</dt>
   <dd>Write it in the title ("Take out the trash every monday", "Pay rent
       monthly on the 1st") or in the date field (<code>w</code>), which also
       takes <code>daily</code> and <code>weekly</code>. In a title those two
       words alone are not read as a repeat. From the CLI, use
-      <code>aglet edit &lt;ITEM&gt; --recurrence "every friday"</code>.</dd>
+      <code>aglet edit &lt;ITEM&gt; --recurrence "every friday"</code>.
+      Clearing the date in the TUI also clears the repeat; from the CLI, use
+      <code>--clear-recurrence</code>.</dd>
   <dt>Examples</dt>
   <dd>A monthly "Pay insurance" item set to recur reappears with next month's date
       each time you mark it done.</dd>
   <dt>Note</dt>
-  <dd>Recurrence works together with the reserved When and Done categories.</dd>
+  <dd>Undoing with <code>Ctrl-Z</code> also removes the next one, unless it has
+      been changed since. Reopening the completed item with <code>d</code>
+      keeps it.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#mark-an-item-done">Mark an item done</a>,
@@ -388,7 +425,8 @@ aglet edit &lt;ITEM&gt; --done false      # reopen</code></pre>
   <dd>Remove an item from the database. Deletion is logged so the item can be
       restored.</dd>
   <dt>TUI steps</dt>
-  <dd>Select the item(s) and press <code>x</code> to delete. (Press <code>r</code>
+  <dd>Select the item(s), press <code>x</code>, then <code>y</code> to confirm.
+      <code>Ctrl-Z</code> undoes it. (Press <code>r</code>
       to remove an item from the current view without deleting it from the
       database.)</dd>
   <dt>CLI steps</dt>
@@ -421,10 +459,10 @@ aglet restore &lt;LOG_ID&gt;      # restore that entry</code></pre>
   </dd>
   <dt>How it works</dt>
   <dd>Every delete appends an entry to the deletion log. Restoring recreates the
-      item with its text, note, and recorded state.</dd>
+      item with its text, note, When date, done state, and categories.</dd>
   <dt>Note</dt>
-  <dd>Restore brings the item back exactly as it was deleted; the deletion log
-      keeps a history you can recover from.</dd>
+  <dd>Links to other items and the repeat rule are not restored, and the Entry
+      date becomes the time of the restore.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#delete-an-item">Delete an item</a>,
@@ -459,8 +497,9 @@ aglet restore &lt;LOG_ID&gt;      # restore that entry</code></pre>
   <dd>Find items by text in their title or note.</dd>
   <dt>TUI steps</dt>
   <dd>Press <code>/</code> to search within the focused section, or <code>g/</code>
-      to search across all sections. Type the query; press <code>Esc</code> to
-      clear the active section filter.</dd>
+      to search across all sections. Type the query. <code>Enter</code> goes to
+      the first match, <code>Down</code> or <code>Tab</code> returns to the list
+      with the filter on, and <code>Esc</code> clears the filter.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet search "budget"
@@ -527,9 +566,10 @@ aglet search "budget" --not-blocked</code></pre>
       <li>Press <code>n</code> to create a category at the selected level, or
           <code>N</code> to create a child of the selected category.</li>
       <li>Type the name (Work, Personal, Urgent, ...).</li>
-      <li>Adjust flags such as exclusive, implicit matching, and notes in the
-          details pane.</li>
-      <li>Press <code>Ctrl-S</code> to save, <code>Esc</code> to return.</li>
+      <li>Press <code>Enter</code> to adjust flags such as Exclusive and
+          Auto-match, and the note, in the details pane.</li>
+      <li>Press <code>Esc</code> to save and go back to the tree, and again to
+          return.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -564,9 +604,11 @@ aglet category create "Cost" --type numeric</code></pre>
           <code>a</code> to open the assign picker. It can also put items into a
           section of another view.</li>
       <li>In the picker, press <code>Space</code> to toggle a category's assignment without
-          closing, or <code>Enter</code> to apply the current result and close.</li>
-      <li>Type a name to filter the list; Tab, Shift-Tab, Up, or Down goes back to
-          it.</li>
+          closing. <code>Enter</code> closes it, and first assigns the highlighted
+          category if you have changed nothing yet.</li>
+      <li>Press <code>/</code> and type a name to filter the list; Tab, Shift-Tab,
+          Up, or Down goes back to it. In the list, <code>Tab</code> goes to the
+          views and sections.</li>
     </ol>
   </dd>
   <dt>CLI steps</dt>
@@ -579,8 +621,8 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
       changes. Assigning a child also displays its parent (assigning High also
       shows Priority). For exclusive parents, only one child can be assigned.</dd>
   <dt>Note</dt>
-  <dd>The new-item form has a category checklist, to assign categories while
-      adding an item.</dd>
+  <dd>For a new item, press <code>Tab</code> twice after typing its title to
+      reach its categories.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#unassign-a-category">Unassign a category</a>,
@@ -618,7 +660,9 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
   <dt>TUI steps</dt>
   <dd>Press <code>=</code> to classify the selected item(s) now. Press
       <code>C</code> to review pending classification suggestions in the
-      suggestion-review mode, where you can accept or dismiss each one.</dd>
+      suggestion-review mode. All suggestions start accepted: <code>Space</code>
+      changes one, <code>Enter</code> confirms the item, <code>A</code> accepts
+      everything, <code>s</code> skips the item, and <code>Esc</code> closes.</dd>
   <dt>How it works</dt>
   <dd>Classification proposes categories for an item from its text and rules.
       Accepting a suggestion creates a sticky assignment; dismissing it does not.
@@ -626,7 +670,8 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
       review.</dd>
   <dt>Note</dt>
   <dd>aglet has experimental support for LLM-based categorization in addition to
-      implicit-string and profile-condition matching.</dd>
+      implicit-string and profile-condition matching. It is off until you turn on
+      Semantic classify in Global Settings.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-manual.htm#automatic-assignment">Automatic assignment</a>,
@@ -647,7 +692,7 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
   <dt>How it works</dt>
   <dd>The value is stored on the assignment edge between the item and the numeric
       category. A numeric column then displays the value and can be summarized per
-      section (sum, average, min, max).</dd>
+      section (sum, average, min, max, count).</dd>
   <dt>Note</dt>
   <dd>Editing a numeric column cell is the primary way to assign a value to an
       item for the first time.</dd>
@@ -667,7 +712,7 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
   <dd>On a numeric column, press <code>f</code> to cycle the column's display
       format.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet category format &lt;CATEGORY&gt; ...</code></pre></dd>
+  <dd><pre><code>aglet category format Cost --decimals 2 --currency '$' --thousands</code></pre></dd>
   <dt>How it works</dt>
   <dd>Formatting is a display property of the numeric category; it does not change
       the stored value. The same value can appear as 1450, 1,450.00, or
@@ -686,9 +731,9 @@ aglet category assign &lt;ITEM&gt; High</code></pre>
   <dt>Purpose</dt>
   <dd>Rearrange categories — reparent, promote, demote, and reorder siblings.</dd>
   <dt>TUI steps</dt>
-  <dd>In the category manager, use <code>H/J/K/L</code> to reorder and move
-      categories, and <code>&lt;&lt;</code> / <code>&gt;&gt;</code> to change a
-      category's depth level.</dd>
+  <dd>In the category manager, use <code>J</code> / <code>K</code> to move a
+      category among its siblings, and <code>H</code> / <code>L</code> (or
+      <code>&lt;&lt;</code> / <code>&gt;&gt;</code>) to change its depth.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet category reparent &lt;CATEGORY&gt; --parent &lt;NEW_PARENT&gt;
@@ -714,15 +759,17 @@ aglet category rename &lt;CATEGORY&gt; "New Name"</code></pre>
   <dt>Purpose</dt>
   <dd>Delete a category you no longer need.</dd>
   <dt>TUI steps</dt>
-  <dd>In the category manager, select the category and delete it.</dd>
+  <dd>In the category manager, select the category, press <code>x</code>, then
+      <code>y</code> to confirm.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet category delete "Old Category"</code></pre></dd>
   <dt>How it works</dt>
   <dd>Deleting a category removes it and its assignments. Reserved categories
-      (Done, When, Entry) cannot be deleted.</dd>
+      (Done, When, Entry) cannot be deleted, nor can a category that still has
+      children.</dd>
   <dt>Note</dt>
-  <dd>Consider turning off implicit matching instead of deleting if you only want
-      to stop auto-assignment but keep past filings.</dd>
+  <dd>To stop only the automatic matches, turn off Auto-match instead. Items you
+      filed by hand keep the category.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#add-a-category">Add a category</a>,
@@ -778,7 +825,8 @@ aglet view show "Work Queue"</code></pre>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet view create "My View" --include High --include Pending
-aglet view edit &lt;VIEW&gt; ...</code></pre>
+aglet view edit &lt;VIEW&gt; --hide-dependent-items true
+aglet view edit &lt;VIEW&gt; --hide-unmatched true</code></pre>
   </dd>
   <dt>How it works</dt>
   <dd>Include filters are AND-based — every included category must be present. Do
@@ -786,7 +834,8 @@ aglet view edit &lt;VIEW&gt; ...</code></pre>
       and In Progress; use separate sections or views instead. Views also persist
       hide_dependent_items, which hides items that are blocked dependents.</dd>
   <dt>Note</dt>
-  <dd>Toggle the hide-dependent-items filter in the TUI with <code>u</code>.</dd>
+  <dd>To change the criteria of an existing view, use the view editor; <code>aglet
+      view edit</code> sets only the two options above. Toggle the hide-dependent-items filter in the TUI with <code>u</code>.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#create-a-view">Create a view</a>,
@@ -800,13 +849,13 @@ aglet view edit &lt;VIEW&gt; ...</code></pre>
   <dd>Group a view's items into labelled lanes by category criteria.</dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet view section add &lt;VIEW&gt; ...
-aglet view section update &lt;VIEW&gt; ...
-aglet view section remove &lt;VIEW&gt; ...</code></pre>
+    <pre><code>aglet view section add &lt;VIEW&gt; "Urgent" --include Urgent
+aglet view section update &lt;VIEW&gt; 0 --title "Now"    # 0 is the first section
+aglet view section remove &lt;VIEW&gt; 0</code></pre>
   </dd>
   <dt>TUI steps</dt>
-  <dd>Open the view editor (from the view picker), focus the SECTIONS pane, and
-      add or edit sections there. A section you leave unnamed takes the name of the
+  <dd>Open the view editor (from the view picker), press <code>Tab</code> for the
+      SECTIONS pane, and press <code>n</code> to add a section. A section you leave unnamed takes the name of the
       category it includes.</dd>
   <dt>How it works</dt>
   <dd>Each section has its own include criteria. Items that match land in that
@@ -825,23 +874,26 @@ aglet view section remove &lt;VIEW&gt; ...</code></pre>
 <h3 id="add-a-column">Add a Column to a Section</h3>
 <dl>
   <dt>Purpose</dt>
-  <dd>Show a numeric category's value as a column beside each item, with an
-      optional per-section summary.</dd>
+  <dd>Show a number, a date, or a category beside each item. Numeric columns can
+      have a per-section summary.</dd>
   <dt>TUI steps</dt>
-  <dd>Press <code>+</code> to add a board column and <code>-</code> to remove one.
+  <dd>Press <code>+</code> to add a board column and <code>-</code>, then
+      <code>y</code>, to remove one.
       Use <code>H</code> / <code>L</code> to move a column left or right, and
       <code>Enter</code> on a column cell to edit a value.</dd>
   <dt>CLI steps</dt>
   <dd>
-    <pre><code>aglet view column add &lt;VIEW&gt; ...
-aglet view column update &lt;VIEW&gt; ...
-aglet view column remove &lt;VIEW&gt; ...</code></pre>
+    <pre><code>aglet view column add &lt;VIEW&gt; 0 Cost --summary sum    # in the first section
+aglet view column update &lt;VIEW&gt; 0 Cost --width 14
+aglet view column remove &lt;VIEW&gt; 0 Cost</code></pre>
   </dd>
   <dt>How it works</dt>
-  <dd>Columns display numeric category values. Each column can carry a summary
-      function shown in the section footer.</dd>
+  <dd>A column heading is a numeric category, When, or a category with
+      subcategories, such as Status. The last kind shows which subcategory each
+      item has. A numeric column can carry a summary function shown in the section
+      footer.</dd>
   <dt>Note</dt>
-  <dd>Columns are numeric in aglet; there is no free-text column type.</dd>
+  <dd>There is no free-text column type.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="aglet-manual.htm#columns">Columns</a>,
@@ -852,14 +904,14 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
 <h3 id="column-summaries">Column Summary Functions</h3>
 <dl>
   <dt>Purpose</dt>
-  <dd>Aggregate a numeric column across a section — a total, average, or
-      extreme.</dd>
+  <dd>Aggregate a numeric column across a section — a total, average, extreme, or
+      count.</dd>
   <dt>TUI steps</dt>
   <dd>Press <code>F</code> to cycle a numeric column's summary (Sum / Avg / Min /
-      Max). Sort a section by a column with <code>s</code> / <code>S</code> (or
+      Max / Count). Sort a section by a column with <code>s</code> / <code>S</code> (or
       <code>&lt;</code> / <code>&gt;</code>).</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet view set-summary &lt;VIEW&gt; ...</code></pre></dd>
+  <dd><pre><code>aglet view set-summary &lt;VIEW&gt; 0 Cost avg</code></pre></dd>
   <dt>How it works</dt>
   <dd>The summary is computed over the items in the section and shown in the
       section footer — for example a budget total or average effort.</dd>
@@ -876,11 +928,15 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
 <dl>
   <dt>Purpose</dt>
   <dd>Build a view that buckets dated items into calendar ranges.</dd>
+  <dt>TUI steps</dt>
+  <dd>In the view picker, press <code>n</code>, type a name, and press
+      <code>Enter</code>. Then <code>t</code> sets the view type to Datebook, and
+      <code>S</code> saves.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet view create-datebook "Scheduling" ...</code></pre></dd>
+  <dd><pre><code>aglet view create-datebook "Scheduling" --period month --interval weekly</code></pre></dd>
   <dt>How it works</dt>
-  <dd>A datebook view is a distinct view type that groups items by their When date
-      into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
+  <dd>A datebook view is a distinct view type that groups items by their When,
+      Entry, or Done date into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
       work, appointments, renewals, and deadlines.</dd>
   <dt>Note</dt>
   <dd>A standard view and a datebook view are different types; one cannot be
@@ -901,10 +957,11 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
       <code>(</code> and <code>)</code> step the window. <code>0</code> jumps to
       today.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet view datebook-browse &lt;VIEW&gt; ...</code></pre></dd>
+  <dd><pre><code>aglet view datebook-browse &lt;VIEW&gt; --offset 1
+aglet view datebook-browse &lt;VIEW&gt; --offset=-1    # backward</code></pre></dd>
   <dt>How it works</dt>
-  <dd>Browsing shifts which date interval is shown without changing the view
-      definition.</dd>
+  <dd>Browsing shifts which date interval is shown. The position is saved with the
+      view.</dd>
   <dt>Note</dt>
   <dd><code>0</code> (today) is the quickest way to recenter after browsing.</dd>
 </dl>
@@ -924,7 +981,8 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
       behavior in one screen.</dd>
   <dt>TUI steps</dt>
   <dd>Open a view in the editor from the view picker. <code>Tab</code> moves
-      between regions (Criteria, Datebook, Sections, Unmatched). <code>Enter</code>
+      between the view settings, the sections (or the datebook settings), and the
+      section details. <code>Enter</code>
       operates the focused row or inline input. Save with <code>S</code> or
       <code>Ctrl-S</code>.</dd>
   <dt>How it works</dt>
@@ -933,7 +991,7 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
       lanes), unmatched-item visibility, and category aliases. A live preview
       reflects changes.</dd>
   <dt>Note</dt>
-  <dd>The All Items view is immutable; clone it first to edit a copy.</dd>
+  <dd>The All Items view is immutable; clone it from the CLI to edit a copy.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#create-a-view">Create a view</a>,
@@ -947,6 +1005,8 @@ aglet view column remove &lt;VIEW&gt; ...</code></pre>
   <dt>Purpose</dt>
   <dd>Show a category under a different display name inside one view, without
       changing the category itself.</dd>
+  <dt>TUI steps</dt>
+  <dd>In the view editor's settings, press <code>a</code>.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet view alias set &lt;VIEW&gt; &lt;CATEGORY&gt; "Display Name"
@@ -969,6 +1029,9 @@ aglet view alias clear &lt;VIEW&gt; &lt;CATEGORY&gt;</code></pre>
   <dt>Purpose</dt>
   <dd>Make an editable copy of an existing view, including the immutable All Items
       view.</dd>
+  <dt>TUI steps</dt>
+  <dd>In the view picker, press <code>c</code>. All Items can be cloned only from
+      the CLI.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet view clone "All Items" "My Items"</code></pre></dd>
   <dt>How it works</dt>
@@ -987,6 +1050,9 @@ aglet view alias clear &lt;VIEW&gt; &lt;CATEGORY&gt;</code></pre>
 <dl>
   <dt>Purpose</dt>
   <dd>Delete a view you no longer need.</dd>
+  <dt>TUI steps</dt>
+  <dd>In the view picker, press <code>x</code>, then <code>y</code> to confirm.
+      <code>r</code> renames a view.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet view delete "Old View"
@@ -1038,6 +1104,10 @@ aglet link related &lt;ITEM_A&gt; &lt;ITEM_B&gt;</code></pre>
 <dl>
   <dt>Purpose</dt>
   <dd>Delete a dependency or related link between two items.</dd>
+  <dt>TUI steps</dt>
+  <dd>The link wizard can clear all of an item's dependencies: press
+      <code>b</code>, <code>Tab</code>, <code>c</code>, then <code>Enter</code>.
+      To remove one link, use the CLI.</dd>
   <dt>CLI steps</dt>
   <dd>
     <pre><code>aglet unlink depends-on &lt;ITEM&gt; &lt;PREREQUISITE&gt;
@@ -1094,7 +1164,7 @@ aglet view show "&lt;name&gt;" --not-blocked</code></pre>
       to open the wizard. Type part of the other item's title and press
       <code>Enter</code> to link it. <code>b</code> means blocked by,
       <code>B</code> means blocks; <code>Tab</code> goes to the relationship to
-      choose another.</dd>
+      choose another: depends on, related, or clear dependencies.</dd>
   <dt>How it works</dt>
   <dd>The wizard writes the same depends-on / blocks links as the CLI. With a
       selection, it can link several items at once.</dd>
@@ -1115,10 +1185,14 @@ aglet view show "&lt;name&gt;" --not-blocked</code></pre>
   <dt>Purpose</dt>
   <dd>Adjust application-wide preferences and workflow roles.</dd>
   <dt>TUI steps</dt>
-  <dd>Press <code>g s</code> or <code>F10</code> to open Global Settings.</dd>
+  <dd>Press <code>g s</code> or <code>F10</code> to open Global Settings.
+      <code>Left</code> / <code>Right</code> change a setting and
+      <code>Enter</code> edits it. In a workflow category list, <code>x</code>
+      clears the choice.</dd>
   <dt>How it works</dt>
   <dd>Global Settings control display and behavior preferences such as
-      auto-refresh, section borders, note glyphs, and search mode, and they define
+      auto-refresh, section borders, note glyphs, search mode, and
+      classification (including the LLM provider and model), and they define
       workflow roles — which categories act as Ready and as the claim target used
       by claim/release/ready.</dd>
   <dt>Note</dt>
@@ -1141,8 +1215,8 @@ aglet view show "&lt;name&gt;" --not-blocked</code></pre>
       Normal view, the category manager, the view editor, and the item
       editor.</dd>
   <dt>Note</dt>
-  <dd>Press <code>?</code> at any time to open the full in-app help panel, which
-      lists every key for the current context.</dd>
+  <dd>Press <code>?</code> on the board or in a full-screen item to open the
+      in-app help panel, which lists the board keys.</dd>
 </dl>
 <p class="seealso"><strong>See also</strong> &nbsp;
   <a href="#tui-normal-mode-keys">Normal mode keys</a>,

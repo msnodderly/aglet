@@ -126,7 +126,7 @@ Open the TUI
 
 Running aglet with no command opens the TUI. On a new database aglet creates
 the reserved categories and the All Items view for you. Press
-`?` at any time for the in-app help panel.
+`?` on the board for the in-app help panel.
 
 Add an item  
 1.  Press `n` and type an item, such as:
@@ -162,7 +162,7 @@ Examples
 - Meeting with whole staff every Thursday at 11:00.
 
 Parts  
-- Text — the short title (up to about 350 characters).
+- Text — the short title.
 - Note — optional longer text attached to the item.
 - Dates — Entry (created), When (to happen), Done.
 - Status — open or done.
@@ -197,10 +197,10 @@ You display and change the hierarchy in the category manager.
 Types  
 Aglet has two value kinds of category:
 
-| Kind    | Symbol | Contents                                      |
-|---------|--------|-----------------------------------------------|
-| Tag     |        | Boolean membership: the item is in it or not. |
-| Numeric | `N`    | Carries a decimal value per item (Cost, Qty). |
+| Kind    | Symbol      | Contents                                      |
+|---------|-------------|-----------------------------------------------|
+| Tag     |             | Boolean membership: the item is in it or not. |
+| Numeric | `[numeric]` | Carries a decimal value per item (Cost, Qty). |
 
 In addition, categories can be marked Exclusive (only one child assignable
 per item) and can use automatic assignment (implicit string matching),
@@ -208,7 +208,7 @@ conditions, and actions.
 
 Reserved  
 Every database has the reserved categories Done, When, and Entry. They
-cannot be modified, deleted, or used as child category names.
+cannot be renamed, deleted, or used as child category names.
 
 **See also**  
 [Tag categories](#tag-categories),
@@ -300,9 +300,9 @@ numeric category value or a date.
 
 Types  
 - Numeric column — shows a numeric category's value per item, and can
-  carry a per-section summary (Sum, Avg, Min, Max).
-- Date column — shows a date such as When or Entry.
-- Category value — shows whether/which category applies.
+  carry a per-section summary (Sum, Avg, Min, Max, Count).
+- Date column — shows the When date.
+- Category value — shows which subcategory of the heading applies.
 
 In the TUI  
 `+` adds a column, `-` removes one, `H` /
@@ -318,7 +318,7 @@ A finance section with a Cost column and a Sum footer:
     Renewals                        Cost
       · Domain renewal                12.00
       · Insurance                    480.00
-                                Sum  492.00
+                                sum=492.00
 
 **See also**  
 [Add a column](aglet-tui.md#add-a-column),
@@ -340,7 +340,8 @@ Examples
 How to add  
 Select the item, press `o`, and type. To edit a long note in your external editor, press `Ctrl-G`
 to open `$EDITOR`. From the CLI, use `--note`,
-`--append-note`, or `--note-stdin` on add and edit.
+`--append-note`, or `--note-stdin` on edit; `add` takes only
+`--note`.
 
 Note  
 Automatic assignment scans note text as well as item text. A category name
@@ -385,7 +386,7 @@ From the CLI, use `aglet link depends-on`,
 
 Purpose  
 Every aglet database contains a few built-in categories with special
-meaning. They are created automatically and cannot be modified, deleted, or
+meaning. They are created automatically and cannot be renamed, deleted, or
 reused as child category names.
 
 The reserved categories  
@@ -453,7 +454,7 @@ Setting a value for the first time is the usual way to assign a numeric
 category to an item.
 
 Display  
-Numeric columns can show a per-section summary (Sum, Avg, Min, Max) and can
+Numeric columns can show a per-section summary (Sum, Avg, Min, Max, Count) and can
 be formatted with decimals, a currency symbol, and thousands separators.
 
 **See also**  
@@ -506,8 +507,8 @@ Example
 
 Where  
 You see and change the hierarchy in the category manager (`c` or
-`F9`). `H/J/K/L` reorder a category; `<<`
-and `>>` change its depth.
+`F9`). `J` / `K` reorder a category; `H` /
+`L` or `<<` / `>>` change its depth.
 
 Note  
 A category cannot be deleted while it still has children; reparent or
@@ -584,20 +585,21 @@ appointments, renewals, and deadlines line up by date.
 Configure  
 A datebook view has:
 
-- A date source — When, Entry, Done, or a date category.
-- A period — day, week, month, and so on.
-- An interval — how many periods per bucket.
-- An anchor — where the buckets start.
+- A date source — When, Entry, or Done.
+- A period — how much time the window shows: day, week, month, quarter, or year.
+- An interval — the size of each bucket: hourly, daily, weekly, or monthly.
+- An anchor — where the window starts.
 
 Browse  
 In the TUI, `{` and `}` step buckets, `(`
 and `)` step the window, and `0` jumps to today. From
 the CLI, `aglet view datebook-browse` shifts the window with
-`--offset` and `--step`.
+`--offset` (backward: `--offset=-1`) and
+`--step`.
 
 Note  
-You create a datebook view with `aglet view create-datebook`; a
-standard view and a datebook view are different types and one cannot be
+You create a datebook view with `aglet view create-datebook` or
+from the TUI's view picker; a standard view and a datebook view are different types and one cannot be
 converted to the other.
 
 **See also**  
@@ -639,8 +641,9 @@ How it works
 When implicit string matching is enabled for a category, aglet checks both
 the item title and the full note text. If the category name is present, the
 category is assigned automatically. Assigning a child also subsumes its
-parent. These live matches can break automatically if the text changes;
-manual, action, and accepted-suggestion assignments remain sticky.
+parent. Such a category goes away when the name is no longer in the
+text, or when the condition that added it no longer holds. Renaming a
+category keeps the items that matched its old name.
 
 Examples  
 Adding "Refactor Backend auth module" auto-assigns Backend (and its parent
@@ -650,8 +653,7 @@ Note
 Command examples or acceptance criteria inside a note can accidentally
 match categories such as Ready, CLI, or TUI. Inspect `aglet show`
 provenance before assuming an assignment was manual. Turning off
-`enable_implicit_string` evicts live matches but not older sticky
-derived assignments.
+Auto-match also removes the category from the items it matched.
 
 **See also**  
 [Categories](#categories),
