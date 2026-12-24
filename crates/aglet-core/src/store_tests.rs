@@ -2099,3 +2099,45 @@ fn fresh_schema_creation_accepts_a_file_another_process_just_created() {
     drop(late);
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn done_times_written_in_utc_become_local_once() {
+    let store = Store::open_memory().unwrap();
+    let zone = jiff::tz::TimeZone::fixed(jiff::tz::offset(-8));
+    let done = store
+        .get_hierarchy()
+        .unwrap()
+        .into_iter()
+        .find(|category| category.name == "Done")
+        .unwrap();
+    let add = |done_date: DateTime| {
+        let item = Item {
+            is_done: true,
+            done_date: Some(done_date),
+            ..Item::new("Pay rent".to_string())
+        };
+        store.create_item(&item).unwrap();
+        let assignment = Assignment {
+            assigned_at: "2026-12-24T03:30:00Z".parse().unwrap(),
+            sticky: true,
+            origin: None,
+            explanation: AssignmentExplanation::Manual { origin: None },
+            numeric_value: None,
+        };
+        store.assign_item(item.id, done.id, &assignment).unwrap();
+        item.id
+    };
+    let utc = add(jiff::civil::datetime(2026, 12, 24, 3, 30, 0, 0));
+    let local = add(jiff::civil::datetime(2026, 12, 23, 19, 30, 0, 0));
+    let expected = Some(jiff::civil::datetime(2026, 12, 23, 19, 30, 0, 0));
+
+    // A new file is marked as local when it is created.
+    store.make_done_dates_local(zone.clone()).unwrap();
+    assert_ne!(store.get_item(utc).unwrap().done_date, expected);
+
+    store.conn.execute("DELETE FROM app_settings", []).unwrap();
+    store.make_done_dates_local(zone.clone()).unwrap();
+    store.make_done_dates_local(zone).unwrap();
+    assert_eq!(store.get_item(utc).unwrap().done_date, expected);
+    assert_eq!(store.get_item(local).unwrap().done_date, expected);
+}

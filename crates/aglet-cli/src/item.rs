@@ -77,6 +77,8 @@ pub(crate) fn cmd_edit(
     clear_when: bool,
     recurrence: Option<String>,
     clear_recurrence: bool,
+    categories: Vec<String>,
+    values: Vec<String>,
 ) -> CliResult {
     let item_id = resolve_item_id(&item_id_str, aglet.store())?;
     let note_flags = [
@@ -93,9 +95,11 @@ pub(crate) fn cmd_edit(
         && !clear_when
         && recurrence.is_none()
         && !clear_recurrence
+        && categories.is_empty()
+        && values.is_empty()
     {
         return Err(
-            "nothing to update\n\nUsage: aglet edit <ITEM_ID> [TEXT] [--note <NOTE>] [--append-note <TEXT>] [--note-stdin] [--clear-note] [--done <true|false>] [--when <DATE>] [--clear-when] [--recurrence <RULE>] [--clear-recurrence]\n\nExamples:\n  aglet edit <id> \"new text here\"\n  aglet edit <id> --note \"updated note\"\n  aglet edit <id> --append-note \"extra info\"\n  printf \"line one\\nline two\\n\" | aglet edit <id> --note-stdin\n  aglet edit <id> \"new text\" --note \"and note\"\n  aglet edit <id> --clear-note\n  aglet edit <id> --done true\n  aglet edit <id> --done false\n  aglet edit <id> --when 2026-02-20\n  aglet edit <id> --clear-when\n  aglet edit <id> --recurrence \"every friday\"\n  aglet edit <id> --clear-recurrence".into()
+            "nothing to update\n\nUsage: aglet edit <ITEM_ID> [TEXT] [--note <NOTE>] [--append-note <TEXT>] [--note-stdin] [--clear-note] [--done <true|false>] [--when <DATE>] [--clear-when] [--recurrence <RULE>] [--clear-recurrence] [--category <NAME>] [--value <CATEGORY=NUMBER>]\n\nExamples:\n  aglet edit <id> \"new text here\"\n  aglet edit <id> --note \"updated note\"\n  aglet edit <id> --append-note \"extra info\"\n  printf \"line one\\nline two\\n\" | aglet edit <id> --note-stdin\n  aglet edit <id> \"new text\" --note \"and note\"\n  aglet edit <id> --clear-note\n  aglet edit <id> --category Urgent --value Cost=300\n  aglet edit <id> --done true\n  aglet edit <id> --done false\n  aglet edit <id> --when 2026-02-20\n  aglet edit <id> --clear-when\n  aglet edit <id> --recurrence \"every friday\"\n  aglet edit <id> --clear-recurrence".into()
         );
     }
     if when.is_some() && clear_when {
@@ -106,18 +110,17 @@ pub(crate) fn cmd_edit(
             "--note, --append-note, --note-stdin, and --clear-note are mutually exclusive".into(),
         );
     }
+    let hierarchy = aglet.store().get_hierarchy()?;
+    let tags = resolve_tag_category_assignments(&hierarchy, &categories)?;
+    let numbers = resolve_value_assignments(&hierarchy, &values)?;
+
+    if !tags.is_empty() || !numbers.is_empty() {
+        apply_assignments(aglet, item_id, tags, numbers)?;
+        print_saved(aglet.store(), "updated", item_id)?;
+    }
 
     match done {
-        Some(true) => match aglet.mark_item_done(item_id)?.successor_item_id {
-            Some(successor_id) => {
-                let successor = aglet.store().get_item(successor_id)?;
-                let when = successor
-                    .when_date
-                    .map_or("-".to_string(), |dt| dt.to_string());
-                println!("marked done {item_id}; successor created: {successor_id} (when: {when})");
-            }
-            None => println!("marked done {item_id}"),
-        },
+        Some(true) => println!("{}", mark_done(aglet, item_id)?),
         Some(false) => {
             aglet.mark_item_not_done(item_id)?;
             println!("marked not-done {item_id}");
@@ -183,6 +186,49 @@ pub(crate) fn cmd_edit(
         Some(rule) => println!("set recurrence: {}", rule.display()),
         None => println!("cleared recurrence"),
     }
+    Ok(())
+}
+
+/// Marks an item done and describes that, with the next one if it repeats.
+fn mark_done(aglet: &Aglet<'_>, item_id: ItemId) -> CliResult<String> {
+    let Some(successor_id) = aglet.mark_item_done(item_id)?.successor_item_id else {
+        return Ok(format!("marked done {item_id}"));
+    };
+    let successor = aglet.store().get_item(successor_id)?;
+    let when = successor
+        .when_date
+        .map_or("-".to_string(), |dt| dt.to_string());
+    Ok(format!(
+        "marked done {item_id}; successor created: {successor_id} (when: {when})"
+    ))
+}
+
+/// Marks all the items done, or none if one of them cannot be.
+pub(crate) fn cmd_done(aglet: &Aglet<'_>, item_id_strs: Vec<String>) -> CliResult {
+    let mut item_ids: Vec<ItemId> = Vec::new();
+    for item_id_str in &item_id_strs {
+        let item_id = resolve_item_id(item_id_str, aglet.store())?;
+        if !item_ids.contains(&item_id) {
+            item_ids.push(item_id);
+        }
+    }
+    let lines = aglet
+        .store()
+        .with_immediate_transaction(|store| -> CliResult<Vec<String>> {
+            item_ids
+                .into_iter()
+                .map(|item_id| {
+                    let item = store.get_item(item_id)?;
+                    if item.is_done {
+                        return Ok(format!("already done {item_id}"));
+                    }
+                    mark_done(aglet, item_id).map_err(|err| {
+                        format!("nothing marked done; '{}': {err}", item.text).into()
+                    })
+                })
+                .collect()
+        })?;
+    println!("{}", lines.join("\n"));
     Ok(())
 }
 
@@ -299,6 +345,7 @@ pub(crate) fn cmd_ready(
     store: &Store,
     sort_args: Vec<String>,
     output_format: OutputFormatArg,
+    table_style: TableStyle,
 ) -> CliResult {
     let workflow = resolved_workflow_or_err(store)?;
     let view = build_ready_queue_view(store, workflow)?;
@@ -316,7 +363,7 @@ pub(crate) fn cmd_ready(
         &sort_keys,
         output_format,
         &HashSet::new(),
-        TableStyle::Verbose,
+        table_style,
     )
 }
 

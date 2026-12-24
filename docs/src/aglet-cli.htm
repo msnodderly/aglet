@@ -149,7 +149,8 @@ aglet add "Pick up parts"</code></pre>
 <table>
       <tbody>
         <tr><td><code>add</code></td><td>Add a new item (<code>--note</code>, returns the created id)</td></tr>
-        <tr><td><code>edit</code></td><td>Edit text, note, and/or done state (<code>--text</code>, <code>--note</code>, <code>--done</code>, <code>--not-done</code>)</td></tr>
+        <tr><td><code>edit</code></td><td>Edit the text, note, date, repeat, or done state, and add categories (<code>--note</code>, <code>--when</code>, <code>--category</code>, <code>--value</code>, <code>--done false</code>)</td></tr>
+        <tr><td><code>done</code></td><td>Mark one or more items done</td></tr>
         <tr><td><code>show</code></td><td>Show a single item with its assignments</td></tr>
         <tr><td><code>list</code></td><td>List items, optionally filtered</td></tr>
         <tr><td><code>search</code></td><td>Search item text and note</td></tr>
@@ -448,7 +449,8 @@ aglet unclaim &lt;ITEM&gt;      # alias</code></pre>
   <dt>Purpose</dt>
   <dd>See the items that are eligible to be claimed right now.</dd>
   <dt>CLI steps</dt>
-  <dd><pre><code>aglet ready</code></pre></dd>
+  <dd><pre><code>aglet ready
+aglet ready --verbose    # full ids, notes, and categories</code></pre></dd>
   <dt>How it works</dt>
   <dd><code>ready</code> lists items that have the Ready category and are not
       done, not already claimed, and not blocked by unresolved dependencies. It

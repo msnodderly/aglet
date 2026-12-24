@@ -48,7 +48,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                             .into(),
                     );
                 }
-                return cmd_ready(store, sort, format);
+                return cmd_ready(store, sort, format, TableStyle::Verbose);
             }
             let categories = store.get_hierarchy()?;
             let category_names = category_name_map(&categories);

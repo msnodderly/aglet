@@ -1,3 +1,4 @@
+use crate::modes::confirm_delete::{batch_status, plural};
 use crate::*;
 
 impl App {
@@ -11,7 +12,8 @@ impl App {
         self.link_wizard = Some(LinkWizardState {
             anchor_item_id,
             source_item_ids,
-            focus: LinkWizardFocus::ScopeAction,
+            // `b` and `B` already chose the relation.
+            focus: LinkWizardFocus::Target,
             action_index: default_action.index(),
             target_filter: text_buffer::TextBuffer::empty(),
             target_index: 0,
@@ -23,11 +25,11 @@ impl App {
             .unwrap_or_else(|| anchor_item_id.to_string());
         self.status = if source_count > 1 {
             format!(
-                "Link wizard for {source_count} selected items: choose relation, target, then Enter to apply"
+                "Link wizard for {source_count} selected items: type to find the other item, Enter links it"
             )
         } else {
             format!(
-                "Link wizard for '{}': choose relation, target, then Enter to apply",
+                "Link '{}': type to find the other item, Enter links it",
                 truncate_board_cell(&anchor_label, 40)
             )
         };
@@ -211,14 +213,15 @@ impl App {
                 }
             }
             if batch_mode {
-                let mut summary = format!(
-                    "Linked {source_label} {} '{target_label}' (created={created}, skipped={skipped}, failed={failed})",
+                let what = format!(
+                    "Linked {created} item{}: {} '{target_label}'",
+                    plural(created),
                     action.label()
                 );
-                if let Some(err) = first_error {
-                    summary.push_str(&format!(" first_error={err}"));
-                }
-                (summary, failed == 0)
+                (
+                    batch_status(what, skipped, failed, first_error),
+                    failed == 0,
+                )
             } else if failed > 0 {
                 (
                     format!(
@@ -290,9 +293,11 @@ impl App {
             KeyCode::Char('c') | KeyCode::Char('C') if !in_target_focus => {
                 self.set_link_wizard_action(LinkWizardAction::ClearDependencies)
             }
-            KeyCode::Down | KeyCode::Char('j') => self.move_link_wizard_cursor(state.focus, 1),
-            KeyCode::Up | KeyCode::Char('k') => self.move_link_wizard_cursor(state.focus, -1),
-            KeyCode::Char('/') if requires_target => {
+            KeyCode::Down => self.move_link_wizard_cursor(state.focus, 1),
+            KeyCode::Up => self.move_link_wizard_cursor(state.focus, -1),
+            KeyCode::Char('j') if !in_target_focus => self.move_link_wizard_cursor(state.focus, 1),
+            KeyCode::Char('k') if !in_target_focus => self.move_link_wizard_cursor(state.focus, -1),
+            KeyCode::Char('/') if requires_target && !in_target_focus => {
                 self.set_link_wizard_focus(LinkWizardFocus::Target)
             }
             KeyCode::Enter => match state.focus {
@@ -304,10 +309,12 @@ impl App {
                 {
                     self.status = "No target selected".to_string();
                 }
-                LinkWizardFocus::ScopeAction | LinkWizardFocus::Target => {
+                LinkWizardFocus::ScopeAction => {
                     self.set_link_wizard_focus(LinkWizardFocus::Confirm)
                 }
-                LinkWizardFocus::Confirm => self.apply_link_wizard(aglet)?,
+                LinkWizardFocus::Target | LinkWizardFocus::Confirm => {
+                    self.apply_link_wizard(aglet)?
+                }
             },
             _ if requires_target && in_target_focus => {
                 let consumed = self

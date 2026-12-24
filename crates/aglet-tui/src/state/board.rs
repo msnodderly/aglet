@@ -161,6 +161,7 @@ pub(crate) enum AddColumnDirection {
 pub(crate) enum DoneToggleOrigin {
     NormalMode,
     ItemAssignPicker,
+    ItemPane,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,20 +199,6 @@ pub(crate) struct BoardAddColumnState {
     pub(crate) input: text_buffer::TextBuffer,
     pub(crate) suggest_index: usize,
     pub(crate) create_confirm_name: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum PreviewMode {
-    #[default]
-    Summary,
-    Provenance,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum NormalFocus {
-    #[default]
-    Board,
-    Preview,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

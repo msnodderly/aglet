@@ -71,17 +71,31 @@ impl App {
         let Some(item) = state.items.get(state.item_index) else {
             return Ok(());
         };
-        let mut accepted = 0usize;
-        for (suggestion, &accept) in item.review.suggestions.iter().zip(&item.accepted) {
-            if accept {
-                aglet.accept_classification_suggestion(suggestion.id)?;
-                accepted += 1;
-            } else {
-                aglet.reject_classification_suggestion(suggestion.id)?;
+        let item_id = item.review.item_id;
+        let decisions: Vec<(Uuid, bool)> = item
+            .review
+            .suggestions
+            .iter()
+            .map(|suggestion| suggestion.id)
+            .zip(item.accepted.iter().copied())
+            .collect();
+        let ids: Vec<Uuid> = decisions.iter().map(|(id, _)| *id).collect();
+        self.edit_item_undoably(aglet, item_id, &ids, || {
+            for (id, accept) in &decisions {
+                if *accept {
+                    aglet.accept_classification_suggestion(*id)?;
+                } else {
+                    aglet.reject_classification_suggestion(*id)?;
+                }
             }
-        }
-        let rejected = item.accepted.len() - accepted;
+            Ok(())
+        })?;
+        let accepted = decisions.iter().filter(|(_, accept)| *accept).count();
+        let rejected = decisions.len() - accepted;
 
+        let Some(state) = &mut self.classification.suggestion_review else {
+            return Ok(());
+        };
         state.resolved_count += accepted + rejected;
         state.resolved_items += 1;
         state.items.remove(state.item_index);

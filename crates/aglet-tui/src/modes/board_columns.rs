@@ -669,7 +669,9 @@ impl App {
         let desired: Vec<CategoryId> = state.selected_ids.iter().copied().collect();
         let current = self.current_column_assigned_child_ids();
         let origin = "manual:tui.column_picker.multi";
-        write_child_diff(aglet, state.item_id, &current, &desired, origin)?;
+        self.edit_item_undoably(aglet, state.item_id, &[], || {
+            write_child_diff(aglet, state.item_id, &current, &desired, origin)
+        })?;
         self.mode = Mode::Normal;
         self.category_column_picker = None;
         self.finish_column_edit(aglet, state.item_id, &state.item_label)

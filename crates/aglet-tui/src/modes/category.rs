@@ -208,6 +208,13 @@ fn focused_date_input(draft: &mut DateConditionDraft) -> Option<&mut text_buffer
     }
 }
 
+/// Whether the condition editor is typing into one of its date inputs.
+pub(crate) fn date_input_focused(edit: &ConditionEditState) -> bool {
+    edit.picker_open
+        && matches!(edit.editor_kind, ConditionEditorKind::DateEditor)
+        && focused_date_input(&mut edit.draft_date.clone()).is_some()
+}
+
 /// Next (or previous) date-editor field, skipping fields the kind hides.
 fn date_field_step(draft: &DateConditionDraft, forward: bool) -> DateConditionField {
     use DateConditionField::*;
@@ -385,6 +392,15 @@ pub(crate) fn date_condition_draft_feedback(
     }
 }
 
+/// Status suffix for a category change that also changed items.
+pub(crate) fn items_changed(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => ". 1 item changed".to_string(),
+        count => format!(". {count} items changed"),
+    }
+}
+
 impl App {
     pub(crate) fn selected_category(&self) -> Option<&Category> {
         let id = self.selected_category_id()?;
@@ -542,8 +558,8 @@ impl App {
                 self.refresh_and_select(aglet, category_id)?;
                 self.set_category_manager_inline_action(None);
                 self.status = format!(
-                    "Renamed category to {name} (processed_items={}, affected_items={})",
-                    result.processed_items, result.affected_items
+                    "Renamed category to {name}{}",
+                    items_changed(result.affected_items)
                 );
             }
             Err(err) => {
@@ -629,9 +645,9 @@ impl App {
         self.set_category_manager_details_focus(text.focus());
         self.set_details_text_editing(text, true);
         self.status = match text {
-            DetailsText::Note => "Edit category note: type text, Esc:discard, Tab:leave",
+            DetailsText::Note => "Write the note. Esc saves",
             DetailsText::AlsoMatch => {
-                "Edit also-match terms: one entry per line, Esc:discard, Tab:leave"
+                "Other words that assign this category, one per line. Esc saves"
             }
         }
         .to_string();
@@ -666,8 +682,9 @@ impl App {
         self.set_category_manager_focus(CategoryManagerFocus::Details);
         self.set_category_manager_details_focus(text.focus());
         self.status = format!(
-            "Saved {saved} for {} (processed_items={}, affected_items={})",
-            category.name, result.processed_items, result.affected_items
+            "Saved {saved} for {}{}",
+            category.name,
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1031,8 +1048,8 @@ impl App {
             aglet.move_category_to_parent(category_id, new_parent_id, Some(insert_index))?;
         self.refresh_and_select(aglet, category_id)?;
         self.status = format!(
-            "Outdented {} to {} (processed_items={}, affected_items={})",
-            category_name, new_parent_label, result.processed_items, result.affected_items
+            "Moved {category_name} to {new_parent_label}{}",
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1060,8 +1077,8 @@ impl App {
         let result = aglet.move_category_to_parent(category_id, new_parent_id, None)?;
         self.refresh_and_select(aglet, category_id)?;
         self.status = format!(
-            "Indented {} under {} (processed_items={}, affected_items={})",
-            category_name, new_parent_label, result.processed_items, result.affected_items
+            "Moved {category_name} under {new_parent_label}{}",
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1320,7 +1337,10 @@ impl App {
                         self.status = if count == 0 {
                             "No categories match filter".to_string()
                         } else {
-                            format!("Category filter active: {count} matches")
+                            format!(
+                                "Category filter active: {count} match{}",
+                                super::confirm_delete::plural_es(count)
+                            )
                         };
                         return Ok(false);
                     }
@@ -1344,6 +1364,12 @@ impl App {
                 self.set_category_manager_focus(CategoryManagerFocus::Filter);
                 self.set_category_manager_filter_editing(true);
                 self.status = "Category filter: type to narrow list, Esc clears filter".to_string();
+            }
+            // Esc steps back from Details to the list, then closes; F9 closes.
+            KeyCode::Esc if details_focused => {
+                self.save_category_manager_dirty_details(aglet)?;
+                self.set_category_manager_focus(CategoryManagerFocus::Tree);
+                self.status = "Back in the category list. Esc closes".to_string();
             }
             KeyCode::Esc | KeyCode::F(9) => {
                 self.set_category_manager_filter_editing(false);
@@ -1451,7 +1477,7 @@ impl App {
             KeyCode::Enter => {
                 self.set_category_manager_focus(CategoryManagerFocus::Details);
                 self.status =
-                    "Details pane focused: use j/k (or arrows) to select field, Enter/Space to edit/toggle"
+                    "Details: j/k choose a field, Enter or Space changes it, Esc goes back"
                         .to_string();
             }
             KeyCode::Char('x') => self.start_category_inline_delete_confirm(),
@@ -1479,8 +1505,10 @@ impl App {
         let result = aglet.update_category(&category)?;
         self.refresh_and_select(aglet, category_id)?;
         self.status = format!(
-            "{} {label}={on} (processed_items={}, affected_items={})",
-            category.name, result.processed_items, result.affected_items
+            "{}: {label} {}{}",
+            category.name,
+            if on { "on" } else { "off" },
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1747,8 +1775,8 @@ impl App {
         }
         let verb = if index.is_some() { "updated" } else { "added" };
         self.status = format!(
-            "Condition {verb} (processed={}, affected={})  {hints}",
-            result.processed_items, result.affected_items
+            "Condition {verb}{}  {hints}",
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1816,11 +1844,10 @@ impl App {
         let result = aglet.update_category(&category)?;
         self.refresh_and_select(aglet, category.id)?;
         self.status = format!(
-            "{} rules now use {} matching (processed={}, affected={})",
+            "{} rules now use {} matching{}",
             category.name,
             condition_match_mode_label(category.condition_match_mode),
-            result.processed_items,
-            result.affected_items
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -1849,8 +1876,8 @@ impl App {
             }
         }
         self.status = format!(
-            "Condition removed (processed={}, affected={})  {CONDITION_LIST_HINTS}",
-            result.processed_items, result.affected_items
+            "Condition removed{}  {CONDITION_LIST_HINTS}",
+            items_changed(result.affected_items)
         );
         Ok(())
     }
@@ -2109,8 +2136,8 @@ impl App {
             "added"
         };
         self.status = format!(
-            "Action {verb} (processed={}, affected={})  {LIST_HINTS}",
-            result.processed_items, result.affected_items
+            "Action {verb}{}  {LIST_HINTS}",
+            items_changed(result.affected_items)
         );
         if let Some(warning) = result.warnings.first() {
             self.status = format!("{}  Warning: {warning}", self.status);
@@ -2148,8 +2175,8 @@ impl App {
             }
         }
         self.status = format!(
-            "Action removed (processed={}, affected={})  {LIST_HINTS}",
-            result.processed_items, result.affected_items
+            "Action removed{}  {LIST_HINTS}",
+            items_changed(result.affected_items)
         );
         Ok(())
     }

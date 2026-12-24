@@ -1,6 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_textarea::{CursorMove, TextArea, WrapMode};
 
+use crate::clipboard;
+
 /// Persistent text-edit buffer backed by `tui-textarea-2`.
 #[derive(Clone, Debug)]
 pub(crate) struct TextBuffer {
@@ -79,11 +81,6 @@ impl TextBuffer {
         &self.textarea
     }
 
-    /// Mutable access to the backing textarea (for setting styles before render).
-    pub(crate) fn widget_mut(&mut self) -> &mut TextArea<'static> {
-        &mut self.textarea
-    }
-
     /// Dispatch a full key event into the buffer.
     ///
     /// When `multiline` is true, Enter and vertical motion are enabled.
@@ -93,12 +90,50 @@ impl TextBuffer {
             return false;
         }
 
+        // Option-Left/Right on a Mac, sent as Alt: tui-textarea only moves by
+        // word with Ctrl.
+        let mut key = key;
+        if key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Left | KeyCode::Right)
+        {
+            key.modifiers.remove(KeyModifiers::ALT);
+            key.modifiers.insert(KeyModifiers::CONTROL);
+        }
+
         // Remap standard keybindings that differ from tui-textarea's Emacs defaults.
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             let remapped = match key.code {
                 KeyCode::Char('z') | KeyCode::Char('Z') => Some(self.textarea.undo()),
                 KeyCode::Char('y') | KeyCode::Char('Y') => Some(self.textarea.redo()),
-                KeyCode::Char('v') | KeyCode::Char('V') => Some(self.textarea.paste()),
+                KeyCode::Char('u') | KeyCode::Char('U') => {
+                    Some(self.textarea.delete_line_by_head())
+                }
+                // A line feed, not "delete to the start of the line".
+                KeyCode::Char('j') => {
+                    self.textarea.insert_newline();
+                    Some(true)
+                }
+                KeyCode::Char('x') => {
+                    let cut = self.textarea.cut();
+                    if cut {
+                        clipboard::copy(&self.textarea.yank_text());
+                    }
+                    Some(cut)
+                }
+                KeyCode::Char('c') => {
+                    if self.textarea.is_selecting() {
+                        self.textarea.copy();
+                        clipboard::copy(&self.textarea.yank_text());
+                    }
+                    Some(false)
+                }
+                KeyCode::Char('v') | KeyCode::Char('V') => match clipboard::paste() {
+                    Some(text) => {
+                        self.insert_text(&text, multiline);
+                        Some(false)
+                    }
+                    None => Some(self.textarea.paste()),
+                },
                 KeyCode::Backspace => Some(self.textarea.delete_word()),
                 KeyCode::Delete => Some(self.textarea.delete_next_word()),
                 _ => None,
@@ -119,6 +154,18 @@ impl TextBuffer {
         modified
             || self.textarea.cursor() != before_cursor
             || non_mutating_text_key_consumed(key, multiline)
+    }
+
+    /// Inserts pasted text at the cursor as one undo step. A single-line
+    /// field gets its lines joined with spaces.
+    pub(crate) fn insert_text(&mut self, text: &str, multiline: bool) {
+        self.textarea.insert_str(clean_paste(text, multiline));
+        self.sync_text_from_textarea();
+    }
+
+    /// Rows the text takes when wrapped to `width` columns.
+    pub(crate) fn wrapped_rows(&self, width: u16) -> u16 {
+        self.textarea.clone().measure(width).content_rows
     }
 
     /// Compatibility shim for callsites/tests that only pass `KeyCode`.
@@ -147,7 +194,29 @@ impl TextBuffer {
 fn blocks_single_line(key: KeyEvent) -> bool {
     matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Enter)
         || (key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('m') | KeyCode::Char('M')))
+            && matches!(key.code, KeyCode::Char('m' | 'M' | 'j' | 'J')))
+}
+
+/// Pasted text as it goes into a field: `\n` line ends, no other control
+/// characters but tabs, and for a single-line field no line breaks.
+pub(crate) fn clean_paste(text: &str, multiline: bool) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let keep = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    let text: String = text.chars().filter(keep).collect();
+    if multiline {
+        return text;
+    }
+    let text = text.replace('\t', " ");
+    let Some((first, rest)) = text.split_once('\n') else {
+        return text;
+    };
+    // The first line may continue what is typed already, so it keeps its indent.
+    let rest = rest.split('\n').map(str::trim);
+    std::iter::once(first.trim_end())
+        .chain(rest)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn non_mutating_text_key_consumed(key: KeyEvent, multiline: bool) -> bool {

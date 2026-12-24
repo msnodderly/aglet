@@ -24,15 +24,16 @@ struct SlotColumn {
     header: Option<String>,
 }
 
-/// Column layout of one vertical-flow section. The first `cursor_columns`
-/// columns are board columns: their header highlights under the board
-/// cursor. `focus_cell` is the table cell highlighted in the focused row.
+/// Column layout of one vertical-flow section.
 struct SlotLayout {
     marker: usize,
     note: usize,
     columns: Vec<SlotColumn>,
-    cursor_columns: usize,
-    focus_cell: Option<usize>,
+    /// Position in `columns` of the board cursor's column, highlighted in the
+    /// header and the focused row.
+    cursor: Option<usize>,
+    /// Configured columns left out because the side pane is open.
+    hidden: usize,
 }
 
 /// Start column of each table column, with `spacing` between columns.
@@ -177,29 +178,59 @@ fn board_row(
 }
 
 /// Layout of a section without configured columns: item, When, and All
-/// Categories.
-fn plain_slot_layout(inner_width: u16) -> SlotLayout {
+/// Categories. Beside the side pane, which shows the categories, that last
+/// column is left out and the item takes its width.
+fn plain_slot_layout(inner_width: u16, beside_pane: bool) -> SlotLayout {
     let w = board_column_widths(inner_width);
     let column = |cell, width, header: Option<&str>| SlotColumn {
         cell,
         width,
         header: header.map(str::to_string),
     };
+    let categories_span = w.categories + BOARD_TABLE_COLUMN_SPACING as usize;
+    let item_width = w.item + if beside_pane { categories_span } else { 0 };
+    let mut columns = vec![
+        column(SlotCell::Item, item_width, None),
+        column(SlotCell::PlainWhen, w.when, Some("When")),
+    ];
+    if !beside_pane {
+        let header = Some("All Categories");
+        columns.push(column(SlotCell::AllCategories, w.categories, header));
+    }
     SlotLayout {
         marker: w.marker,
         note: w.note,
-        columns: vec![
-            column(SlotCell::Item, w.item, None),
-            column(SlotCell::PlainWhen, w.when, Some("When")),
-            column(
-                SlotCell::AllCategories,
-                w.categories,
-                Some("All Categories"),
-            ),
-        ],
-        cursor_columns: 3,
-        focus_cell: None,
+        columns,
+        cursor: None,
+        hidden: 0,
     }
+}
+
+/// Which configured columns fit beside the side pane at their full width while
+/// the item column keeps `BESIDE_PANE_ITEM_MIN_WIDTH`: the one under the
+/// cursor, then the others from the left.
+fn columns_beside_pane(columns: &[Column], cursor: Option<usize>, inner_width: u16) -> Vec<usize> {
+    let fixed = BOARD_ROW_MARKER_WIDTH
+        + BOARD_NOTE_MARKER_WIDTH
+        + BESIDE_PANE_ITEM_MIN_WIDTH
+        + board_table_spacing_budget(3);
+    let mut room = (inner_width as usize).saturating_sub(fixed);
+    let span = |index: usize| {
+        configured_column_width(&columns[index]) + BOARD_TABLE_COLUMN_SPACING as usize
+    };
+    let cursor = cursor.filter(|index| *index < columns.len());
+    room = room.saturating_sub(cursor.map_or(0, span));
+    let mut kept: Vec<usize> = (0..columns.len())
+        .filter(|index| Some(*index) != cursor)
+        .take_while(|index| {
+            let fits = span(*index) <= room;
+            room = room.saturating_sub(span(*index));
+            fits
+        })
+        .chain(cursor)
+        .collect();
+    kept.sort_unstable();
+    kept
 }
 
 /// Fixed summary footer for numeric columns with a summary function,
@@ -390,15 +421,7 @@ impl App {
                     .when_date
                     .map(|dt| dt.date().to_string())
                     .unwrap_or_else(|| "\u{2013}".to_string());
-                // Use draft recurrence state from the edit panel when this
-                // item is being edited, otherwise fall back to persisted state.
-                let has_recurrence = self
-                    .input_panel
-                    .as_ref()
-                    .filter(|p| p.item_id == Some(item.id))
-                    .map(|p| p.parsed_recurrence_rule.is_some())
-                    .unwrap_or_else(|| item.recurrence_rule.is_some());
-                if has_recurrence {
+                if item.recurrence_rule.is_some() {
                     format!("{} \u{21BB}", date_str)
                 } else {
                     date_str
@@ -598,16 +621,14 @@ impl App {
             self.render_category_manager(frame, area);
             return;
         }
-        if !self.show_preview {
-            self.render_board_columns(frame, area);
+        if self.item_open_full_screen() {
+            self.render_item_full_screen(frame, area);
             return;
         }
-        let [board_area, preview_area] =
-            Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(area);
-        self.render_board_columns(frame, board_area);
-        match self.preview_mode {
-            PreviewMode::Summary => self.render_preview_summary_panel(frame, preview_area),
-            PreviewMode::Provenance => self.render_preview_provenance_panel(frame, preview_area),
+        let split = self.split_main_area(area);
+        self.render_board_columns(frame, split.board, split.beside);
+        if let Some(pane) = split.pane {
+            self.render_side_pane(frame, pane, split.beside);
         }
     }
 
@@ -730,7 +751,12 @@ impl App {
             .unwrap_or(self.slot_index);
     }
 
-    pub(crate) fn render_board_columns(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+    pub(crate) fn render_board_columns(
+        &self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        beside_pane: bool,
+    ) {
         let placeholder = |frame: &mut ratatui::Frame<'_>, text: &'static str| {
             frame.render_widget(
                 Paragraph::new(vec![Line::from(text)]).block(titled_block("Board", Color::Blue)),
@@ -841,6 +867,7 @@ impl App {
                 slot,
                 &category_display_names,
                 today_slot,
+                beside_pane,
             );
         }
     }
@@ -848,6 +875,7 @@ impl App {
     /// One section of the vertical board: a table under a border carrying
     /// the title and column headers, plus a numeric summary line when any
     /// column has a summary value.
+    #[allow(clippy::too_many_arguments)]
     fn render_vertical_slot(
         &self,
         frame: &mut ratatui::Frame<'_>,
@@ -856,6 +884,7 @@ impl App {
         slot: &Slot,
         category_names: &HashMap<CategoryId, String>,
         today_slot: Option<usize>,
+        beside_pane: bool,
     ) {
         let border_color = self.slot_color(slot_index, today_slot, Color::Blue);
         let inner_width = Block::new()
@@ -871,8 +900,10 @@ impl App {
             .and_then(|index| self.current_view()?.sections.get(index))
             .filter(|section| !section.columns.is_empty());
         let layout = match section {
-            Some(section) => self.section_slot_layout(slot, section, inner_width, category_names),
-            None => plain_slot_layout(inner_width),
+            Some(section) => {
+                self.section_slot_layout(slot, section, inner_width, category_names, beside_pane)
+            }
+            None => plain_slot_layout(inner_width, beside_pane),
         };
         let mut widths = vec![layout.marker, layout.note];
         widths.extend(layout.columns.iter().map(|column| column.width));
@@ -887,17 +918,19 @@ impl App {
                     start,
                     width: column.width,
                     text: column.header.as_deref()?,
-                    active: is_selected_slot
-                        && index < layout.cursor_columns
-                        && self.column_index == index,
+                    active: is_selected_slot && layout.cursor == Some(index),
                 })
             })
             .collect();
         // Always lead with "Title (count)" — the item-column label renders as
         // a normal column header and never substitutes for the section's
         // identity (UX audit P2-8).
+        let mut title = self.slot_title(slot_index, slot);
+        if layout.hidden > 0 {
+            title.push_str(&format!(" +{} columns", layout.hidden));
+        }
         let border_title = build_segmented_board_border_title_line(
-            &self.slot_title(slot_index, slot),
+            &title,
             &segments,
             inner_width as usize,
             fg(border_color),
@@ -921,7 +954,13 @@ impl App {
                     texts.extend(layout.columns.iter().map(|column| {
                         self.slot_cell_text(item, column, category_names, multi_line)
                     }));
-                    board_row(texts, multi_line, focused, marked, layout.focus_cell)
+                    board_row(
+                        texts,
+                        multi_line,
+                        focused,
+                        marked,
+                        layout.cursor.map(|index| 2 + index),
+                    )
                 })
                 .collect()
         };
@@ -988,31 +1027,50 @@ impl App {
     /// Layout of a section with configured columns: the section columns
     /// with the item column inserted at its index, then a synthetic
     /// "All Categories" column when no Standard column is configured and
-    /// width allows.
+    /// width allows. Beside the side pane there is no synthetic column, and
+    /// configured columns that do not fit are left out.
     fn section_slot_layout(
         &self,
         slot: &Slot,
         section: &Section,
         inner_width: u16,
         category_names: &HashMap<CategoryId, String>,
+        beside_pane: bool,
     ) -> SlotLayout {
         let item_label = self
             .current_view()
             .and_then(|v| v.item_column_label.clone())
             .filter(|label| !label.trim().is_empty())
             .unwrap_or_else(|| slot.title.clone());
-        let layout = compute_board_layout(
-            &section.columns,
-            &self.categories,
-            category_names,
-            inner_width,
-        );
+        // The configured column under the board cursor; None on the item.
+        let cursor = Self::board_column_to_section_column_index(section, self.column_index);
+        let kept = if beside_pane {
+            columns_beside_pane(&section.columns, cursor, inner_width)
+        } else {
+            (0..section.columns.len()).collect()
+        };
+        let kept_columns: Vec<Column> = kept
+            .iter()
+            .map(|index| section.columns[*index].clone())
+            .collect();
+        let mut layout =
+            compute_board_layout(&kept_columns, &self.categories, category_names, inner_width);
+        if beside_pane {
+            let mut used =
+                layout.marker + layout.note + board_table_spacing_budget(3 + kept_columns.len());
+            for (spec, column) in layout.columns.iter_mut().zip(&kept_columns) {
+                spec.width = configured_column_width(column);
+                used += spec.width;
+            }
+            layout.item = (inner_width as usize).saturating_sub(used).max(1);
+        }
         let mut item_width = layout.item;
         let mut synthetic_width = 0usize;
-        if !section
-            .columns
-            .iter()
-            .any(|column| column.kind == ColumnKind::Standard)
+        if !beside_pane
+            && !section
+                .columns
+                .iter()
+                .any(|column| column.kind == ColumnKind::Standard)
         {
             let extra_spacing_budget = BOARD_TABLE_COLUMN_SPACING as usize;
             let min_item_width = BOARD_ITEM_MIN_WIDTH.min(item_width);
@@ -1023,8 +1081,17 @@ impl App {
                 item_width = item_width.saturating_sub(synthetic_width + extra_spacing_budget);
             }
         }
-        let cursor_columns = layout.columns.len() + 1;
-        let item_column = Self::section_item_column_index(section).min(layout.columns.len());
+        let item_index = Self::section_item_column_index(section);
+        let item_column = kept.iter().filter(|index| **index < item_index).count();
+        let on_item = self.column_index == item_index;
+        let cursor = match cursor {
+            _ if on_item => Some(item_column),
+            Some(index) => kept
+                .iter()
+                .position(|kept| *kept == index)
+                .map(|at| at + usize::from(at >= item_column)),
+            None => None,
+        };
         let mut columns: Vec<SlotColumn> = layout
             .columns
             .into_iter()
@@ -1053,8 +1120,8 @@ impl App {
             marker: layout.marker,
             note: layout.note,
             columns,
-            cursor_columns,
-            focus_cell: (self.column_index < cursor_columns).then_some(2 + self.column_index),
+            cursor,
+            hidden: section.columns.len() - kept.len(),
         }
     }
 
@@ -1066,6 +1133,23 @@ impl App {
         today_slot: Option<usize>,
         collapse_empty: bool,
     ) {
+        // A split section's lanes are titled "Status / Ready". They all drop the
+        // shared part when it would push any lane's count out of the border.
+        let short_titles = self
+            .slots
+            .iter()
+            .zip(columns)
+            .enumerate()
+            .any(|(i, (slot, area))| {
+                self.slot_title(i, slot).chars().count() + 2 > usize::from(area.width)
+            });
+        let lane_title = |slot_index: usize, slot: &Slot| {
+            let title = self.slot_title(slot_index, slot);
+            match title.split_once(" / ") {
+                Some((_, own)) if short_titles => own.to_string(),
+                _ => title,
+            }
+        };
         for (slot_index, slot) in self.slots.iter().enumerate() {
             let slot_area = columns[slot_index];
             // Skip hidden slots (zero-width rect).
@@ -1082,7 +1166,7 @@ impl App {
                 continue;
             }
             let block = self.board_section_block(
-                self.slot_title(slot_index, slot),
+                lane_title(slot_index, slot),
                 self.slot_color(slot_index, today_slot, Color::Blue),
             );
             let inner = block.inner(slot_area);

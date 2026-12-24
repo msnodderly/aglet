@@ -389,3 +389,111 @@ fn edit_unknown_item_fails_with_nonzero_exit() {
         run.stderr
     );
 }
+
+/// `aglet add ... | awk '/^created /{print $2; exit}'` closes the pipe early.
+#[test]
+fn a_reader_that_stops_early_does_not_cause_a_panic() {
+    let env = AgletEnv::new();
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("aglet"))
+        .args(["--db".as_ref(), env.db_path().as_os_str()])
+        .args(["add", "Paint the porch"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn aglet");
+    drop(child.stdout.take());
+    let output = child.wait_with_output().expect("wait");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    assert!(env.run(["list"]).stdout.contains("Paint the porch"));
+}
+
+#[test]
+fn done_takes_several_ids_and_changes_nothing_if_one_is_refused() {
+    let env = AgletEnv::new();
+    create_category(&env, "Reference");
+    env.run(["category", "update", "Reference", "--actionable", "false"])
+        .assert_success();
+    let rent = create_item(&env, "Pay rent every month on the 1st");
+    let milk = create_item(&env, "Buy milk");
+    let policy = create_item(&env, "Travel policy");
+    assign_category(&env, &policy, "Reference");
+
+    let refused = env.run(["done", &rent, &policy]);
+    refused.assert_failure();
+    assert!(
+        refused.stderr.contains("Travel policy"),
+        "{}",
+        refused.stderr
+    );
+    assert!(!env.run(["show", &rent]).stdout.contains("status:     done"));
+
+    let run = env.run(["done", &rent, &milk[..8], &milk]);
+    run.assert_success();
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with(&format!("marked done {rent}; successor created: ")));
+    assert_eq!(lines[1], format!("marked done {milk}"));
+    let again = env.run(["done", &milk]);
+    again.assert_success();
+    assert_eq!(again.stdout, format!("already done {milk}\n"));
+}
+
+#[test]
+fn edit_adds_categories_and_suggests_the_name_after_a_typo() {
+    let env = AgletEnv::new();
+    create_category(&env, "Urgent");
+    env.run(["category", "create", "Cost", "--type", "numeric"])
+        .assert_success();
+    let item = create_item(&env, "Fix the gutter");
+
+    let typo = env.run(["edit", &item, "New title", "--category", "Urgnet"]);
+    typo.assert_failure();
+    let expected = "category not found: Urgnet. Did you mean \"Urgent\"?";
+    assert!(typo.stderr.contains(expected), "{}", typo.stderr);
+    let unlike = env.run(["edit", &item, "--category", "xyz"]);
+    assert!(!unlike.stderr.contains("Did you mean"), "{}", unlike.stderr);
+
+    env.run(["edit", &item, "--category", "Urgent", "--value", "Cost=300"])
+        .assert_success();
+    let shown = env.run(["show", &item]).stdout;
+    assert!(shown.contains("Fix the gutter"), "{shown}");
+    assert!(
+        shown.contains("Urgent") && shown.contains("Cost = 300"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn ready_prints_one_line_per_item_unless_verbose() {
+    let env = AgletEnv::new();
+    create_category(&env, "Ready");
+    create_category(&env, "Claimed");
+    let store = aglet_core::store::Store::open(env.db_path()).expect("open store");
+    let categories = store.get_hierarchy().expect("categories");
+    let id = |name: &str| categories.iter().find(|c| c.name == name).map(|c| c.id);
+    store
+        .set_workflow_config(&aglet_core::workflow::WorkflowConfig {
+            ready_category_id: id("Ready"),
+            claim_category_id: id("Claimed"),
+        })
+        .expect("set workflow");
+    let item = env.run([
+        "add",
+        "Fix the gutter",
+        "--note",
+        "Both ends",
+        "--category",
+        "Ready",
+    ]);
+    let id = common::extract_created_id(&item.stdout);
+
+    let compact = env.run(["ready"]).stdout;
+    let row = compact.lines().find(|line| line.contains("Fix the gutter"));
+    let row = row.expect("the item's row");
+    assert!(row.contains(&id[..8]) && row.contains("Ready"), "{compact}");
+    assert!(!compact.contains(&id), "{compact}");
+    let verbose = env.run(["ready", "--verbose"]).stdout;
+    assert!(verbose.contains(&id), "{verbose}");
+}

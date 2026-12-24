@@ -33,6 +33,7 @@ impl App {
     const AUTO_REFRESH_SETTING_KEY: &'static str = "tui.auto_refresh_interval";
     const SECTION_BORDER_MODE_SETTING_KEY: &'static str = "tui.section_border_mode";
     const SHOW_NOTE_GLYPHS_SETTING_KEY: &'static str = "tui.show_note_glyphs";
+    const SHOW_PANE_SETTING_KEY: &'static str = "tui.show_side_pane";
     const SEARCH_MODE_SETTING_KEY: &'static str = "tui.search_mode";
     const LAST_VIEW_NAME_SETTING_KEY: &'static str = "tui.last_view_name";
 
@@ -136,12 +137,15 @@ impl App {
         Ok(())
     }
 
-    /// Loads every persisted display setting: auto-refresh, borders, glyphs, search.
-    fn load_display_settings(&mut self, store: &Store) -> TuiResult<()> {
+    /// Loads every persisted display setting: auto-refresh, borders, glyphs,
+    /// side pane, search.
+    pub(crate) fn load_display_settings(&mut self, store: &Store) -> TuiResult<()> {
         self.load_auto_refresh_interval(store)?;
         self.load_section_border_mode(store)?;
         let glyphs = store.get_app_setting(Self::SHOW_NOTE_GLYPHS_SETTING_KEY)?;
         self.show_note_glyphs = glyphs.as_deref() == Some("on");
+        let pane = store.get_app_setting(Self::SHOW_PANE_SETTING_KEY)?;
+        self.show_pane = pane.as_deref() == Some("on");
         self.load_search_mode(store)
     }
 
@@ -153,6 +157,11 @@ impl App {
     pub(crate) fn persist_section_border_mode(&self, store: &Store) -> TuiResult<()> {
         let value = self.section_border_mode.label();
         Ok(store.set_app_setting(Self::SECTION_BORDER_MODE_SETTING_KEY, value)?)
+    }
+
+    pub(crate) fn persist_show_pane(&self, store: &Store) -> TuiResult<()> {
+        let value = if self.show_pane { "on" } else { "off" };
+        Ok(store.set_app_setting(Self::SHOW_PANE_SETTING_KEY, value)?)
     }
 
     pub(crate) fn persist_show_note_glyphs(&self, store: &Store) -> TuiResult<()> {
@@ -254,7 +263,8 @@ impl App {
         loop {
             needs_redraw |= self.clear_expired_transient_status();
             needs_redraw |= self.process_classification_results(aglet)?;
-            if needs_redraw {
+            // Catch up on keys already typed before drawing the result.
+            if needs_redraw && !event::poll(Duration::ZERO)? {
                 terminal.draw(|frame| self.draw(frame))?;
                 needs_redraw = false;
             }
@@ -290,11 +300,20 @@ impl App {
                     }
 
                     if let Some(target) = self.transient.pending_external_edit.take() {
-                        self.run_external_editor(terminal, target)?;
+                        let edited = self.run_external_editor(terminal, target)?;
+                        if edited && target == ExternalEditorTarget::Pane {
+                            self.commit_pane_field(aglet)?;
+                        }
                         needs_redraw = true;
                     }
 
                     needs_redraw |= self.maybe_run_auto_refresh(aglet)?;
+                }
+                Event::Paste(text) => {
+                    if let Err(err) = self.handle_paste(&text, aglet) {
+                        self.status = format!("Error: {err}");
+                    }
+                    needs_redraw = true;
                 }
                 _ => continue,
             };
@@ -364,16 +383,6 @@ impl App {
             self.remember_item_index();
             self.column_index = self.column_index.min(self.current_slot_column_count());
         }
-        let provenance_last = self
-            .preview_info_line_count_for_selected_item()
-            .saturating_sub(1);
-        let summary_last = self
-            .selected_item()
-            .map_or(0, |item| self.item_details_lines_for_item(item).len())
-            .saturating_sub(1);
-        self.inspect_assignment_index = self.inspect_assignment_index.min(provenance_last);
-        self.preview_provenance_scroll = self.preview_provenance_scroll.min(provenance_last);
-        self.preview_summary_scroll = self.preview_summary_scroll.min(summary_last);
         self.rebuild_classification_ui(store)
     }
 
@@ -626,6 +635,8 @@ impl App {
         };
         let to_index = next_index_clamped(self.slot_index, self.slots.len(), delta);
         if self.slot_index == to_index {
+            let edge = if delta < 0 { "first" } else { "last" };
+            self.status = format!("Already in the {edge} section");
             return Ok(());
         }
         let to_title = self.slots[to_index].title.clone();
@@ -635,18 +646,21 @@ impl App {
         let preview =
             Aglet::preview_section_move(&view, from_section.as_ref(), to_section.as_ref());
 
-        match (from_section, to_section) {
-            (Some(from_section), Some(to_section)) => {
-                aglet.move_item_between_sections(item_id, &view, &from_section, &to_section)?;
+        self.edit_item_undoably(aglet, item_id, &[], || {
+            match (from_section, to_section) {
+                (Some(from), Some(to)) => {
+                    aglet.move_item_between_sections(item_id, &view, &from, &to)?;
+                }
+                (Some(from), None) => {
+                    aglet.remove_item_from_section(item_id, &view, &from)?;
+                }
+                (None, Some(to)) => {
+                    aglet.insert_item_in_section(item_id, &view, &to)?;
+                }
+                (None, None) => {}
             }
-            (Some(from_section), None) => {
-                aglet.remove_item_from_section(item_id, &view, &from_section)?;
-            }
-            (None, Some(to_section)) => {
-                aglet.insert_item_in_section(item_id, &view, &to_section)?;
-            }
-            (None, None) => {}
-        }
+            Ok(())
+        })?;
 
         self.slot_index = to_index;
         self.refresh(aglet.store())?;
@@ -713,7 +727,10 @@ impl App {
         Ok(())
     }
 
-    fn section_for_context(view: &View, context: &SlotContext) -> TuiResult<Option<Section>> {
+    pub(crate) fn section_for_context(
+        view: &View,
+        context: &SlotContext,
+    ) -> TuiResult<Option<Section>> {
         let Some(section_index) = context.section_index() else {
             return Ok(None);
         };
@@ -750,9 +767,15 @@ impl App {
             .position(|s| today_dt >= s.range_start && today_dt < s.range_end)
     }
 
+    /// Puts the cursor on today's section of a datebook, or the first section.
+    pub(crate) fn select_first_or_today_slot(&mut self) {
+        self.slot_index = self.datebook_today_slot_index().unwrap_or(0);
+        self.item_index = 0;
+    }
+
     /// For datebook views, returns the start date of the current slot as a
     /// "YYYY-MM-DD" string, suitable for pre-filling the when_buffer.
-    pub(crate) fn datebook_slot_date_string(&self) -> Option<String> {
+    pub(crate) fn datebook_slot_start(&self) -> Option<DateTime> {
         let view = self.current_view()?;
         let config = view.datebook_config.as_ref()?;
         let slot = self.current_slot()?;
@@ -763,7 +786,8 @@ impl App {
         };
         let today = jiff::Zoned::now().date();
         let sections = generate_datebook_sections(config, today);
-        Some(sections.get(section_index)?.range_start.date().to_string())
+        let first_day = sections.get(section_index)?.range_start.date();
+        Some(first_day.at(0, 0, 0, 0))
     }
 
     pub(crate) fn current_slot_sort_column(&self) -> Option<SlotSortColumn> {
@@ -882,9 +906,12 @@ impl App {
         let is_auto_added = |event: &AssignmentEvent| {
             event.kind == AssignmentEventKind::Assigned && event.summary != "Assigned manually"
         };
+        // Dates have their own message.
+        let is_date = |event: &&AssignmentEvent| event.category_name == "When";
         let (auto_added, others): (Vec<&AssignmentEvent>, Vec<&AssignmentEvent>) = result
             .assignment_events
             .iter()
+            .filter(|event| !is_date(event))
             .partition(|event| is_auto_added(event));
 
         let mut parts: Vec<String> = Vec::new();
@@ -1063,14 +1090,6 @@ impl App {
         })
     }
 
-    pub(crate) fn selected_item_has_actionable_assignment(&self) -> bool {
-        self.selected_item().is_some_and(|item| {
-            item.assignments
-                .keys()
-                .any(|id| self.category_by_id(*id).is_some_and(|c| c.is_actionable))
-        })
-    }
-
     pub(crate) fn inspect_assignment_rows_for_item(
         &self,
         item: &Item,
@@ -1080,7 +1099,6 @@ impl App {
             .assignments
             .iter()
             .map(|(category_id, assignment)| InspectAssignmentRow {
-                category_id: *category_id,
                 category_name: category_label(&category_names, category_id),
                 source_label: format!("{:?}", assignment.source()),
                 origin_label: assignment.origin.clone().unwrap_or_else(|| "-".to_string()),
@@ -1162,19 +1180,11 @@ impl App {
 
     pub(crate) fn close_item_assign_session(&mut self, status: impl Into<String>) {
         let clear_selection = self.item_assign_dirty && self.has_selected_items();
-        let return_panel = self.item_assign_return_panel.take();
         self.clear_item_assign_session();
         if clear_selection {
             self.clear_selected_items();
         }
         self.mode = Mode::Normal;
-        if let Some(panel) = return_panel {
-            if let Some(item_id) = panel.item_id {
-                self.set_item_selection_by_id(item_id);
-            }
-            self.input_panel = Some(panel);
-            self.mode = Mode::InputPanel;
-        }
         self.status = status.into();
     }
 
@@ -1873,6 +1883,7 @@ impl App {
         self.item_index = 0;
         self.slot_sort_keys.clear();
         self.refresh(aglet.store())?;
+        self.select_first_or_today_slot();
         self.reset_section_filters();
         Ok(())
     }
@@ -2004,19 +2015,27 @@ impl App {
         });
     }
 
-    /// Suspend the TUI, open an external editor for the given InputPanel buffer,
-    /// and resume the TUI with the edited content.
+    /// Suspend the TUI, open an external editor for the given buffer, and
+    /// resume the TUI with the edited content. False if nothing was read back.
     fn run_external_editor(
         &mut self,
         terminal: &mut TuiTerminal,
         target: ExternalEditorTarget,
-    ) -> TuiResult<()> {
-        let Some(panel) = &mut self.input_panel else {
-            return Ok(());
-        };
+    ) -> TuiResult<bool> {
+        let panel = self.input_panel.as_mut();
+        let pane_edit = self.item_pane.as_mut().and_then(|pane| pane.edit.as_mut());
         let (buffer, suffix, field) = match target {
-            ExternalEditorTarget::Text => (&mut panel.text, ".txt", "text"),
-            ExternalEditorTarget::Note => (&mut panel.note, ".md", "note"),
+            ExternalEditorTarget::Text => (panel.map(|p| &mut p.text), ".txt", "text"),
+            ExternalEditorTarget::Pane => {
+                let field = match &pane_edit {
+                    Some(edit) if edit.field == modes::item_pane::PaneField::Title => "title",
+                    _ => "note",
+                };
+                (pane_edit.map(|e| &mut e.buffer), ".md", field)
+            }
+        };
+        let Some(buffer) = buffer else {
+            return Ok(false);
         };
 
         let editor = std::env::var("VISUAL")
@@ -2026,7 +2045,7 @@ impl App {
             Ok(parts) => parts,
             Err(err) => {
                 self.status = err;
-                return Ok(());
+                return Ok(false);
             }
         };
 
@@ -2043,6 +2062,7 @@ impl App {
         let tmp_path = tmp.path().to_path_buf();
 
         // Suspend the TUI.
+        let _ = execute!(terminal.backend_mut(), DisableBracketedPaste);
         disable_raw_mode()?;
         execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
         terminal.show_cursor()?;
@@ -2056,11 +2076,13 @@ impl App {
         // Resume the TUI regardless of editor outcome.
         enable_raw_mode()?;
         execute!(terminal.backend_mut(), EnterAlternateScreen)?;
+        let _ = execute!(terminal.backend_mut(), EnableBracketedPaste);
         TerminalSession::try_apply_preferred_cursor_style(terminal.backend_mut());
         terminal.clear()?;
 
+        let edited = matches!(&status, Ok(exit_status) if exit_status.success());
         self.status = match status {
-            Ok(exit_status) if exit_status.success() => {
+            Ok(_) if edited => {
                 let new_content = std::fs::read_to_string(&tmp_path)
                     .map_err(|e| format!("Failed to read back temp file: {e}"))?;
                 // Strip a single trailing newline that editors typically add.
@@ -2071,6 +2093,6 @@ impl App {
             Ok(_) => format!("Editor ({editor}) exited with error; content unchanged"),
             Err(e) => format!("Failed to launch editor '{editor}': {e}"),
         };
-        Ok(())
+        Ok(edited)
     }
 }

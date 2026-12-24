@@ -76,7 +76,11 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
         }
 
         if slots.is_empty() {
-            let title = "No visible sections".to_string();
+            let title = if view.name.eq_ignore_ascii_case(DEFAULT_VIEW_NAME) {
+                DEFAULT_VIEW_NAME.to_string()
+            } else {
+                "No visible sections".to_string()
+            };
             slots.push(slot(title, Vec::new(), SlotContext::Unmatched));
         }
     }

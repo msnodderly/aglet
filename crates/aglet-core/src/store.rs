@@ -3,6 +3,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
+use jiff::civil::DateTime;
 use jiff::Timestamp;
 use rusqlite::types::{Type, Value};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Params, Row, RowIndex};
@@ -24,6 +25,8 @@ use crate::model::{
 use crate::workflow::{WorkflowConfig, READY_QUEUE_VIEW_NAME, WORKFLOW_CONFIG_KEY};
 
 const SCHEMA_VERSION: i32 = 21;
+/// App setting that marks a file whose done times are all in local time.
+const DONE_DATES_LOCAL_KEY: &str = "done_dates_local";
 pub const DEFAULT_VIEW_NAME: &str = "All Items";
 /// How long a write waits for another connection's write to finish.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -1778,7 +1781,54 @@ impl Store {
         }
 
         self.ensure_reserved_categories()?;
-        self.ensure_default_view()
+        self.ensure_default_view()?;
+        self.make_done_dates_local(jiff::tz::TimeZone::system())
+    }
+
+    /// Converts, once per file, the done times that builds up to v0.2.1 wrote
+    /// in UTC. The Done assignment records the same moment as a timestamp, so
+    /// a done time that matches it in UTC is one of theirs. Others, already
+    /// local or without that record, stay as they are, and so does the
+    /// deletion log.
+    fn make_done_dates_local(&self, zone: jiff::tz::TimeZone) -> Result<()> {
+        if self.get_app_setting(DONE_DATES_LOCAL_KEY)?.is_some() {
+            return Ok(());
+        }
+        self.with_immediate_transaction(|store| -> Result<()> {
+            if store.get_app_setting(DONE_DATES_LOCAL_KEY)?.is_some() {
+                return Ok(());
+            }
+            let rows: Vec<(String, Option<DateTime>, Option<Timestamp>)> = store
+                .conn
+                .prepare(
+                    "SELECT i.id, i.done_date, a.assigned_at
+                     FROM items i
+                     JOIN assignments a ON a.item_id = i.id
+                     JOIN categories c ON c.id = a.category_id
+                     WHERE i.is_done = 1 AND c.name = 'Done' COLLATE NOCASE",
+                )?
+                .query_map([], |row| {
+                    Ok((row.get(0)?, opt_text(row, 1)?, opt_text(row, 2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            for (item_id, done_date, assigned_at) in rows {
+                let (Some(done_date), Some(assigned_at)) = (done_date, assigned_at) else {
+                    continue;
+                };
+                let Ok(as_utc) = done_date.to_zoned(jiff::tz::TimeZone::UTC) else {
+                    continue;
+                };
+                let apart = as_utc.timestamp().duration_since(assigned_at);
+                if apart.abs() < jiff::SignedDuration::from_mins(1) {
+                    let local = as_utc.with_time_zone(zone.clone()).datetime();
+                    store.conn.execute(
+                        "UPDATE items SET done_date = ?1 WHERE id = ?2",
+                        params![text(local), item_id],
+                    )?;
+                }
+            }
+            store.set_app_setting(DONE_DATES_LOCAL_KEY, "1")
+        })
     }
 
     fn user_version(&self) -> Result<i32> {

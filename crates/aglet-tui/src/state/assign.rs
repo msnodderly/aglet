@@ -39,7 +39,6 @@ pub(crate) struct AssignmentPreview {
 
 #[derive(Clone)]
 pub(crate) struct InspectAssignmentRow {
-    pub(crate) category_id: CategoryId,
     pub(crate) category_name: String,
     pub(crate) source_label: String,
     pub(crate) origin_label: String,

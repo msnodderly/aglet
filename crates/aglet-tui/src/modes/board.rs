@@ -1,4 +1,6 @@
+use crate::modes::confirm_delete::batch_status;
 use crate::modes::confirm_delete::{plural, DeleteTarget};
+use crate::modes::item_pane::PaneField;
 use crate::*;
 
 /// The `f` cycle of numeric formats: (decimal places, thousands separator,
@@ -70,46 +72,6 @@ pub(super) fn inline_create_confirm_key_action(code: KeyCode) -> InlineCreateCon
 }
 
 impl App {
-    pub(crate) fn toggle_preview(&mut self) {
-        self.show_preview = !self.show_preview;
-        self.normal_focus = NormalFocus::Board;
-        if self.show_preview {
-            self.preview_mode = PreviewMode::Summary;
-            self.preview_summary_scroll = 0;
-            self.status = "Preview opened (Summary). f to focus pane, i for info".to_string();
-        } else {
-            self.status = "Preview closed".to_string();
-        }
-    }
-
-    pub(crate) fn toggle_preview_mode(&mut self) {
-        if !self.show_preview {
-            self.status = "Preview is closed (press p to open)".to_string();
-            return;
-        }
-        let (mode, status) = match self.preview_mode {
-            PreviewMode::Summary => (PreviewMode::Provenance, "Preview mode: Info"),
-            PreviewMode::Provenance => (PreviewMode::Summary, "Preview mode: Summary"),
-        };
-        self.preview_mode = mode;
-        self.status = status.to_string();
-    }
-
-    pub(crate) fn scroll_preview(&mut self, delta: i32) {
-        if !self.show_preview {
-            return;
-        }
-        let scroll = match self.preview_mode {
-            PreviewMode::Summary => &mut self.preview_summary_scroll,
-            PreviewMode::Provenance => &mut self.preview_provenance_scroll,
-        };
-        *scroll = if delta > 0 {
-            scroll.saturating_add(1)
-        } else {
-            scroll.saturating_sub(1)
-        };
-    }
-
     pub(crate) fn handle_normal_key(
         &mut self,
         key: KeyEvent,
@@ -129,7 +91,6 @@ impl App {
             }
             return Ok(false);
         }
-        let preview_focused = self.show_preview && self.normal_focus == NormalFocus::Preview;
         match code {
             KeyCode::Char('q') => return Ok(true),
             KeyCode::Char(' ') => {
@@ -154,8 +115,6 @@ impl App {
             KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.move_selected_item_between_slots(-1, aglet)?;
             }
-            KeyCode::Down | KeyCode::Char('j') if preview_focused => self.scroll_preview(1),
-            KeyCode::Up | KeyCode::Char('k') if preview_focused => self.scroll_preview(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_item_cursor(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_item_cursor(-1),
             KeyCode::Right | KeyCode::Char('l') => {
@@ -182,7 +141,7 @@ impl App {
                 }
             }
             KeyCode::Char('-') => self.open_remove_current_board_column_confirm(),
-            KeyCode::Char('n') => self.open_input_panel_add_item(),
+            KeyCode::Char('n') => self.begin_new_item(),
             KeyCode::Char('?') => self.mode = Mode::HelpPanel { scroll: 0 },
             KeyCode::Char('m') => self.toggle_current_view_section_flow(aglet)?,
             KeyCode::Char('z') => self.cycle_current_board_display_mode(aglet)?,
@@ -195,15 +154,17 @@ impl App {
             KeyCode::Char('F') => self.cycle_column_summary_fn(aglet)?,
             KeyCode::Char('b') => self.open_link_wizard(LinkWizardAction::BlockedBy),
             KeyCode::Char('B') => self.open_link_wizard(LinkWizardAction::Blocks),
-            KeyCode::Char('e') => self.open_input_panel_edit_item(),
+            KeyCode::Char('e') => self.begin_pane_edit(PaneField::Title),
+            KeyCode::Char('w') => self.begin_pane_edit(PaneField::When),
+            KeyCode::Char('o') => self.begin_pane_edit(PaneField::Note),
             KeyCode::Char('C') => self.open_suggestion_review(aglet)?,
             KeyCode::Enter => {
                 if self.column_index != self.current_slot_item_column_index() {
                     self.open_category_column_editor();
                 } else if self.selected_item_id().is_none() {
-                    self.open_input_panel_add_item();
+                    self.begin_new_item();
                 } else {
-                    self.open_input_panel_edit_item();
+                    self.open_item_full_screen();
                 }
             }
             KeyCode::Char('/') => {
@@ -256,7 +217,8 @@ impl App {
                 self.mode = Mode::CategoryManager;
                 self.open_category_manager_session();
                 self.status =
-                    "Category manager: Enter focuses details pane, e/i/a quick toggles, n/N create, r rename, x delete, J/K move, H/L or <</>> level".to_string();
+                    "Categories. Enter: details of the selected one, e/i/a: quick toggles"
+                        .to_string();
             }
             KeyCode::Char(',') => self.cycle_view(-1, aglet)?,
             KeyCode::Char('.') => self.cycle_view(1, aglet)?,
@@ -268,7 +230,13 @@ impl App {
                 self.status =
                     "g-prefix: ga=All Items, g/=Global search, gs=Global Settings".to_string();
             }
+            // The pane edits one item; a selection still gets the picker.
+            KeyCode::Char('a') if !self.has_selected_items() => {
+                self.begin_pane_edit(PaneField::Categories);
+            }
             KeyCode::Char('a') => self.open_item_assign_picker(aglet),
+            KeyCode::PageDown => self.scroll_pane(true),
+            KeyCode::PageUp => self.scroll_pane(false),
             KeyCode::Char('u') => {
                 let persisted = self
                     .current_view()
@@ -282,13 +250,15 @@ impl App {
                     if next_hide_dependent { "ON" } else { "OFF" }
                 );
             }
-            KeyCode::Char('p') => self.toggle_preview(),
-            KeyCode::Char('i') | KeyCode::Char('o') => self.toggle_preview_mode(),
+            KeyCode::Char('p') => self.toggle_side_pane(aglet.store())?,
+            KeyCode::Char('i') => self.toggle_pane_info(aglet.store())?,
             KeyCode::Char('r') => {
                 if let (Some(item_id), Some(view)) =
                     (self.selected_item_id(), self.current_view().cloned())
                 {
-                    aglet.remove_item_from_view(item_id, &view)?;
+                    self.edit_item_undoably(aglet, item_id, &[], || {
+                        Ok(aglet.remove_item_from_view(item_id, &view)?)
+                    })?;
                     self.refresh(aglet.store())?;
                     self.status = "Removed item from current view".to_string();
                 }
@@ -334,7 +304,7 @@ impl App {
     }
 
     /// `a`: opens the category assign picker for the selected item(s).
-    fn open_item_assign_picker(&mut self, aglet: &Aglet<'_>) {
+    pub(crate) fn open_item_assign_picker(&mut self, aglet: &Aglet<'_>) {
         if self.selected_item_id().is_none() {
             self.status = "No selected item to edit categories".to_string();
             return;
@@ -356,11 +326,11 @@ impl App {
         let selected_count = self.selected_count();
         self.status = if self.has_selected_items() {
             format!(
-                "Batch categories for {selected_count} selected item{}: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel",
+                "Batch categories for {selected_count} selected item{}: j/k select, Space apply, type a name, Enter apply+close, Esc cancel",
                 plural(selected_count)
             )
         } else {
-            "Item categories: j/k select, Space apply, n or / type category, Enter apply+close, Esc cancel"
+            "Item categories: j/k select, Space apply, type a name, Enter apply+close, Esc cancel"
                 .to_string()
         };
     }
@@ -398,6 +368,7 @@ impl App {
         match origin {
             DoneToggleOrigin::NormalMode => Mode::Normal,
             DoneToggleOrigin::ItemAssignPicker => Mode::ItemAssignPicker,
+            DoneToggleOrigin::ItemPane => Mode::ItemPane,
         }
     }
 
@@ -454,7 +425,7 @@ impl App {
                     .when_date
                     .map(|dt| dt.date().to_string())
                     .unwrap_or_else(|| "no date".to_string());
-                self.status = format!("{}; successor for {}", self.status, when_str);
+                self.status = format!("{}. Next one: {}", self.status, when_str);
             }
         }
 
@@ -475,10 +446,11 @@ impl App {
         item_id: ItemId,
         origin: DoneToggleOrigin,
     ) -> TuiResult<()> {
-        let was_done = self.selected_item().is_some_and(|item| item.is_done);
-        if !was_done && !self.selected_item_has_actionable_assignment() {
+        let item = self.item_by_id(item_id);
+        let was_done = item.is_some_and(|item| item.is_done);
+        if !was_done && !item.is_some_and(|item| can_be_marked_done(item, &self.categories)) {
             self.status =
-                "Done unavailable: item has no actionable category assignments".to_string();
+                "Not done: none of its categories is marked Actionable. a adds one".to_string();
             return Ok(());
         }
 
@@ -500,12 +472,6 @@ impl App {
         }
 
         self.apply_done_toggle_action(aglet, item_id, was_done, origin, &[])
-    }
-
-    fn item_has_actionable_assignment(&self, item: &Item) -> bool {
-        item.assignments
-            .keys()
-            .any(|id| self.category_by_id(*id).is_some_and(|c| c.is_actionable))
     }
 
     /// A batch marks done unless every item is already done.
@@ -531,7 +497,7 @@ impl App {
             let blocked_counts: Vec<usize> = action_item_ids
                 .iter()
                 .filter_map(|item_id| self.item_by_id(*item_id))
-                .filter(|item| !item.is_done && self.item_has_actionable_assignment(item))
+                .filter(|item| !item.is_done && can_be_marked_done(item, &self.categories))
                 .map(|item| self.blocked_item_ids(item.id).len())
                 .filter(|count| *count > 0)
                 .collect();
@@ -584,9 +550,9 @@ impl App {
                     skipped += 1;
                     continue;
                 }
-                Some(item) if mark_done && !self.item_has_actionable_assignment(item) => {
+                Some(item) if mark_done && !can_be_marked_done(item, &self.categories) => {
                     Some(format!(
-                        "item '{}' has no actionable category assignments",
+                        "'{}' has no category marked Actionable",
                         truncate_board_cell(&item.text, 24)
                     ))
                 }
@@ -624,20 +590,18 @@ impl App {
             self.clear_selected_items();
         }
 
-        let mut summary = format!(
-            "{} {} selected items {} (changed={changed}, skipped={skipped}, failed={failed}",
-            if mark_done { "Marked" } else { "Unmarked" },
-            item_ids.len(),
-            if mark_done { "done" } else { "not-done" },
+        let mut what = format!(
+            "Marked {changed} item{} {}",
+            plural(changed),
+            if mark_done { "done" } else { "not done" },
         );
-        if remove_blocking_links {
-            summary.push_str(&format!(", removed_links={removed_links}"));
+        if removed_links > 0 {
+            what.push_str(&format!(
+                ". Removed {removed_links} link{}",
+                plural(removed_links)
+            ));
         }
-        summary.push(')');
-        if let Some(err) = first_error {
-            summary.push_str(&format!(" first_error={err}"));
-        }
-        self.status = summary;
+        self.status = batch_status(what, skipped, failed, first_error);
         self.mode = if clear_selection {
             Mode::Normal
         } else {
@@ -854,6 +818,9 @@ impl App {
             aglet_core::query::compute_datebook_window(config, jiff::Zoned::now().date());
 
         self.save_and_reselect(aglet, Some(&view), None)?;
+        if delta == 0 {
+            self.select_first_or_today_slot();
+        }
         self.status = match offset {
             // Bucket offsets have no simple relative phrase; report the
             // visible range instead.
@@ -918,53 +885,11 @@ impl App {
             }
             KeyCode::Char('z') if ctrl_only => self.apply_undo(aglet)?,
             KeyCode::Char('Z') if ctrl_only => self.apply_redo(aglet)?,
+            KeyCode::Char('g') if ctrl_only => self.edit_pane_externally(),
+            // A stray text-editing chord (Ctrl-D, Ctrl-X) is not the plain key.
+            KeyCode::Char(_) if ctrl_only => {}
             _ => return self.handle_normal_key(key, aglet),
         }
-        Ok(false)
-    }
-
-    pub(crate) fn handle_inspect_unassign_key(
-        &mut self,
-        key: KeyEvent,
-        aglet: &Aglet<'_>,
-    ) -> TuiResult<bool> {
-        let code = key.code;
-        let rows = self
-            .selected_item()
-            .map(|item| self.inspect_assignment_rows_for_item(item))
-            .unwrap_or_default();
-
-        match code {
-            KeyCode::Esc => {
-                self.mode = Mode::Normal;
-                self.status = "Unassign canceled".to_string();
-            }
-            KeyCode::Down | KeyCode::Char('j') if !rows.is_empty() => {
-                self.inspect_assignment_index =
-                    next_index(self.inspect_assignment_index, rows.len(), 1);
-            }
-            KeyCode::Up | KeyCode::Char('k') if !rows.is_empty() => {
-                self.inspect_assignment_index =
-                    next_index(self.inspect_assignment_index, rows.len(), -1);
-            }
-            KeyCode::Enter => {
-                let row = rows.get(self.inspect_assignment_index);
-                let status = match (self.selected_item_id(), row) {
-                    (None, _) => "Unassign failed: no selected item".to_string(),
-                    (Some(_), None) => "Unassign failed: no assignment selected".to_string(),
-                    (Some(item_id), Some(row)) => {
-                        aglet.unassign_item_manual(item_id, row.category_id)?;
-                        self.refresh(aglet.store())?;
-                        self.set_item_selection_by_id(item_id);
-                        format!("Unassigned {}", row.category_name)
-                    }
-                };
-                self.mode = Mode::Normal;
-                self.status = status;
-            }
-            _ => {}
-        }
-
         Ok(false)
     }
 
@@ -1000,7 +925,7 @@ impl App {
                     self.slot_index = slot_idx;
                     self.item_index = item_idx;
                     self.mode = Mode::Normal;
-                    self.status = "Selected first match \u{2014} e:edit  Esc:back".to_string();
+                    self.status = "Selected first match \u{2014} Enter:open  Esc:back".to_string();
                 } else {
                     self.status = format!("No items match '{}'", query);
                 }
@@ -1467,230 +1392,6 @@ mod tests {
     }
 
     #[test]
-    fn input_panel_category_filter_narrows_rows_and_toggles_match() {
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-
-        let alpha = Category::new("Alpha".to_string());
-        let beta = Category::new("Beta".to_string());
-        let gamma = Category::new("Gamma".to_string());
-
-        let mut app = App {
-            categories: vec![alpha.clone(), beta.clone(), gamma.clone()],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_add_item(
-            "Main",
-            &HashSet::new(),
-            &[],
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-
-        app.handle_input_panel_key(KeyCode::Char('/').into(), &aglet)
-            .expect("open filter");
-        app.handle_input_panel_key(KeyCode::Char('b').into(), &aglet)
-            .expect("type filter");
-        assert_eq!(
-            app.input_panel_visible_category_row_indices().len(),
-            1,
-            "filter should narrow rows to a single match"
-        );
-        assert_eq!(
-            app.input_panel_selected_category_row()
-                .map(|selection| selection.row.name),
-            Some("Beta".to_string())
-        );
-
-        app.handle_input_panel_key(KeyCode::Enter.into(), &aglet)
-            .expect("finish filter editing");
-        app.handle_input_panel_key(KeyCode::Char(' ').into(), &aglet)
-            .expect("toggle selected category");
-
-        let panel = app.input_panel.as_ref().expect("panel");
-        assert!(panel.categories.contains(&beta.id));
-        assert!(!panel.categories.contains(&alpha.id));
-        assert!(!panel.categories.contains(&gamma.id));
-    }
-
-    #[test]
-    fn input_panel_filter_esc_exits_filter_editing_in_one_step() {
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-
-        let alpha = Category::new("Alpha".to_string());
-        let beta = Category::new("Beta".to_string());
-        let mut app = App {
-            categories: vec![alpha, beta],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_add_item(
-            "Main",
-            &HashSet::new(),
-            &[],
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-
-        app.handle_input_panel_key(KeyCode::Char('/').into(), &aglet)
-            .expect("open filter");
-        app.handle_input_panel_key(KeyCode::Char('b').into(), &aglet)
-            .expect("type filter");
-
-        app.handle_input_panel_key(KeyCode::Esc.into(), &aglet)
-            .expect("exit filter editing");
-        let panel = app.input_panel.as_ref().expect("panel");
-        assert!(!panel.category_filter_editing);
-        assert_eq!(panel.category_filter.text(), "b");
-        assert_eq!(app.mode, Mode::InputPanel);
-
-        app.handle_input_panel_key(KeyCode::Esc.into(), &aglet)
-            .expect("cancel panel");
-        assert_eq!(app.mode, Mode::Normal);
-    }
-
-    #[test]
-    fn input_panel_selection_skips_hidden_reserved_rows() {
-        let when = Category::new("When".to_string());
-        let entry = Category::new("Entry".to_string());
-        let done = Category::new("Done".to_string());
-
-        let issue_type = Category::new("Issue type".to_string());
-        let mut bug = Category::new("Bug".to_string());
-        bug.parent = Some(issue_type.id);
-
-        let status = Category::new("Status".to_string());
-
-        let mut app = App {
-            categories: vec![
-                when,
-                entry,
-                done,
-                issue_type.clone(),
-                bug.clone(),
-                status.clone(),
-            ],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-        app.input_panel = Some(input_panel::InputPanel::new_edit_item(
-            ItemId::new_v4(),
-            "Test".to_string(),
-            String::new(),
-            String::new(),
-            HashSet::from([bug.id]),
-            HashMap::new(),
-            HashMap::new(),
-        ));
-        app.mode = Mode::InputPanel;
-        if let Some(panel) = &mut app.input_panel {
-            panel.focus = input_panel::InputPanelFocus::Categories;
-            panel.category_cursor = 1;
-        }
-
-        let selection = app
-            .input_panel_selected_category_row()
-            .expect("visible category selection");
-        assert_eq!(selection.row.name, "Bug");
-        assert_eq!(selection.row.id, bug.id);
-        assert_ne!(selection.row.id, status.id);
-    }
-
-    #[test]
-    fn detached_input_panel_helpers_still_hide_reserved_rows() {
-        let when = Category::new("When".to_string());
-        let entry = Category::new("Entry".to_string());
-        let done = Category::new("Done".to_string());
-        let todo = Category::new("TODO".to_string());
-        let motorcycles = Category::new("Motorcycles".to_string());
-
-        let mut app = App {
-            categories: vec![when, entry, done, todo.clone(), motorcycles.clone()],
-            ..App::default()
-        };
-        app.category_rows = build_category_rows(&app.categories);
-
-        let mut panel = input_panel::InputPanel::new_add_item("Test", &HashSet::new(), &[]);
-        panel.focus = input_panel::InputPanelFocus::Categories;
-        panel.category_cursor = 1;
-
-        let visible_names: Vec<String> = app
-            .input_panel_visible_category_row_indices_for(&panel)
-            .into_iter()
-            .filter_map(|row_index| app.category_rows.get(row_index))
-            .map(|row| row.name.clone())
-            .collect();
-
-        assert_eq!(
-            visible_names,
-            vec!["TODO".to_string(), "Motorcycles".to_string()]
-        );
-
-        let selection = app
-            .input_panel_selected_category_row_for(&panel)
-            .expect("selection should resolve against non-reserved rows");
-        assert_eq!(selection.row.id, motorcycles.id);
-    }
-
-    #[test]
-    fn ctrl_g_sets_pending_external_edit_for_text() {
-        let mut app = App {
-            input_panel: Some(input_panel::InputPanel::new_add_item(
-                "Main",
-                &HashSet::new(),
-                &[],
-            )),
-            mode: Mode::InputPanel,
-            ..App::default()
-        };
-
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-        app.handle_input_panel_key(
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
-            &aglet,
-        )
-        .expect("ctrl+g");
-        assert_eq!(
-            app.transient.pending_external_edit,
-            Some(ExternalEditorTarget::Text)
-        );
-    }
-
-    #[test]
-    fn ctrl_g_sets_pending_external_edit_for_note() {
-        let mut panel = input_panel::InputPanel::new_add_item("Main", &HashSet::new(), &[]);
-        panel.focus = input_panel::InputPanelFocus::Note;
-        let mut app = App {
-            input_panel: Some(panel),
-            mode: Mode::InputPanel,
-            ..App::default()
-        };
-
-        let store = Store::open_memory().expect("open store");
-        let classifier = SubstringClassifier;
-        let aglet = Aglet::new(&store, &classifier);
-        app.handle_input_panel_key(
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
-            &aglet,
-        )
-        .expect("ctrl+g");
-        assert_eq!(
-            app.transient.pending_external_edit,
-            Some(ExternalEditorTarget::Note)
-        );
-    }
-
-    #[test]
     fn ctrl_g_allowed_from_text_focus_in_name_input() {
         let mut app = App {
             input_panel: Some(input_panel::InputPanel::new_name_input("test", "label")),
@@ -1754,13 +1455,9 @@ mod tests {
             Some(SlotContext::Section { .. })
         ));
 
-        app.open_input_panel_add_item();
-        if let Some(panel) = &mut app.input_panel {
-            panel.text.set("Ready task".to_string());
-            panel.focus = input_panel::InputPanelFocus::Categories;
-        }
-        // Capital S saves from Categories focus
-        app.handle_input_panel_key(KeyCode::Char('S').into(), &aglet)
+        app.begin_new_item();
+        app.handle_paste("Ready task", &aglet).expect("type title");
+        app.handle_key(KeyCode::Enter.into(), &aglet)
             .expect("save add item");
 
         let created = store

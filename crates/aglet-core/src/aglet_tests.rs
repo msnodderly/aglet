@@ -3363,10 +3363,12 @@ fn mark_item_done_sets_done_fields_and_assigns_done_category() {
         .assign_item_manual(item.id, work.id, Some("manual:test".to_string()))
         .unwrap();
 
+    let before = jiff::Zoned::now().datetime();
     let _result = aglet.mark_item_done(item.id).unwrap();
     let loaded = store.get_item(item.id).unwrap();
     assert!(loaded.is_done);
-    assert!(loaded.done_date.is_some());
+    let off_by = before.until(loaded.done_date.unwrap()).unwrap();
+    assert_eq!(off_by.get_hours(), 0, "done_date is local time");
 
     let done_category_id = store
         .get_hierarchy()
@@ -3505,6 +3507,52 @@ fn mark_item_done_rejects_non_actionable_only_items() {
 
     let err = aglet.mark_item_done(item.id).unwrap_err();
     assert!(matches!(err, AgletError::InvalidOperation { .. }));
+}
+
+#[test]
+fn an_item_without_its_own_categories_can_be_done() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let item = Item::new("Call Sam 2026-12-28".to_string());
+    aglet.create_item(&item).unwrap();
+    // It has When, a reserved category that is not actionable.
+    assert!(!store.get_item(item.id).unwrap().assignments.is_empty());
+
+    aglet.mark_item_done(item.id).unwrap();
+    assert!(store.get_item(item.id).unwrap().is_done);
+}
+
+#[test]
+fn a_repeat_in_the_title_is_set_and_carried_to_the_next_item() {
+    let store = Store::open_memory().unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::new(&store, &classifier);
+    let wednesday = jiff::civil::date(2026, 12, 23);
+    let mut item = Item::new("Take out the trash every monday".to_string());
+    aglet
+        .create_item_with(&item, SaveOptions::on(wednesday))
+        .unwrap();
+    let stored = store.get_item(item.id).unwrap();
+    let rule = stored.recurrence_rule.clone().expect("a repeat");
+    assert_eq!(rule.display(), "every Monday");
+    let monday = jiff::civil::date(2026, 12, 28);
+    assert_eq!(stored.when_date.unwrap().date(), monday);
+
+    let next_id = aglet.mark_item_done(item.id).unwrap().successor_item_id;
+    let next = store.get_item(next_id.unwrap()).unwrap();
+    let next_monday = jiff::civil::date(2027, 1, 4);
+    assert_eq!(next.when_date.unwrap().date(), next_monday);
+    assert_eq!(next.recurrence_rule, Some(rule));
+
+    // Saving again without a new title keeps a repeat removed by hand.
+    aglet.set_item_recurrence_rule(item.id, None).unwrap();
+    item = store.get_item(item.id).unwrap();
+    item.note = Some("Both bins".to_string());
+    aglet
+        .update_item_with(&item, SaveOptions::on(wednesday))
+        .unwrap();
+    assert_eq!(store.get_item(item.id).unwrap().recurrence_rule, None);
 }
 
 #[test]

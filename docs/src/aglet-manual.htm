@@ -134,11 +134,10 @@
   <dt>Add an item</dt>
   <dd>
     <ol>
-      <li>Press <code>n</code> to open the new-item editor.</li>
-      <li>Type an item, such as: <code>Review Work budget Friday</code></li>
-      <li>Press <code>Tab</code> to move to the note field; add longer context.</li>
-      <li>Press <code>Ctrl-S</code> to save. (Enter also saves from the title
-          field; Esc cancels.)</li>
+      <li>Press <code>n</code> and type an item, such as:
+          <code>Review Work budget Friday</code></li>
+      <li>Press <code>Enter</code> to add it. <code>Tab</code> adds it too and
+          goes on to its date, categories, and note.</li>
     </ol>
   </dd>
   <dt>From the CLI</dt>
@@ -350,8 +349,7 @@ Letters
     </ul>
   </dd>
   <dt>How to add</dt>
-  <dd>In the item editor, press <code>Tab</code> to reach the note field and
-      type. To edit a long note in your external editor, press <code>Ctrl-G</code>
+  <dd>Select the item, press <code>o</code>, and type. To edit a long note in your external editor, press <code>Ctrl-G</code>
       to open <code>$EDITOR</code>. From the CLI, use <code>--note</code>,
       <code>--append-note</code>, or <code>--note-stdin</code> on add and edit.</dd>
   <dt>Note</dt>
@@ -463,7 +461,7 @@ Letters
   <dd>
     <pre><code>aglet category set-value &lt;item&gt; Cost 450.00</code></pre>
     In the TUI, put the highlight on the numeric column cell and press
-    <code>Enter</code>, or edit it inline in the item editor's category list.
+    <code>Enter</code>, or press <code>a</code> on the item and type <code>cost 450</code>.
     Setting a value for the first time is the usual way to assign a numeric
     category to an item.
   </dd>

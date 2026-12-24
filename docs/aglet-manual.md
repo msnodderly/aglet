@@ -129,11 +129,10 @@ the reserved categories and the All Items view for you. Press
 `?` at any time for the in-app help panel.
 
 Add an item  
-1.  Press `n` to open the new-item editor.
-2.  Type an item, such as: `Review Work budget Friday`
-3.  Press `Tab` to move to the note field; add longer context.
-4.  Press `Ctrl-S` to save. (Enter also saves from the title
-    field; Esc cancels.)
+1.  Press `n` and type an item, such as:
+    `Review Work budget Friday`
+2.  Press `Enter` to add it. `Tab` adds it too and
+    goes on to its date, categories, and note.
 
 From the CLI  
     aglet --db work.ag add "Buy groceries" --note "Milk, eggs"
@@ -339,8 +338,7 @@ Examples
 - Reference text for a knowledgebase entry.
 
 How to add  
-In the item editor, press `Tab` to reach the note field and
-type. To edit a long note in your external editor, press `Ctrl-G`
+Select the item, press `o`, and type. To edit a long note in your external editor, press `Ctrl-G`
 to open `$EDITOR`. From the CLI, use `--note`,
 `--append-note`, or `--note-stdin` on add and edit.
 
@@ -450,7 +448,7 @@ Set a value
     aglet category set-value <item> Cost 450.00
 
 In the TUI, put the highlight on the numeric column cell and press
-`Enter`, or edit it inline in the item editor's category list.
+`Enter`, or press `a` on the item and type `cost 450`.
 Setting a value for the first time is the usual way to assign a numeric
 category to an item.
 

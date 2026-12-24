@@ -1,6 +1,6 @@
 ---
 title: View Workflow Implementation
-updated: 2026-03-21
+updated: 2026-12-23
 ---
 
 # TUI View Workflow Implementation Spec
@@ -98,8 +98,8 @@ Out of scope (for this slice):
 
 ### 5.3 Done Toggle Rule
 
-- Marking done is only allowed if the item has at least one assigned actionable category.
-- If none are actionable:
+- Marking done is not allowed if all of the item's categories are non-actionable.
+- In that case:
   - do not mutate item
   - show status/toast indicating done is unavailable
 

@@ -56,6 +56,22 @@ pub(crate) fn indexed_category_action_row(
     format!("{}. {description}", index + 1)
 }
 
+/// `category not found: Hgih. Did you mean "High"?`: the closest of `names` to
+/// `wanted`, if one is close.
+fn not_found_message<'a>(kind: &str, wanted: &str, names: impl Iterator<Item = &'a str>) -> String {
+    /// clap uses the same measure and limit for mistyped commands.
+    const CLOSE: f64 = 0.7;
+    let score = |name: &str| strsim::jaro(&name.to_lowercase(), &wanted.to_lowercase());
+    let closest = names
+        .map(|name| (score(name), name))
+        .filter(|(score, _)| *score > CLOSE)
+        .max_by(|(a, _), (b, _)| a.total_cmp(b));
+    match closest {
+        Some((_, name)) => format!("{kind} not found: {wanted}. Did you mean \"{name}\"?"),
+        None => format!("{kind} not found: {wanted}"),
+    }
+}
+
 pub(crate) fn category_by_name<'a>(
     categories: &'a [Category],
     name: &str,
@@ -63,7 +79,10 @@ pub(crate) fn category_by_name<'a>(
     categories
         .iter()
         .find(|category| category.name.eq_ignore_ascii_case(name))
-        .ok_or_else(|| format!("category not found: {name}").into())
+        .ok_or_else(|| {
+            let names = categories.iter().map(|category| category.name.as_str());
+            not_found_message("category", name, names).into()
+        })
 }
 
 pub(crate) fn category_id_by_name(categories: &[Category], name: &str) -> CliResult<CategoryId> {
@@ -85,11 +104,15 @@ pub(crate) fn view_by_name(store: &Store, name: &str) -> CliResult<View> {
         let workflow = resolved_workflow_or_err(store)?;
         return Ok(build_ready_queue_view(store, workflow)?);
     }
-    store
-        .list_views()?
-        .into_iter()
+    let views = store.list_views()?;
+    views
+        .iter()
         .find(|view| view.name.eq_ignore_ascii_case(name))
-        .ok_or_else(|| format!("view not found: {name}").into())
+        .cloned()
+        .ok_or_else(|| {
+            let names = views.iter().map(|view| view.name.as_str());
+            not_found_message("view", name, names).into()
+        })
 }
 
 pub(crate) fn duplicate_category_create_error(
@@ -199,7 +222,7 @@ pub(crate) fn resolve_value_assignments(
     Ok(assignments)
 }
 
-/// Applies resolved tag and numeric assignments to a new item. Assigning
+/// Applies resolved tag and numeric assignments to an item. Assigning
 /// `Done` marks the item done instead.
 pub(crate) fn apply_assignments(
     aglet: &Aglet<'_>,

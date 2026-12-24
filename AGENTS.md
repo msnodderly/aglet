@@ -62,6 +62,10 @@ prefix, `open`/`done`, humane date, title, note marker, and direct leaf
 categories. Use `--verbose` for the old multi-line human output and
 `--format json` for scripts.
 
+`aglet ready` prints the same compact rows, with `--verbose` for the long form.
+`aglet done <ID>...` marks items done, all or none. `aglet edit` takes
+`--category NAME` and `--value CATEGORY=NUMBER` to add categories, as `add` does.
+
 `aglet list` without `--view` uses `All Items` when present, then falls back to
 the first stored view. `aglet view show "All Items"` is the clearest way to
 inspect every item.
@@ -210,6 +214,13 @@ Turning off a category's `enable_implicit_string` evicts live/non-sticky
 implicit assignments for that category, but does not retroactively remove older
 sticky derived assignments. Check sticky/provenance before assuming a bug.
 
+An item can be marked done unless all of its non-reserved categories are
+non-actionable (`aglet::can_be_marked_done`). An item with none can be done.
+
+A title sets the item's date and repeat when its text changes ("every monday").
+Bare `daily`/`weekly`/`monthly` count only in a date field, since in a title they
+usually describe the item. See `BasicDateParser::parse_title`.
+
 `Aglet::unassign_item_manual(...)` reprocesses the item after removing the
 explicit assignment row, so callers generally do not need a second manual
 reprocess.
@@ -234,6 +245,10 @@ change adds one upgrade step from the previous version, with a backup.
 Assignment provenance is `explanation_json`; there is no `source` column.
 `Assignment::source()` derives it. `AssignmentExplanation::Legacy` marks rows
 made before explanations were recorded.
+
+`items.done_date` is local time, as `when_date` is. Builds up to v0.2.1 wrote it
+in UTC; `Store::init()` converts those once per file and records that in the
+`done_dates_local` app setting.
 
 If direct SQLite imports write `items.when_date`, use the store datetime format
 `YYYY-MM-DD HH:MM:SS`. ISO strings such as `2025-10-11T00:00:00` will not load

@@ -37,7 +37,10 @@ impl App {
         if let Some(state) = &mut self.view_edit_state {
             if let Some(section) = state.draft.sections.get(section_index) {
                 state.region = ViewEditRegion::Sections;
-                state.pane_focus = ViewEditPaneFocus::Sections;
+                // Renaming from the details pane stays there.
+                if is_new || state.pane_focus != ViewEditPaneFocus::Details {
+                    state.pane_focus = ViewEditPaneFocus::Sections;
+                }
                 state.section_index = section_index;
                 state.sections_view_row_selected = false;
                 state.section_details_field_index = 0;
@@ -45,7 +48,12 @@ impl App {
                     section_index,
                     is_new,
                 });
-                state.inline_buf = text_buffer::TextBuffer::new(section.title.clone());
+                // A placeholder title is typed over, not added to.
+                state.inline_buf = if section.title == Self::DEFAULT_VIEW_EDIT_SECTION_TITLE {
+                    text_buffer::TextBuffer::empty()
+                } else {
+                    text_buffer::TextBuffer::new(section.title.clone())
+                };
                 state.discard_confirm = false;
                 self.status = "Section title: type text  Enter:confirm  Esc:cancel".to_string();
             }

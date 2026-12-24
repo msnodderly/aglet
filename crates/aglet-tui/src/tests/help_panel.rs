@@ -97,11 +97,11 @@ fn help_panel_render_contains_shortcut_cheat_sheet() {
         "help panel should include global settings shortcut: {rendered}"
     );
     assert!(
-        rendered.contains("Assign categories to current item or selection"),
+        rendered.contains("Set categories (assign picker for a selection)"),
         "help panel should include updated assign description: {rendered}"
     );
     assert!(
-        rendered.contains("Open dependency link wizard"),
+        rendered.contains("blocks another item"),
         "help panel should include current dependency link shortcuts: {rendered}"
     );
     assert!(

@@ -294,6 +294,8 @@ pub(super) const BOARD_ITEM_MIN_WIDTH: usize = 12;
 pub(super) const BOARD_CATEGORY_TARGET_WIDTH: usize = 34;
 pub(super) const BOARD_CATEGORY_MIN_WIDTH: usize = 14;
 pub(super) const BOARD_DYNAMIC_ITEM_MIN_WIDTH: usize = 12;
+/// Narrowest item column the side pane may leave the board.
+pub(super) const BESIDE_PANE_ITEM_MIN_WIDTH: usize = 28;
 pub(super) const BOARD_TRUNCATION_SUFFIX: &str = "...";
 
 #[derive(Clone, Debug)]
@@ -326,6 +328,11 @@ pub(super) fn column_heading_ineligibility_reason(category: &Category) -> Option
         return None;
     }
     category.children.is_empty().then_some("leaf tag")
+}
+
+/// Width a configured column asks for, at least 8.
+pub(super) fn configured_column_width(column: &Column) -> usize {
+    (column.width as usize).max(8)
 }
 
 /// Determine the ColumnKind for a given heading category.
@@ -367,10 +374,8 @@ pub(super) fn compute_board_layout(
 
     let cat_by_id: HashMap<CategoryId, &Category> = categories.iter().map(|c| (c.id, c)).collect();
 
-    let mut configured_widths: Vec<usize> = view_columns
-        .iter()
-        .map(|col| (col.width as usize).max(8))
-        .collect();
+    let mut configured_widths: Vec<usize> =
+        view_columns.iter().map(configured_column_width).collect();
     let configured_total: usize = configured_widths.iter().sum();
     let mut item_width = available.saturating_sub(configured_total);
 
@@ -850,18 +855,9 @@ pub(super) fn input_panel_popup_area(area: Rect, kind: crate::input_panel::Input
 
 #[derive(Default)]
 pub(super) struct InputPanelPopupRegions {
-    /// Optional context line near text input (NumericValue/AddItem).
+    /// Optional context line near text input (NumericValue/WhenDate).
     pub(super) context: Option<Rect>,
     pub(super) text: Rect,
-    /// When-date input line (AddItem/EditItem only).
-    pub(super) when: Option<Rect>,
-    /// Present for AddItem / EditItem; absent for NameInput.
-    pub(super) note: Option<Rect>,
-    /// Bordered multi-line region for the inline category list.
-    pub(super) categories: Option<Rect>,
-    pub(super) categories_inner: Option<Rect>,
-    /// First inner line inside categories block for filter input.
-    pub(super) categories_filter: Option<Rect>,
     /// Type picker field (CategoryCreate only).
     pub(super) type_picker: Option<Rect>,
     pub(super) help: Rect,
@@ -890,7 +886,6 @@ pub(super) fn input_panel_popup_regions(
         InputPanelKind::NameInput => 2,
         InputPanelKind::NumericValue | InputPanelKind::CategoryCreate => 3,
         InputPanelKind::WhenDate => 4,
-        InputPanelKind::AddItem | InputPanelKind::EditItem => 7,
     };
     if inner.height < min_height {
         return None;
@@ -933,35 +928,6 @@ pub(super) fn input_panel_popup_regions(
             InputPanelPopupRegions {
                 text,
                 type_picker: Some(type_picker),
-                help,
-                ..Default::default()
-            }
-        }
-        InputPanelKind::AddItem | InputPanelKind::EditItem => {
-            // text, when-date input, static context, note | categories, help
-            let [text, when, context, middle, help] =
-                Layout::vertical([Length(1), Length(1), Length(1), Min(3), Length(1)]).areas(inner);
-            // Split the middle row horizontally: note (left) | categories (right)
-            let [note, cat] =
-                Layout::horizontal([Constraint::Percentage(73), Constraint::Percentage(27)])
-                    .areas(middle);
-            let cat_inner = Rect {
-                x: cat.x.saturating_add(1),
-                y: cat.y.saturating_add(1),
-                width: cat.width.saturating_sub(2),
-                height: cat.height.saturating_sub(2),
-            };
-            InputPanelPopupRegions {
-                context: Some(context),
-                text,
-                when: Some(when),
-                note: Some(note),
-                categories: Some(cat),
-                categories_inner: Some(cat_inner),
-                categories_filter: (cat_inner.width > 0 && cat_inner.height > 0).then_some(Rect {
-                    height: 1,
-                    ..cat_inner
-                }),
                 help,
                 ..Default::default()
             }
@@ -1021,56 +987,6 @@ pub(super) fn category_breadcrumb(
         ))
     } else {
         Some(path.join(" \u{25B8} "))
-    }
-}
-
-/// Renders a When datetime for user-facing echoes: date-only when the time
-/// component is midnight, otherwise date + HH:MM.
-pub(super) fn format_when_echo(dt: DateTime) -> String {
-    aglet_core::dates::format_human_datetime(dt)
-}
-
-/// True when `input` already spells a canonical rendering of `dt`, so the
-/// echo needs no "(interpreted from ...)" note.
-fn when_input_is_canonical(input: &str, dt: DateTime) -> bool {
-    let input = input.trim();
-    input == format_when_echo(dt)
-        || input == dt.strftime("%Y-%m-%d %H:%M").to_string()
-        || input == dt.strftime("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-/// Echo of what a When input resolves to, e.g. `2026-06-12` or
-/// `2026-06-12 (interpreted from "2026-06-12 00:00X")`.
-pub(super) fn when_echo_with_interpretation(input: &str, dt: DateTime) -> String {
-    let canonical = format_when_echo(dt);
-    if when_input_is_canonical(input, dt) {
-        canonical
-    } else {
-        format!("{canonical} (interpreted from \"{}\")", input.trim())
-    }
-}
-
-/// Status fragment reporting what a When edit actually stored.
-pub(super) fn when_saved_status(input: &str, dt: DateTime) -> String {
-    format!("When saved as {}", when_echo_with_interpretation(input, dt))
-}
-
-pub(super) fn add_capture_status_message(
-    parsed_when: Option<DateTime>,
-    when_input: &str,
-    unknown_hashtags: &[String],
-) -> String {
-    let warning = if unknown_hashtags.is_empty() {
-        String::new()
-    } else {
-        format!(" | warning unknown_hashtags={}", unknown_hashtags.join(","))
-    };
-    match parsed_when {
-        Some(when) => format!(
-            "Item added | {}{warning}",
-            when_saved_status(when_input, when)
-        ),
-        None => format!("Item added{warning}"),
     }
 }
 
@@ -1196,26 +1112,6 @@ mod tests {
     fn wrap_text_for_board_cell_clamped_adds_ellipsis_on_last_line() {
         let lines = wrap_text_for_board_cell_clamped("alpha beta gamma delta", 10, 2);
         assert_eq!(lines, vec!["alpha beta", "gamma..."]);
-    }
-
-    #[test]
-    fn edit_item_popup_regions_keep_note_and_side_pane_split() {
-        let area = Rect::new(0, 0, 100, 30);
-        let regions = input_panel_popup_regions(area, crate::input_panel::InputPanelKind::EditItem)
-            .expect("regions");
-
-        assert!(regions.note.is_some(), "edit popup should keep note pane");
-        assert!(
-            regions.categories.is_some(),
-            "edit popup should keep side pane"
-        );
-
-        let note = regions.note.expect("note");
-        let categories = regions.categories.expect("side pane");
-        assert!(
-            categories.x >= note.x + note.width,
-            "side pane should be right of note"
-        );
     }
 
     #[test]

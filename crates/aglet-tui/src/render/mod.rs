@@ -13,7 +13,7 @@ mod footer;
 mod global_settings;
 mod input_panel_view;
 mod item_assign;
-mod item_details;
+mod item_pane;
 mod kit;
 mod link_wizard;
 mod pickers;
@@ -25,7 +25,6 @@ const CATEGORY_MANAGER_PANE_IDLE: Color = Color::Rgb(82, 92, 112);
 const CATEGORY_MANAGER_PANE_FOCUS: Color = Color::LightCyan;
 const CATEGORY_MANAGER_TEXT_ENTRY: Color = Color::LightMagenta;
 const CATEGORY_MANAGER_EDIT_FOCUS: Color = Color::Yellow;
-const ITEM_NOTE_PLACEHOLDER_TEXT: &str = "Notes, context, links, ideas, next actions...";
 const CATEGORY_NOTE_PLACEHOLDER_TEXT: &str =
     "Describe the purpose of this category.\nIncluded in AI classification context when enabled.";
 const ALSO_MATCH_PLACEHOLDER_TEXT: &str = "One term or phrase per line...";
@@ -162,11 +161,13 @@ impl App {
     }
 
     pub(crate) fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
-        let show_search_bar = !(matches!(
-            self.mode,
-            Mode::ViewEdit | Mode::CategoryManager | Mode::GlobalSettings
-        ) || self.mode == Mode::InputPanel
-            && self.name_input_context == Some(NameInputContext::CategoryCreate));
+        let show_search_bar = !(self.item_open_full_screen()
+            || matches!(
+                self.mode,
+                Mode::ViewEdit | Mode::CategoryManager | Mode::GlobalSettings
+            )
+            || self.mode == Mode::InputPanel
+                && self.name_input_context == Some(NameInputContext::CategoryCreate));
 
         // Header, optional search bar, main area, footer.
         let mut constraints = vec![Constraint::Length(1)];
@@ -184,32 +185,20 @@ impl App {
         }
 
         // Auto-scroll the board so the focused slot is visible.
-        let board_viewport_height = if self.show_preview {
-            // Preview splits main_area 60/40; board gets the top 60%.
-            main_area.height * 60 / 100
-        } else {
-            main_area.height
-        };
-        self.ensure_focused_slot_visible(board_viewport_height);
+        let board_height = self.split_main_area(main_area).board.height;
+        self.ensure_focused_slot_visible(board_height);
 
         self.render_main(frame, main_area);
 
         let footer = self.render_footer(footer_area.width);
         frame.render_widget(footer, footer_area);
         if self.mode == Mode::InputPanel {
-            if let Some(mut panel) = self.input_panel.take() {
+            if let Some(panel) = &self.input_panel {
                 let popup_area = input_panel_popup_area(frame.area(), panel.kind);
-                self.render_input_panel(frame, popup_area, &mut panel);
-                if panel.details_popup_open {
-                    self.render_input_panel_details_popup(
-                        frame,
-                        centered_rect(58, 68, frame.area()),
-                        &panel,
-                    );
-                } else if let Some((x, y)) = self.input_panel_cursor_position(popup_area, &panel) {
+                self.render_input_panel(frame, popup_area, panel);
+                if let Some((x, y)) = self.input_panel_cursor_position(popup_area, panel) {
                     frame.set_cursor_position((x, y));
                 }
-                self.input_panel = Some(panel);
             }
         }
         if let Mode::ViewPicker { index } | Mode::ViewDeleteConfirm { index } = self.mode {
@@ -258,9 +247,15 @@ impl App {
         self.render_confirm_popup(frame, frame.area());
         if let Mode::HelpPanel { scroll } = self.mode {
             // Wide terminals get a wider popup so the help content can render
-            // in two side-by-side columns.
-            let width_pct = if frame.area().width >= 160 { 72 } else { 52 };
-            modes::help_panel::render(frame, centered_rect(width_pct, 90, frame.area()), scroll);
+            // in two side-by-side columns. One column needs 68.
+            let area = frame.area();
+            let width = if area.width >= 160 {
+                area.width * 72 / 100
+            } else {
+                68
+            };
+            let popup = centered_fixed_rect(area, width, area.height * 90 / 100);
+            modes::help_panel::render(frame, popup, scroll);
         }
         if self.mode == Mode::SuggestionReview {
             self.render_suggestion_review(frame, centered_rect(80, 70, frame.area()));

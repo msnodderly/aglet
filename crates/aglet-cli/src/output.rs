@@ -3,6 +3,17 @@
 use crate::*;
 use std::fmt::Write as _;
 
+/// Prints to stdout. When the reader has gone, as in `aglet list | head`, the
+/// command ends quietly; the standard `print!` would panic.
+pub(crate) fn print_out(args: std::fmt::Arguments<'_>) {
+    if let Err(err) = io::stdout().lock().write_fmt(args) {
+        if err.kind() != io::ErrorKind::BrokenPipe {
+            eprintln!("error: cannot write output: {err}");
+        }
+        std::process::exit(i32::from(err.kind() != io::ErrorKind::BrokenPipe));
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct JsonItemRow {
     pub(crate) id: String,
@@ -342,7 +353,9 @@ pub(crate) fn print_items_for_view(
     }
 
     println!("# {}", view.name);
-    println!("hide_dependent_items: {}", view.hide_dependent_items);
+    if view.hide_dependent_items {
+        println!("Blocked items are hidden");
+    }
     if !alias_rows.is_empty() {
         println!("\nAliases:");
         for row in &alias_rows {

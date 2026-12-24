@@ -120,19 +120,16 @@ any time to open the full in-app help panel.
 
 ### Add items
 
-1. Press `n` to open the new-item editor.
-2. Type an item, such as `Review Work budget Friday`.
-3. Use `Tab` to move through the editor fields. Add a note if you want longer
-   context.
-4. Press `Ctrl-S` to save from any editor field. `Enter` also saves from the
-   title field; `Esc` cancels.
-5. Repeat for a few more items, such as `Buy groceries` or `Schedule motorcycle
-   maintenance next week`.
+1. Press `n` and type an item, such as `Review Work budget Friday`.
+2. Press `Enter` to add it. `Tab` adds it too and goes on to its date,
+   categories, and note.
+3. Repeat for a few more items, such as `Buy groceries` or `Water the plants
+   every monday`.
 
-aglet parses dates from item text when it can, and matching category names in
-the item text or note can be assigned automatically.
+aglet parses dates and repeats from item text when it can, and matching category
+names in the item text or note can be assigned automatically.
 
-![Aglet Add Item panel with description, note, and category checklist fields](docs/images/aglet-add-new-item.png)
+![Typing a new item in Aglet, with the date and repeat read from its title](docs/images/aglet-add-new-item.png)
 
 ### Add categories
 
@@ -217,18 +214,22 @@ appointments, renewals, and deadlines visible together.
 | Area | Keys | Action |
 | --- | --- | --- |
 | Items | `n` | Add a new item to the focused section |
-| Items | `e / Enter` | Edit selected item; Enter adds when empty |
-| Items | `a` | Assign categories to current item or selection |
+| Items | `Enter` | Open the item full screen; add one when empty |
+| Items | `e` | Edit the title |
+| Items | `w` | Set the date |
+| Items | `a` | Set categories (assign picker for a selection) |
+| Items | `o` | Write in the note |
 | Items | `d / D` | Toggle done on selected item(s) |
 | Items | `r / x` | Remove from view / delete selected item(s) |
-| Items | `b / B` | Open dependency link wizard (blocked-by / blocks) |
+| Items | `b / B` | Link: blocked by / blocks another item |
 | Items | `=` | Classify selected item(s) now |
-| Items | `p / i/o` | Toggle preview sidebar / cycle preview mode |
+| Items | `p / i` | Toggle the side pane / switch it to info |
+| Items | `PgUp/PgDn` | Scroll the side pane |
 | Selection | `Space` | Toggle selection on current item |
 | Selection | `a/d/x/=` | Batch assign, done, delete, or classify |
 | Selection | `b / B` | Link selected items with a dependency |
 | Selection | `Esc` | Clear selection |
-| Navigation | `↑/k ↓/j` | Move items; scroll preview when focused |
+| Navigation | `↑/k ↓/j` | Move between items |
 | Navigation | `←/h →/l` | Move between sections or columns |
 | Navigation | `Tab/S-Tab` | Next / previous section; J/K jump section |
 | Navigation | `[/] or S-↑/S-↓` | Move item to previous / next section |
@@ -247,7 +248,7 @@ appointments, renewals, and deadlines visible together.
 | Global | `g s / F10` | Open Global Settings |
 | Global | `c / F9` | Open the category manager |
 | Global | `u` | Toggle hide-dependent-items filter |
-| Global | `Ctrl-G` | Open $EDITOR for text/note (in item editor) |
+| Global | `Ctrl-G` | Edit the note or title in $EDITOR |
 | Global | `Ctrl-L` | Reload data from disk |
 | Global | `Ctrl-Z` | Undo |
 | Global | `C-S-Z` | Redo |
