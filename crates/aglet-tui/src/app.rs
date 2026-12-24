@@ -772,11 +772,15 @@ impl App {
         self.item_index = 0;
     }
 
-    /// For datebook views, returns the start date of the current slot as a
-    /// "YYYY-MM-DD" string, suitable for pre-filling the when_buffer.
+    /// The `When` that puts a new item in the current datebook section: its
+    /// start. None in other views, and in a datebook of another date, where
+    /// `When` decides nothing.
     pub(crate) fn datebook_slot_start(&self) -> Option<DateTime> {
         let view = self.current_view()?;
         let config = view.datebook_config.as_ref()?;
+        if config.date_source != DateSource::When {
+            return None;
+        }
         let slot = self.current_slot()?;
         // Only Section slots map 1:1 with datebook sections (not Unmatched)
         let section_index = match &slot.context {
@@ -785,8 +789,7 @@ impl App {
         };
         let today = jiff::Zoned::now().date();
         let sections = generate_datebook_sections(config, today);
-        let first_day = sections.get(section_index)?.range_start.date();
-        Some(first_day.at(0, 0, 0, 0))
+        Some(sections.get(section_index)?.range_start)
     }
 
     /// What sorting by the column under the cursor sorts by.
@@ -1559,11 +1562,8 @@ impl App {
         let category = self.selected_category();
         let note = category.and_then(|c| c.note.clone()).unwrap_or_default();
         let also_match = category.map(|c| c.also_match.join("\n"));
-        let focus = if category.is_some_and(|c| c.value_kind == CategoryValueKind::Numeric) {
-            CategoryManagerDetailsFocus::Integer
-        } else {
-            CategoryManagerDetailsFocus::Exclusive
-        };
+        let kind = category.map_or(CategoryValueKind::Tag, |c| c.value_kind);
+        let focus = CategoryManagerDetailsFocus::sections(kind)[0][0];
         (note, also_match.unwrap_or_default(), focus)
     }
 
@@ -1659,14 +1659,14 @@ impl App {
     }
 
     pub(crate) fn cycle_category_manager_details_focus(&mut self, delta: i32) {
-        let is_numeric = self.selected_category_is_numeric();
+        let kind = self.selected_category_kind();
         let integer_mode = self
             .selected_category_numeric_format()
             .is_some_and(|format| format.decimal_places == 0);
         self.update_cm(|state| {
             state.details_focus = match delta.signum() {
-                1 => state.details_focus.next(is_numeric, integer_mode),
-                -1 => state.details_focus.prev(is_numeric, integer_mode),
+                1 => state.details_focus.next(kind, integer_mode),
+                -1 => state.details_focus.prev(kind, integer_mode),
                 _ => state.details_focus,
             };
             state.details_note.editing = false;

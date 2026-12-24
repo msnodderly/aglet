@@ -1,6 +1,7 @@
 //! Rendering: tables, JSON rows, Markdown export, and category trees.
 
 use crate::*;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// Prints to stdout. When the reader has gone, as in `aglet list | head`, the
@@ -22,6 +23,9 @@ pub(crate) struct JsonItemRow {
     pub(crate) is_done: bool,
     pub(crate) when: Option<String>,
     pub(crate) categories: Vec<String>,
+    /// The number or date it has under a category, by category name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) values: BTreeMap<String, String>,
     pub(crate) note: Option<String>,
     /// Configured section column values (present only when the section
     /// defines columns).
@@ -106,6 +110,23 @@ fn section_columns(view: &View, section_index: usize) -> &[Column] {
         .map_or(&[], |section| section.columns.as_slice())
 }
 
+/// The numbers and dates `item` has under categories, by category name.
+fn item_values(
+    item: &Item,
+    category_names: &HashMap<CategoryId, String>,
+) -> BTreeMap<String, String> {
+    let assignments = item.assignments.iter();
+    assignments
+        .filter_map(|(category_id, assignment)| {
+            let value = match assignment.value()? {
+                CategoryValue::Number(number) => number.to_string(),
+                CategoryValue::Date(date) => date.to_string(),
+            };
+            Some((category_names.get(category_id)?.clone(), value))
+        })
+        .collect()
+}
+
 /// JSON rows for `items`. With a `(view, section index)` whose section
 /// defines columns, each row carries the column values (UX audit P2-CLI-1).
 pub(crate) fn json_rows(
@@ -125,6 +146,7 @@ pub(crate) fn json_rows(
             is_done: item.is_done,
             when: item.when_date.map(|dt| dt.to_string()),
             categories: item_categories(item, category_names),
+            values: item_values(item, category_names),
             note: item.note.clone(),
             column_values: section.filter(|_| !columns.is_empty()).map(|(view, _)| {
                 columns

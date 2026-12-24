@@ -82,8 +82,8 @@ Exit criteria:
 ## R5. Persistence/Data Integrity Hardening
 
 - Replace silent decode fallbacks with explicit typed errors where feasible.
-- Define and implement restore fidelity policy (timestamp provenance + missing-category behavior).
-- Add targeted corruption/restore regression tests.
+- Add targeted corruption regression tests. Restoring a deleted item now brings
+  back all of it (`docs/decisions/product-decisions.md`, 2026-12-24).
 
 ## R6. Domain API Maturity
 

@@ -238,8 +238,10 @@ CLI steps
     aglet category remove-condition <CATEGORY> <INDEX>
 
 How it works  
-A category can carry one or more explicit conditions. The condition mode
-controls how multiple conditions combine. When an item satisfies the
+A category can carry one or more explicit conditions. In mode
+`any`, one of them is enough, and so is the category's name in
+the text. In mode `all`, every condition must hold and the text
+must match too; `aglet category update Escalated --implicit-string false` leaves only the conditions. When an item satisfies the
 conditions, the category is derived automatically. Derived (non-sticky)
 assignments can break if the item stops matching.
 
@@ -401,20 +403,20 @@ pane.
 
 **Flags**
 
-|                              |                                    |
-|------------------------------|------------------------------------|
-| `--category <C>`             | Repeatable, AND semantics          |
-| `--any-category <C>`         | Repeatable, OR semantics           |
-| `--exclude-category <C>`     | Repeatable, NOT semantics          |
-| `--blocked / --not-blocked`  | Dependency-state filters (derived) |
-| `--value-eq <C> <V>`         | Numeric value equals               |
-| `--value-in <C> <CSV>`       | Numeric value in a set             |
-| `--value-max <C> <V>`        | Numeric value at most              |
-| `--sort <COLUMN[:asc|desc]>` | Sort order                         |
-| `--view <VIEW>`              | Use a specific view                |
-| `--include-done`             | Include done items                 |
-| `--format <FORMAT>`          | Output format (e.g. json)          |
-| `--verbose`                  | Multi-line human output            |
+|  |  |
+|----|----|
+| `--category <C>` | Repeatable, AND semantics |
+| `--any-category <C>` | Repeatable, OR semantics |
+| `--exclude-category <C>` | Repeatable, NOT semantics |
+| `--blocked / --not-blocked` | Dependency-state filters (derived) |
+| `--value-eq <C> <V>` | Numeric value equals |
+| `--value-in <C> <CSV>` | Numeric value in a set |
+| `--value-max <C> <V>` | Numeric value at most |
+| `--sort <COLUMN[:asc|desc]>` | Sort order |
+| `--view <VIEW>` | Use a specific view |
+| `--include-done` | Include done items |
+| `--format <FORMAT>` | `table` or `json`. A JSON row has the item's numbers and dates under `values`, by category |
+| `--verbose` | Multi-line human output |
 
 **Examples**
 

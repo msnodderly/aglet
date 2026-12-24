@@ -413,3 +413,44 @@ fn undoing_a_delete_keeps_the_date_under_a_category() {
     h.keys("<C-z>");
     assert!(h.screen().contains("2027-01-08"), "{}", h.screen());
 }
+
+#[test]
+fn undoing_done_puts_back_the_claim_and_the_links_it_removed() {
+    let mut h = harness_with(&["Buy paint", "Paint the wall"]);
+    let id = |h: &Harness, text: &str| items(h).iter().find(|i| i.text == text).unwrap().id;
+    let (paint, wall) = (id(&h, "Buy paint"), id(&h, "Paint the wall"));
+    let ready = Category::new("Ready".to_string());
+    let doing = Category::new("Doing".to_string());
+    h.store.create_category(&ready).expect("create Ready");
+    h.store.create_category(&doing).expect("create Doing");
+    h.store
+        .set_workflow_config(&aglet_core::workflow::WorkflowConfig {
+            ready_category_id: Some(ready.id),
+            claim_category_id: Some(doing.id),
+        })
+        .expect("workflow");
+    {
+        let aglet = Aglet::new(&h.store, &SubstringClassifier);
+        aglet.assign_item_manual(paint, ready.id, None).unwrap();
+        aglet.claim_item_workflow(paint).unwrap();
+        aglet.link_items_depends_on(wall, paint).unwrap();
+    }
+    let state = |h: &Harness| {
+        let item = h.store.get_item(paint).unwrap();
+        let links = h.store.list_item_links_for_item(paint).unwrap();
+        (item.is_done, item.assignments, links)
+    };
+    h.refresh();
+    h.app.set_item_selection_by_id(paint);
+    let before = state(&h);
+    h.keys("d y");
+    let after = state(&h);
+    assert!(after.0 && after.2.is_empty() && !after.1.contains_key(&doing.id));
+
+    h.keys("<C-z>");
+    assert_eq!(state(&h), before);
+    h.keys("<C-y>");
+    assert_eq!(state(&h), after);
+    h.keys("<C-z>");
+    assert_eq!(state(&h), before);
+}

@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::workflow::{WorkflowConfig, READY_QUEUE_VIEW_NAME, WORKFLOW_CONFIG_KEY};
 
-const SCHEMA_VERSION: i32 = 22;
+const SCHEMA_VERSION: i32 = 23;
 /// App setting that marks a file whose done times are all in local time.
 const DONE_DATES_LOCAL_KEY: &str = "done_dates_local";
 pub const DEFAULT_VIEW_NAME: &str = "All Items";
@@ -123,7 +123,13 @@ CREATE TABLE IF NOT EXISTS deletion_log (
     is_done          INTEGER NOT NULL DEFAULT 0,
     assignments_json TEXT NOT NULL DEFAULT '{}',
     deleted_at       TEXT NOT NULL,
-    deleted_by       TEXT NOT NULL
+    deleted_by       TEXT NOT NULL,
+    created_at                TEXT,
+    recurrence_rule_json      TEXT,
+    recurrence_series_id      TEXT,
+    recurrence_parent_item_id TEXT,
+    links_json                TEXT NOT NULL DEFAULT '[]',
+    vetoes_json               TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS item_links (
@@ -191,7 +197,9 @@ CREATE INDEX IF NOT EXISTS idx_classification_suggestions_status
 const ITEM_COLUMNS: &str = "id, text, note, created_at, modified_at, when_date, done_date, is_done,
     recurrence_rule_json, recurrence_series_id, recurrence_parent_item_id";
 const DELETION_LOG_COLUMNS: &str =
-    "id, item_id, text, note, when_date, done_date, is_done, assignments_json, deleted_at, deleted_by";
+    "id, item_id, text, note, entry_date, when_date, done_date, is_done, assignments_json, deleted_at,
+    deleted_by, created_at, recurrence_rule_json, recurrence_series_id, recurrence_parent_item_id,
+    links_json, vetoes_json";
 /// `explanation_json` must stay at index 5: decode errors report that index.
 const ASSIGNMENT_COLUMNS: &str =
     "item_id, category_id, assigned_at, sticky, origin, explanation_json, numeric_value,
@@ -599,11 +607,14 @@ impl Store {
         expect_row(rows, "Item", item.id)
     }
 
-    /// Delete an item. Writes to deletion_log first, then removes from items table.
-    pub fn delete_item(&self, id: ItemId, deleted_by: &str) -> Result<()> {
+    /// Delete an item, first writing everything `restore_deleted_item` needs
+    /// to the deletion log. Returns the log entry's id.
+    pub fn delete_item(&self, id: ItemId, deleted_by: &str) -> Result<Uuid> {
         let item = self.get_item(id)?;
+        let log_id = Uuid::new_v4();
+        let recurrence_rule = item.recurrence_rule.as_ref().map(json).transpose()?;
         let columns: Columns = vec![
-            ("id", text(Uuid::new_v4())),
+            ("id", text(log_id)),
             ("item_id", text(item.id)),
             ("text", text(&item.text)),
             ("note", item.note.clone().into()),
@@ -614,13 +625,25 @@ impl Store {
             ("assignments_json", json(&item.assignments)?),
             ("deleted_at", text(Timestamp::now())),
             ("deleted_by", text(deleted_by)),
+            ("created_at", text(item.created_at)),
+            ("recurrence_rule_json", recurrence_rule.into()),
+            (
+                "recurrence_series_id",
+                item.recurrence_series_id.map(text).into(),
+            ),
+            (
+                "recurrence_parent_item_id",
+                item.recurrence_parent_item_id.map(text).into(),
+            ),
+            ("links_json", json(&self.list_item_links_for_item(id)?)?),
+            ("vetoes_json", json(&self.get_vetoes_for_item(id)?)?),
         ];
         self.insert_row("deletion_log", columns, "")?;
 
-        // CASCADE deletes assignments automatically.
+        // CASCADE deletes its assignments, links, and vetoes.
         self.conn
             .execute("DELETE FROM items WHERE id = ?1", params![id.to_string()])?;
-        Ok(())
+        Ok(log_id)
     }
 
     /// Check if a successor item already exists for the given parent item.
@@ -656,15 +679,20 @@ impl Store {
         )
     }
 
-    pub fn restore_deleted_item(&self, log_entry_id: Uuid) -> Result<ItemId> {
-        let entry = self
-            .conn
+    pub fn get_deleted_item(&self, log_entry_id: Uuid) -> Result<DeletionLogEntry> {
+        self.conn
             .query_row(
                 &format!("SELECT {DELETION_LOG_COLUMNS} FROM deletion_log WHERE id = ?1"),
                 params![log_entry_id.to_string()],
                 Self::row_to_deleted_item,
             )
-            .map_err(not_found("DeletionLogEntry", log_entry_id))?;
+            .map_err(not_found("DeletionLogEntry", log_entry_id))
+    }
+
+    /// Put a deleted item back as it was, apart from its links: those are for
+    /// `Aglet::restore_deleted_item`, which knows which are still valid.
+    pub(crate) fn restore_deleted_item(&self, log_entry_id: Uuid) -> Result<ItemId> {
+        let entry = self.get_deleted_item(log_entry_id)?;
 
         if self.get_item(entry.item_id).is_ok() {
             return Err(AgletError::InvalidOperation {
@@ -675,9 +703,13 @@ impl Store {
         let item = Item {
             id: entry.item_id,
             note: entry.note,
+            created_at: entry.created_at,
             when_date: entry.when_date,
             done_date: entry.done_date,
             is_done: entry.is_done,
+            recurrence_rule: entry.recurrence_rule,
+            recurrence_series_id: entry.recurrence_series_id,
+            recurrence_parent_item_id: entry.recurrence_parent_item_id,
             ..Item::new(entry.text)
         };
         self.create_item(&item)?;
@@ -690,8 +722,34 @@ impl Store {
                 self.assign_item(item.id, category_id, &assignment)?;
             }
         }
+        for category_id in entry.vetoes {
+            if self.get_category(category_id).is_ok() {
+                self.add_assignment_veto(item.id, category_id, Some("restore"))?;
+            }
+        }
 
         Ok(item.id)
+    }
+
+    /// Add `link` to the latest log entry of a deleted item, so that restoring
+    /// it brings the link back. Does nothing if there is no such entry.
+    pub(crate) fn add_link_to_deleted_item(&self, item_id: ItemId, link: &ItemLink) -> Result<()> {
+        let Some(entry) = self
+            .list_deleted_items()?
+            .into_iter()
+            .find(|entry| entry.item_id == item_id)
+        else {
+            return Ok(());
+        };
+        let mut links = entry.links;
+        if !links.contains(link) {
+            links.push(link.clone());
+            self.conn.execute(
+                "UPDATE deletion_log SET links_json = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&links)?, entry.id.to_string()],
+            )?;
+        }
+        Ok(())
     }
 
     // ── Category CRUD ───────────────────────────────────────────
@@ -780,8 +838,27 @@ impl Store {
     pub fn update_category(&self, category: &Category) -> Result<()> {
         let existing = self.get_category(category.id)?;
 
-        // Reserved categories can be updated, but they cannot be renamed or
-        // impersonated by non-reserved categories.
+        // A built-in category keeps its place and flags; only its note, rules,
+        // and actions can change.
+        let fixed = |c: &Category| {
+            let matching = (c.enable_implicit_string, c.enable_semantic_classification);
+            (
+                c.parent,
+                c.value_kind,
+                c.is_exclusive,
+                c.is_actionable,
+                matching,
+            )
+        };
+        if is_reserved_category_name(&existing.name) && fixed(&existing) != fixed(category) {
+            return Err(AgletError::InvalidOperation {
+                message: format!(
+                    "{} is built in; its parent, type, and flags cannot change",
+                    existing.name
+                ),
+            });
+        }
+        // Nor can one be renamed, or impersonated by another category.
         if !existing.name.eq_ignore_ascii_case(&category.name) {
             for name in [&category.name, &existing.name] {
                 if is_reserved_category_name(name) {
@@ -1112,6 +1189,15 @@ impl Store {
     }
 
     fn row_to_deleted_item(row: &Row<'_>) -> rusqlite::Result<DeletionLogEntry> {
+        // Entries from before v23 have only the UTC day. Its noon falls on
+        // the same day in most time zones.
+        let created_at = match opt_text(row, "created_at")? {
+            Some(created_at) => created_at,
+            None => opt_text::<jiff::civil::Date>(row, "entry_date")?
+                .and_then(|day| day.at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).ok())
+                .map(|noon| noon.timestamp())
+                .unwrap_or_default(),
+        };
         Ok(DeletionLogEntry {
             id: text_or_default(row, "id")?,
             item_id: text_or_default(row, "item_id")?,
@@ -1123,6 +1209,12 @@ impl Store {
             assignments_json: row.get("assignments_json")?,
             deleted_at: text_or_default(row, "deleted_at")?,
             deleted_by: row.get("deleted_by")?,
+            created_at,
+            recurrence_rule: opt_json(row, "recurrence_rule_json")?,
+            recurrence_series_id: opt_text(row, "recurrence_series_id")?,
+            recurrence_parent_item_id: opt_text(row, "recurrence_parent_item_id")?,
+            links: json_or_default(row, "links_json")?,
+            vetoes: json_or_default(row, "vetoes_json")?,
         })
     }
 
@@ -1801,7 +1893,22 @@ impl Store {
         Ok(())
     }
 
+    /// Every step of opening a file rechecks what it finds, so it can run
+    /// again when another process is creating or upgrading the same file.
+    /// SQLite's own wait does not cover the switch to WAL mode.
     fn init(&self) -> Result<()> {
+        let started = std::time::Instant::now();
+        loop {
+            match self.try_init() {
+                Err(err) if is_locked(&err) && started.elapsed() < LOCK_WAIT => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                opened => return opened,
+            }
+        }
+    }
+
+    fn try_init(&self) -> Result<()> {
         // Allow short waits on write contention so transactional claim paths can
         // resolve to precondition failures instead of immediate lock errors.
         self.conn.busy_timeout(LOCK_WAIT)?;
@@ -1905,7 +2012,7 @@ impl Store {
         })
     }
 
-    /// Upgrade a v20 file (aglet v0.1.0) or a v21 file (v0.2) to the current
+    /// Upgrade a v20 file (aglet v0.1.0), a v21 file (v0.2), or a v22 file to the current
     /// schema in one transaction, writing `<file>.v<version>-backup.ag` first.
     /// Both happen under the write lock, so the backup holds every committed
     /// write, and a process that opens the file meanwhile waits and then finds
@@ -1922,10 +2029,21 @@ impl Store {
             if version == 20 {
                 store.upgrade_v20_to_v21()?;
             }
-            // v22 adds dates under categories.
-            store
-                .conn
-                .execute_batch("ALTER TABLE assignments ADD COLUMN date_value TEXT")?;
+            if version < 22 {
+                // Dates under categories.
+                store
+                    .conn
+                    .execute_batch("ALTER TABLE assignments ADD COLUMN date_value TEXT")?;
+            }
+            // v23: the rest of what an item is, so that a restore loses nothing.
+            store.conn.execute_batch(
+                "ALTER TABLE deletion_log ADD COLUMN created_at TEXT;
+                 ALTER TABLE deletion_log ADD COLUMN recurrence_rule_json TEXT;
+                 ALTER TABLE deletion_log ADD COLUMN recurrence_series_id TEXT;
+                 ALTER TABLE deletion_log ADD COLUMN recurrence_parent_item_id TEXT;
+                 ALTER TABLE deletion_log ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]';
+                 ALTER TABLE deletion_log ADD COLUMN vetoes_json TEXT NOT NULL DEFAULT '[]';",
+            )?;
             store
                 .conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -2066,6 +2184,25 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Another connection holds the write lock.
+fn is_locked(err: &AgletError) -> bool {
+    let source = match err {
+        AgletError::Busy => return true,
+        AgletError::StorageError { source } => source,
+        _ => return false,
+    };
+    if let Some(inner) = source.downcast_ref::<AgletError>() {
+        return is_locked(inner);
+    }
+    let code = source
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    matches!(
+        code,
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
 }
 
 /// Every open adds the built-in categories and view that are missing. Another

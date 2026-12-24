@@ -141,7 +141,11 @@ pub struct AssignmentIntent {
 
 #[derive(Debug, Clone)]
 pub struct ProcessOptions {
+    /// Whether text may assign a category in this run.
     pub enable_implicit_string: bool,
+    /// Whether a category in All mode needs its text condition to hold. That
+    /// is a requirement on its other conditions, so it applies in every run.
+    pub all_needs_text: bool,
     pub evaluation_context: EvaluationContext,
     /// Categories whose assignment was just created by the caller (e.g. the
     /// When-date sync, which owns its typed field) before this processing
@@ -159,6 +163,7 @@ impl Default for ProcessOptions {
     fn default() -> Self {
         Self {
             enable_implicit_string: true,
+            all_needs_text: true,
             evaluation_context: EvaluationContext::now(),
             pending_action_triggers: HashSet::new(),
             pending_intents: Vec::new(),
@@ -376,7 +381,9 @@ fn name_match_holds(
             .classify(text, name, by_name, also_match)
             .is_some()
     };
+    // With other conditions to meet, the text alone does not keep it.
     category.enable_implicit_string
+        && !category.needs_all_conditions()
         && (matches(&category.name, &category.also_match)
             || assignment
                 .matched_category_name()
@@ -556,8 +563,12 @@ impl<'a> Run<'a> {
     }
 
     fn evaluate_category_match(&self, category: &Category) -> Option<AssignmentExplanation> {
-        let implicit_enabled =
-            self.options.enable_implicit_string && category.enable_implicit_string;
+        let text_counts = if category.needs_all_conditions() {
+            self.options.all_needs_text
+        } else {
+            self.options.enable_implicit_string
+        };
+        let implicit_enabled = text_counts && category.enable_implicit_string;
         let implicit_match = implicit_enabled
             .then(|| {
                 self.classifier.classify(

@@ -31,5 +31,3 @@ All of those have shipped.
 
 - Some row decoding in `crates/aglet-core/src/store.rs` replaces a malformed
   value with a default (`unwrap_or_default`) and reports nothing.
-- Restoring a deleted item does not bring back its links, repeat rule, or
-  creation date.

@@ -214,6 +214,9 @@ action, and accepted-suggestion assignments remain sticky. Older proposal docs
 may still describe the pre-live simplification where all assignments were
 sticky; trust shipped code and tests first.
 
+In condition mode All, a category's text match is one of the requirements, on
+every engine run (`ProcessOptions::all_needs_text`), and never assigns alone.
+
 A name match (`Assignment::is_name_match`) is kept only while the text matches
 the category's terms, or the name it had when it matched, so a rename keeps its
 items. The engine checks this on every run and ignores `sticky`, which is set on
@@ -242,13 +245,17 @@ CLI and TUI text search both route through
 
 ## Store And Migration Notes
 
-The schema is one `SCHEMA_SQL` at version 22 in
+The schema is one `SCHEMA_SQL` at version 23 in
 `crates/aglet-core/src/store.rs`; there is no per-version migration chain.
-`Store::init()` creates fresh files, opens v22, and upgrades v20 (aglet v0.1.0)
-and v21 (v0.2) files once, writing `<file>.v<version>-backup.ag` first. Older or
+`Store::init()` creates fresh files, opens v23, and upgrades v20 (aglet v0.1.0),
+v21 (v0.2), and v22 (unreleased) files once, writing `<file>.v<version>-backup.ag` first. Older or
 newer versions are refused untouched. See `docs/plans/schema-squash-v21.md`. A
 future schema change adds one step to `Store::upgrade` and a frozen copy of the
 old schema in `testdata/` for its test.
+
+The deletion log holds everything a restore needs, links and vetoes included; a
+new item field needs a column there too. Restore through
+`Aglet::restore_deleted_item`, which the TUI undo of a delete also uses.
 
 An item under a `Date` category always has `Assignment::date_value`. Only
 `assign_item_value_manual` can assign one; the engine skips every other path.

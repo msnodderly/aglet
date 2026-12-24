@@ -166,8 +166,17 @@ pub(crate) fn cmd_edit(
         set_item_when(aglet, item_id, parse_when_datetime_input(&explicit_when)?)?;
         print_saved(aglet.store(), "updated", item_id)?;
     } else if clear_when {
-        aglet.set_item_when_date(item_id, None, Some("manual:cli.when-clear".to_string()))?;
+        let origin = Some("manual:cli.when-clear".to_string());
+        let repeats = aglet.store().get_item(item_id)?.recurrence_rule.is_some();
+        aglet.transaction(|| {
+            aglet.set_item_when_date(item_id, None, origin)?;
+            // Without a date there is nothing to repeat from.
+            aglet.set_item_recurrence_rule(item_id, None)
+        })?;
         println!("updated {item_id}");
+        if repeats && recurrence.is_none() && !clear_recurrence {
+            println!("cleared recurrence");
+        }
     }
 
     if recurrence.is_some() && clear_recurrence {
@@ -684,9 +693,12 @@ pub(crate) fn cmd_deleted(store: &Store) -> CliResult {
     Ok(())
 }
 
-pub(crate) fn cmd_restore(store: &Store, log_id_str: String) -> CliResult {
+pub(crate) fn cmd_restore(aglet: &Aglet<'_>, log_id_str: String) -> CliResult {
     let log_id = Uuid::parse_str(&log_id_str).map_err(|e| format!("invalid log id: {e}"))?;
-    let item_id = store.restore_deleted_item(log_id)?;
-    println!("restored item {item_id}");
+    let restored = aglet.restore_deleted_item(log_id)?;
+    println!("restored item {}", restored.item_id);
+    if restored.missing_links > 0 {
+        println!("links not restored: {}", restored.missing_links);
+    }
     Ok(())
 }

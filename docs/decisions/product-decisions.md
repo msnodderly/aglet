@@ -1313,3 +1313,33 @@ The date is in its own column, `assignments.date_value`, next to
 `numeric_value`. This makes the schema v22. Matt decided the rest: a repeat moves
 these dates by as many days as `When`, and the CLI sets them with the same
 `--value` that sets numbers. Plan: `docs/plans/date-categories.md`.
+
+## 51. Restoring a deleted item brings back all of it
+
+**Date**: 2026-12-24
+
+The deletion log kept an item's text, dates, and categories. A restore lost its
+links, repeat, creation date, and the categories it had been kept out of. Undoing
+a delete in the TUI went another way and also ran the category rules again.
+
+The log now holds all of that, in six new columns, and both use
+`Aglet::restore_deleted_item`. This makes the schema v23, which Matt agreed to
+before v0.3.0. Opening an older file adds the columns after writing
+`<file>.v<version>-backup.ag`; to go back, install the earlier build and use that
+copy. Entries logged before the upgrade restore what they have.
+
+A link needs both items. When both were deleted, restoring the first writes the
+link to the log entry of the second, so it returns with that one, in either order.
+
+## 52. Match all needs the text on every run
+
+**Date**: 2026-12-24
+
+`target.md` says a category in mode `all` needs its text match, when that is on,
+and every condition. Changing a category followed that. Saving an item did not:
+the text alone assigned the category, and so did the conditions alone. Items
+therefore left the category when it was edited and came back when they were.
+
+Both now follow the spec. Turning off text matching for the category, or for the
+whole file, leaves only the conditions. The CLI says so when it sets mode `all`,
+and the TUI says so above the list of rules.

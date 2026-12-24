@@ -477,7 +477,7 @@ impl App {
                 self.mode = Mode::Normal;
                 self.remove_current_board_column(aglet)?;
             }
-            KeyCode::Esc => {
+            KeyCode::Esc | KeyCode::Char('n') => {
                 self.mode = Mode::Normal;
                 self.status = format!("Delete column '{label}' canceled");
             }

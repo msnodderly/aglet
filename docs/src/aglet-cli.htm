@@ -234,8 +234,11 @@ aglet category set-condition-mode Escalated all    # or any, the default
 aglet category remove-condition &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
   </dd>
   <dt>How it works</dt>
-  <dd>A category can carry one or more explicit conditions. The condition mode
-      controls how multiple conditions combine. When an item satisfies the
+  <dd>A category can carry one or more explicit conditions. In mode
+      <code>any</code>, one of them is enough, and so is the category's name in
+      the text. In mode <code>all</code>, every condition must hold and the text
+      must match too; <code>aglet category update Escalated --implicit-string
+      false</code> leaves only the conditions. When an item satisfies the
       conditions, the category is derived automatically. Derived (non-sticky)
       assignments can break if the item stops matching.</dd>
   <dt>Note</dt>
@@ -391,7 +394,7 @@ aglet unlink depends-on &lt;ITEM&gt; &lt;PREREQUISITE&gt;</code></pre>
         <tr><td><code>--sort &lt;COLUMN[:asc|desc]&gt;</code></td><td>Sort order</td></tr>
         <tr><td><code>--view &lt;VIEW&gt;</code></td><td>Use a specific view</td></tr>
         <tr><td><code>--include-done</code></td><td>Include done items</td></tr>
-        <tr><td><code>--format &lt;FORMAT&gt;</code></td><td>Output format (e.g. json)</td></tr>
+        <tr><td><code>--format &lt;FORMAT&gt;</code></td><td><code>table</code> or <code>json</code>. A JSON row has the item's numbers and dates under <code>values</code>, by category</td></tr>
         <tr><td><code>--verbose</code></td><td>Multi-line human output</td></tr>
       </tbody>
     </table>

@@ -108,7 +108,18 @@ impl ItemLinkKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl ItemLink {
+    /// The item this links `item_id` to.
+    pub fn other_end(&self, item_id: ItemId) -> ItemId {
+        if self.item_id == item_id {
+            self.other_item_id
+        } else {
+            self.item_id
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemLink {
     /// Endpoint semantics depend on `kind`:
     /// - DependsOn: item_id = dependent, other_item_id = dependency
@@ -1499,6 +1510,13 @@ pub struct DeletionLogEntry {
     pub assignments_json: String,
     pub deleted_at: Timestamp,
     pub deleted_by: String,
+    pub created_at: Timestamp,
+    pub recurrence_rule: Option<RecurrenceRule>,
+    pub recurrence_series_id: Option<Uuid>,
+    pub recurrence_parent_item_id: Option<ItemId>,
+    pub links: Vec<ItemLink>,
+    /// Categories the user had removed it from for good.
+    pub vetoes: Vec<CategoryId>,
 }
 
 impl Item {
@@ -1554,6 +1572,16 @@ impl Category {
             numeric_format: None,
             allow_delete_action: false,
         }
+    }
+
+    /// Whether it is assigned only when every one of its conditions holds,
+    /// so that a text match alone is not enough.
+    pub fn needs_all_conditions(&self) -> bool {
+        self.condition_match_mode == ConditionMatchMode::All
+            && self
+                .conditions
+                .iter()
+                .any(|condition| !matches!(condition, Condition::ImplicitString))
     }
 }
 

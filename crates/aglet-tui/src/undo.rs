@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use aglet_core::aglet::{Aglet, SaveOptions};
+use aglet_core::aglet::Aglet;
 use aglet_core::classification::SuggestionStatus;
 use aglet_core::error::AgletError;
-use aglet_core::model::{AssignmentSource, CategoryId, CategoryValue, Item, ItemId};
+use aglet_core::model::{CategoryId, CategoryValue, Item, ItemId, ItemLink, ItemLinkKind};
 use aglet_core::store::Store;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::Timestamp;
@@ -108,37 +108,79 @@ fn revert_field<T: Clone + PartialEq>(current: &mut T, before: &T, after: &T) {
     }
 }
 
-/// An item whose done state was switched.
+/// An item whose done state was switched, and what that changed around it.
 #[derive(Clone, Debug)]
 pub(crate) struct DoneToggle {
-    item_id: ItemId,
-    /// The next occurrence this added, if the item repeats.
-    pub(crate) next: Option<Box<ItemSnapshot>>,
+    before: Box<ItemSnapshot>,
+    after: Box<ItemSnapshot>,
+    /// Links from the items it blocked, removed when it was marked done.
+    pub(crate) unblocked: Vec<ItemLink>,
+    pub(crate) next: Option<NextOccurrence>,
+}
+
+/// The next occurrence that marking a repeating item done added.
+#[derive(Clone, Debug)]
+pub(crate) enum NextOccurrence {
+    Added(Box<ItemSnapshot>),
+    /// Deleted again by undo; the id of its deletion-log entry.
+    Deleted(Uuid),
 }
 
 impl DoneToggle {
-    /// Switches the item's done state.
-    pub(crate) fn apply(aglet: &Aglet<'_>, item_id: ItemId) -> TuiResult<Self> {
-        let next = match aglet.toggle_item_done(item_id)?.successor_item_id {
-            Some(id) => Some(Box::new(ItemSnapshot::capture(aglet.store(), id, &[])?)),
-            None => None,
-        };
-        Ok(Self { item_id, next })
+    /// Switches the item's done state, and removes the links that make the
+    /// items in `unblock` wait for it.
+    pub(crate) fn apply(aglet: &Aglet<'_>, item_id: ItemId, unblock: &[ItemId]) -> TuiResult<Self> {
+        let store = aglet.store();
+        aglet.transaction(|| -> TuiResult<Self> {
+            let before = Box::new(ItemSnapshot::capture(store, item_id, &[])?);
+            let next = match aglet.toggle_item_done(item_id)?.successor_item_id {
+                Some(id) => Some(NextOccurrence::added(store, id)?),
+                None => None,
+            };
+            let mut unblocked = store.list_item_links_for_item(item_id)?;
+            unblocked.retain(|link| {
+                link.kind == ItemLinkKind::DependsOn && unblock.contains(&link.item_id)
+            });
+            for link in &unblocked {
+                store.delete_item_link(link.item_id, link.other_item_id, link.kind)?;
+            }
+            Ok(Self {
+                before,
+                after: Box::new(ItemSnapshot::capture(store, item_id, &[])?),
+                unblocked,
+                next,
+            })
+        })
+    }
+}
+
+impl NextOccurrence {
+    fn added(store: &Store, item_id: ItemId) -> TuiResult<Self> {
+        Ok(Self::Added(Box::new(ItemSnapshot::capture(
+            store,
+            item_id,
+            &[],
+        )?)))
     }
 
-    /// Switches it back, and removes the next occurrence unless it has been
-    /// changed or deleted since.
-    fn revert(&self, aglet: &Aglet<'_>) -> TuiResult<Self> {
-        aglet.transaction(|| {
-            if let Some(next) = &self.next {
+    /// Deletes it unless it has been changed or deleted since it was added,
+    /// or puts it back. `None` once it is the user's own.
+    fn revert(&self, aglet: &Aglet<'_>) -> TuiResult<Option<Self>> {
+        Ok(match self {
+            Self::Added(next) => {
                 let next_id = next.item.id;
                 let unchanged = ItemSnapshot::capture(aglet.store(), next_id, &[])
                     .is_ok_and(|now| !next.differs_from(&now));
                 if unchanged {
-                    aglet.delete_item(next_id, "undo")?;
+                    Some(Self::Deleted(aglet.delete_item(next_id, "undo")?))
+                } else {
+                    None
                 }
             }
-            Self::apply(aglet, self.item_id)
+            Self::Deleted(log_entry_id) => {
+                let restored = aglet.restore_deleted_item(*log_entry_id)?;
+                Some(Self::added(aglet.store(), restored.item_id)?)
+            }
         })
     }
 }
@@ -152,8 +194,10 @@ pub(crate) enum UndoEntry {
     /// One or more items as they were before and after. Undo puts back
     /// whatever differs between the two; swapping them gives the redo.
     ItemsEdited(Vec<(ItemSnapshot, ItemSnapshot)>),
+    /// The deletion-log entry holds everything needed to put it back.
     ItemDeleted {
-        item: Box<Item>,
+        log_entry_id: Uuid,
+        text: String,
     },
     ItemDoneToggled {
         toggle: DoneToggle,
@@ -177,8 +221,8 @@ impl UndoEntry {
                 format!("change to {} items", edits.len())
             }
             Self::ItemsEdited(_) => "item edit".to_string(),
-            Self::ItemDeleted { item } => {
-                format!("deletion of \"{}\"", truncate_str(&item.text, 30))
+            Self::ItemDeleted { text, .. } => {
+                format!("deletion of \"{}\"", truncate_str(text, 30))
             }
             Self::ItemDoneToggled { was_done: true, .. } => "mark undone".to_string(),
             Self::ItemDoneToggled {
@@ -328,17 +372,46 @@ impl App {
         Ok(())
     }
 
+    /// Undoes a done switch, or redoes it.
+    fn revert_done(&self, aglet: &Aglet<'_>, toggle: &DoneToggle) -> TuiResult<DoneToggle> {
+        let DoneToggle {
+            before,
+            after,
+            unblocked,
+            next,
+        } = toggle;
+        aglet.transaction(|| -> TuiResult<DoneToggle> {
+            self.revert_item_edit(aglet, before, after)?;
+            if before.item.is_done {
+                for link in unblocked {
+                    let store = aglet.store();
+                    store.delete_item_link(link.item_id, link.other_item_id, link.kind)?;
+                }
+            } else {
+                aglet.restore_links(unblocked)?;
+            }
+            Ok(DoneToggle {
+                before: after.clone(),
+                after: before.clone(),
+                unblocked: unblocked.clone(),
+                next: match next {
+                    Some(next) => next.revert(aglet)?,
+                    None => None,
+                },
+            })
+        })
+    }
+
     /// Apply an undo/redo entry, returning the inverse entry that can reverse it.
     fn apply_entry(&mut self, entry: UndoEntry, aglet: &Aglet<'_>) -> TuiResult<UndoEntry> {
-        let reference_date = jiff::Zoned::now().date();
         // The item to select afterwards; undo can move it to another section.
         let mut select = None;
         let inverse = match entry {
             UndoEntry::ItemCreated { item_id } => {
-                let item = aglet.store().get_item(item_id)?;
-                aglet.delete_item(item_id, "undo")?;
+                let text = aglet.store().get_item(item_id)?.text;
                 UndoEntry::ItemDeleted {
-                    item: Box::new(item),
+                    log_entry_id: aglet.delete_item(item_id, "undo")?,
+                    text,
                 }
             }
             UndoEntry::ItemsEdited(edits) => {
@@ -356,29 +429,15 @@ impl App {
                         .collect(),
                 )
             }
-            UndoEntry::ItemDeleted { item } => {
-                aglet.create_item_with(&item, SaveOptions::on(reference_date))?;
-                let mut restored = aglet.store().get_item(item.id)?;
-                restored.note = item.note.clone();
-                // Creating it read the title again, maybe on a later day.
-                restored.when_date = item.when_date;
-                restored.recurrence_rule = item.recurrence_rule.clone();
-                restored.is_done = item.is_done;
-                restored.done_date = item.done_date;
-                restored.modified_at = Timestamp::now();
-                aglet.update_item_with(&restored, SaveOptions::on(reference_date))?;
-                for (cat_id, assignment) in &item.assignments {
-                    if assignment.source() == AssignmentSource::Manual {
-                        restore_manual_assignment(aglet, item.id, *cat_id, assignment.value());
-                    }
-                }
-                select = Some(item.id);
-                UndoEntry::ItemCreated { item_id: item.id }
+            UndoEntry::ItemDeleted { log_entry_id, .. } => {
+                let item_id = aglet.restore_deleted_item(log_entry_id)?.item_id;
+                select = Some(item_id);
+                UndoEntry::ItemCreated { item_id }
             }
             UndoEntry::ItemDoneToggled { toggle, was_done } => {
-                select = Some(toggle.item_id);
+                select = Some(toggle.before.item.id);
                 UndoEntry::ItemDoneToggled {
-                    toggle: toggle.revert(aglet)?,
+                    toggle: self.revert_done(aglet, &toggle)?,
                     was_done: !was_done,
                 }
             }
@@ -409,7 +468,7 @@ impl App {
                 // An item deleted since is skipped.
                 toggles: toggles
                     .iter()
-                    .filter_map(|toggle| toggle.revert(aglet).ok())
+                    .filter_map(|toggle| self.revert_done(aglet, toggle).ok())
                     .collect(),
             },
         };

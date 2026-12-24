@@ -731,7 +731,7 @@ impl App {
         let Some(details_focus) = self.category_manager_details_focus() else {
             return;
         };
-        let sections = Field::sections(self.selected_category_is_numeric());
+        let sections = Field::sections(self.selected_category_kind());
         let current = sections
             .iter()
             .position(|section| section.contains(&details_focus));
@@ -790,12 +790,8 @@ impl App {
             return Ok(false);
         };
 
-        // Snap focus to Note when viewing a numeric category (flags don't apply)
-        if self.selected_category_is_numeric()
-            && !Field::NUMERIC_SECTIONS
-                .iter()
-                .any(|section| section.contains(&details_focus))
-        {
+        // A field left focused on a category of another type.
+        if !details_focus.applies_to(self.selected_category_kind()) {
             details_focus = Field::Note;
             self.set_category_manager_details_focus(details_focus);
         }
@@ -1186,7 +1182,7 @@ impl App {
             ) => {
                 self.apply_category_inline_delete_confirm(aglet, category_id, category_name)?;
             }
-            (CategoryInlineAction::DeleteConfirm { .. }, KeyCode::Esc) => {
+            (CategoryInlineAction::DeleteConfirm { .. }, KeyCode::Esc | KeyCode::Char('n')) => {
                 self.set_category_manager_inline_action(None);
                 self.status = "Delete canceled".to_string();
             }
@@ -1434,7 +1430,7 @@ impl App {
                 let parent_id = if !child {
                     self.selected_category()
                         .and_then(|category| category.parent)
-                } else if self.selected_category_is_numeric()
+                } else if self.selected_category_kind() != CategoryValueKind::Tag
                     || self.selected_category_is_reserved()
                 {
                     None
@@ -1466,8 +1462,10 @@ impl App {
                     'g' => (Field::MatchCategoryName, "Match-category-name"),
                     _ => (Field::Actionable, "Actionable"),
                 };
-                if self.selected_category_is_numeric() {
-                    self.status = format!("{label} not applicable to numeric categories");
+                let kind = self.selected_category_kind();
+                if !field.applies_to(kind) {
+                    let kind = kind.label().to_ascii_lowercase();
+                    self.status = format!("{label} not applicable to {kind} categories");
                 } else {
                     self.toggle_selected_category_flag(aglet, field)?;
                 }

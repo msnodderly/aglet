@@ -97,6 +97,14 @@ pub struct LinkItemsResult {
     pub created: bool,
 }
 
+/// What `Aglet::restore_deleted_item` put back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoredItem {
+    pub item_id: ItemId,
+    /// Links not put back, mostly because the other item is deleted too.
+    pub missing_links: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CandidateDisposition {
     Skip,
@@ -856,8 +864,51 @@ impl<'a> Aglet<'a> {
         }
     }
 
-    pub fn delete_item(&self, item_id: ItemId, deleted_by: &str) -> Result<()> {
+    /// Returns the id of the deletion-log entry, for `restore_deleted_item`.
+    pub fn delete_item(&self, item_id: ItemId, deleted_by: &str) -> Result<Uuid> {
         self.store.delete_item(item_id, deleted_by)
+    }
+
+    /// Put a deleted item back as it was. A link to another deleted item
+    /// comes back when that one is restored too.
+    pub fn restore_deleted_item(&self, log_entry_id: Uuid) -> Result<RestoredItem> {
+        self.transaction(|| {
+            let links = self.store.get_deleted_item(log_entry_id)?.links;
+            let item_id = self.store.restore_deleted_item(log_entry_id)?;
+            let missing_links = links.len() - self.restore_links(&links)?;
+            for link in &links {
+                let other = link.other_end(item_id);
+                if !self.item_exists(other)? {
+                    self.store.add_link_to_deleted_item(other, link)?;
+                }
+            }
+            Ok(RestoredItem {
+                item_id,
+                missing_links,
+            })
+        })
+    }
+
+    /// Put removed links back, skipping any whose item is gone or that would
+    /// now close a dependency cycle. Returns how many are in place.
+    pub fn restore_links(&self, links: &[ItemLink]) -> Result<usize> {
+        let mut in_place = 0;
+        for link in links {
+            let (a, b) = (link.item_id, link.other_item_id);
+            if !self.item_exists(a)? || !self.item_exists(b)? {
+                continue;
+            }
+            if !self.store.item_link_exists(a, b, link.kind)? {
+                if link.kind == ItemLinkKind::DependsOn
+                    && self.ensure_depends_on_no_cycle(a, b).is_err()
+                {
+                    continue;
+                }
+                self.store.create_item_link(link)?;
+            }
+            in_place += 1;
+        }
+        Ok(in_place)
     }
 
     pub fn link_items_depends_on(
@@ -1401,6 +1452,13 @@ impl<'a> Aglet<'a> {
         })
     }
 
+    /// Whether a category that needs all its conditions also needs its name in
+    /// the text: always, unless text matching is off for the whole file.
+    fn all_mode_needs_text(&self) -> Result<bool> {
+        let cfg = self.store.get_classification_config()?;
+        Ok(cfg.literal_mode != LiteralClassificationMode::Off)
+    }
+
     fn process_category_change(&self, category_id: CategoryId) -> Result<EvaluateAllItemsResult> {
         let cfg = self.store.get_classification_config()?;
         let enable_implicit_string = cfg.should_run_continuously()
@@ -1426,6 +1484,7 @@ impl<'a> Aglet<'a> {
         self.transaction(|| {
             let options = ProcessOptions {
                 enable_implicit_string,
+                all_needs_text: self.all_mode_needs_text()?,
                 evaluation_context: evaluation_context.clone(),
                 ..ProcessOptions::default()
             };
@@ -1547,6 +1606,7 @@ impl<'a> Aglet<'a> {
             item_id,
             ProcessOptions {
                 enable_implicit_string,
+                all_needs_text: self.all_mode_needs_text()?,
                 evaluation_context: evaluation_context.clone(),
                 pending_action_triggers,
                 pending_intents,
