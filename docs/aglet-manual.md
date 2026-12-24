@@ -303,7 +303,8 @@ numeric category value or a date.
 Types  
 - Numeric column — shows a numeric category's value per item, and can
   carry a per-section summary (Sum, Avg, Min, Max, Count).
-- Date column — shows the When date.
+- Date column — shows When, a date category such as Due, or the Entry or
+  Done day. Entry and Done cannot be edited.
 - Category value — shows which subcategory of the heading applies. A
   heading with no subcategories gets its first ones from the names you
   type in its cells.
@@ -490,6 +491,9 @@ the category and unassigning clears the date, so
 `aglet list --exclude-category Reply` lists what has no reply. The
 word “due” in an item's text does not assign Due.
 
+In the TUI, press `Enter` on a date column cell, or press
+`a` on the item and type `due next friday`.
+
 Repeating items  
 When a repeating item is marked done, the next one gets each of these dates
 moved by as many days as When.
@@ -497,14 +501,13 @@ moved by as many days as When.
 Display  
 As a column in a view, it shows each item's date, and
 `--sort Due` puts the earliest first and items without one last.
-
-Note  
-In the TUI you can create a date category, see its dates, and sort by them.
-To set a date, use the command line.
+A column shows the day; the item view and `aglet show` also have
+the time.
 
 **See also**  
 [Numeric categories](#numeric-categories),
 [Columns](#columns),
+[Set a date under a category](aglet-tui.md#set-a-category-date),
 [CLI category commands](aglet-cli.md#cli-category-commands)
 
 ### Exclusive Categories

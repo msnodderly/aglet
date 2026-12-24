@@ -93,6 +93,31 @@ impl App {
         Self::parse_when_datetime_input_with_reference_date(input, jiff::Zoned::now().date())
     }
 
+    /// Sets the item's date under a date category, or clears it, as one undo
+    /// step.
+    fn set_category_date(
+        &mut self,
+        aglet: &Aglet<'_>,
+        item_id: ItemId,
+        category_id: CategoryId,
+        date: Option<DateTime>,
+    ) -> TuiResult<()> {
+        let assigned = aglet
+            .store()
+            .get_assignments_for_item(item_id)?
+            .contains_key(&category_id);
+        self.edit_item_undoably(aglet, item_id, &[], || {
+            if let Some(date) = date {
+                let origin = Some("manual:tui.date-edit".to_string());
+                let value = CategoryValue::Date(date);
+                aglet.assign_item_value_manual(item_id, category_id, value, origin)?;
+            } else if assigned {
+                aglet.unassign_item_manual(item_id, category_id)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Closes a name-input panel, returning to `mode` with `status`.
     fn finish_name_input(&mut self, mode: Mode, status: impl Into<String>) {
         self.input_panel = None;
@@ -261,6 +286,31 @@ impl App {
                     }
                 };
                 let item_id = target.item_id;
+                if let Some(category_id) = target.category_id {
+                    if inline_rule.is_some() {
+                        self.when_edit_target = Some(target);
+                        self.status =
+                            "Only When can repeat. Type one date, or Esc to cancel".to_string();
+                        return Ok(());
+                    }
+                    let name = self
+                        .category_name(category_id)
+                        .unwrap_or("Date")
+                        .to_string();
+                    let saved = self.set_category_date(aglet, item_id, category_id, parsed_when);
+                    self.refresh(aglet.store())?;
+                    self.set_item_selection_by_id(item_id);
+                    let status = match (saved, parsed_when) {
+                        (Ok(()), Some(date)) => format!(
+                            "{name} set to {}",
+                            aglet_core::dates::format_human_datetime(date)
+                        ),
+                        (Ok(()), None) => format!("{name} cleared"),
+                        (Err(err), _) => format!("{name} save failed: {err}"),
+                    };
+                    self.finish_name_input(Mode::Normal, status);
+                    return Ok(());
+                }
                 let saved = self.edit_item_undoably(aglet, item_id, &[], || {
                     let origin = Some("manual:tui.when-edit".to_string());
                     aglet.set_item_when_date(item_id, parsed_when, origin)?;

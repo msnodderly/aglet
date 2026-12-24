@@ -903,6 +903,11 @@ impl App {
                 "Reserved: no"
             }),
         ];
+        if row.value_kind == CategoryValueKind::Date {
+            info_lines.push(Line::from(
+                "Type: Date. Entering a date assigns it; text never does",
+            ));
+        }
         if is_numeric {
             let preview = format_numeric_cell(
                 Some(rust_decimal::Decimal::new(123456, 2)),

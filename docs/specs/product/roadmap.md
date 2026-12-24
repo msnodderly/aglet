@@ -1,6 +1,6 @@
 ---
 title: Product Roadmap
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Roadmap (Current Reality)
@@ -97,7 +97,13 @@ Exit criteria:
 Recurrence, suggestion review, classification modes, numeric values, and column
 totals have shipped. What is left:
 
-- Date values on categories: TUI, conditions, and datebook (`docs/plans/date-categories.md`).
+- Date values on categories: conditions and datebook (`docs/plans/date-categories.md`).
+
+## R8. PDF Output
+
+- Write a view to a PDF file, for reading or printing elsewhere. Aglet does not
+  talk to printers. Needs a plan: which views, page layout, and how the PDF is
+  made.
 
 ## 6. Evidence Anchors
 

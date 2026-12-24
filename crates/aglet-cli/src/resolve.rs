@@ -430,6 +430,10 @@ pub(crate) fn parse_sort_spec(arg: &str, categories: &[Category]) -> CliResult<S
         SortField::ItemText
     } else if raw_field.eq_ignore_ascii_case("when") {
         SortField::WhenDate
+    } else if raw_field.eq_ignore_ascii_case("entry") {
+        SortField::EntryDate
+    } else if raw_field.eq_ignore_ascii_case("done") {
+        SortField::DoneDate
     } else {
         SortField::Category(category_id_by_name(categories, raw_field)?)
     };

@@ -1,7 +1,7 @@
 ---
 title: Aglet against Lotus Agenda, from two 1992 courses
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Aglet against Lotus Agenda, from two 1992 courses
@@ -27,29 +27,29 @@ Some of the gaps have been closed since those tests. The tables below describe A
 | `export` left out numeric values | "Amount = 1500" |
 | `edit --when "every friday"` set the date but not the repeat | It sets both. So do `add --when` and a CSV date column |
 | `--set-when +7` was refused | It works, as does `-2` |
-| `view column add` took Entry and Done, then showed empty cells | Refused |
+| `view column add` took Entry and Done, then showed empty cells | They show the day, read-only |
 
 ## Summary
 
-ASM has six build exercises. Three can be done as written apart from how dates are shown, one works, and two need tags in place of date categories.
+ASM has six build exercises. Three can be done as written apart from how dates are shown, two work, and the project plan works apart from its End date in the datebook.
 
 | Exercise | Result | What stops it |
 |---|---|---|
-| ASM 4 projplan | Partly | No `Finish` date category, no End category in the datebook. Dependencies work. |
+| ASM 4 projplan | Partly | No End category in the datebook. Dependencies work. |
 | ASM 5 timelog | Works | Nothing. |
 | ASM 5 tasks | Works | No relative dates. Narrow columns are 8 wide, not 3. |
 | ASM 6 goals | Works | Nothing in this exercise. |
-| ASM 7 memos | Works another way | `Sent` and `Reply` must be tags with dates as child categories. |
+| ASM 7 memos | Works | Nothing. |
 | ASM 8 budget | Works | No relative dates. |
 
-The general course has procedures, not named exercises. Entering items, categories, columns, notes, views, filters, done and numeric columns work. Date phrases, date columns, matching symbols, making items from note text, and printing are the weak areas.
+The general course has procedures, not named exercises. Entering items, categories, columns, notes, views, filters, done and numeric columns work. Date phrases, matching symbols, making items from note text, and printing are the weak areas.
 
 ### Recommended order
 
-1. **User date categories.** This is the largest gap in the model, but also the most work, and tags with ISO dates cover memos and most of projplan until then. The datebook End category depends on it. Plan: `docs/plans/date-categories.md`.
+1. **The rest of date categories.** Conditions and datebooks cannot use one yet. The datebook End category depends on it. Plan: `docs/plans/date-categories.md`.
 2. **Date display format** on a When column (relative, day of week).
 
-I would not build printing, passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
+PDF output is on the roadmap, but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
 
 ## Gap table
 
@@ -57,7 +57,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 
 | Agenda feature | Source | Aglet status | Workaround | Blocks | Size |
 |---|---|---|---|---|---|
-| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Partly. `--type date` works from the CLI, and columns show and sort it. The TUI, conditions, and datebooks cannot use it yet | A tag parent with ISO dates as children | projplan, memos | Large: value kind, a date on the assignment, schema upgrade, column editor, sort, conditions, datebook source |
+| User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Mostly. `--type date` works in the CLI and TUI, with columns and sorting. Conditions and datebooks cannot use it yet | A tag parent with ISO dates as children | Nothing | Medium for what is left: conditions and the datebook source |
 | Datebook End category | ASM 4.4 | Not possible. An item sits on one date | None | projplan | Medium after date categories: change bucketing from a point to an overlap |
 | Sort sections alphabetically | ASM 7.4 | Not possible | Reorder the children with `J` / `K` in the category manager | Nothing | Small |
 | Sort the children of a category | LA 3.6 | Not possible | `J` / `K` one at a time | Nothing | Small |
@@ -71,7 +71,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 | Matching symbols ; , ! " ^ ~ ? * | LA 6.2 | Not possible, by decision | `;` as Also Match lines; `,` and `!` as profile conditions | Nothing | Medium |
 | Item or category from marked note text | LA 4.5 | Not possible | Retype it, or cut and paste | Nothing | Medium |
 | Note files: import, export, external | LA 4.6, 10.1 | Partly | `Ctrl-G` opens `$EDITOR`; CLI `edit --note-stdin` | Nothing | Small |
-| Printing views, categories, notes | LA 9.1, 9.2 | Not possible, by decision | `view show`, `export` | Nothing | None planned |
+| Printing views, categories, notes | LA 9.1, 9.2 | Not possible. PDF output is on the roadmap; printing to paper is not | `view show`, `export` | Nothing | Not sized; needs a plan |
 | Unindexed categories | LA 3.3 | Not possible | A normal category with Auto-match off | Nothing | Medium |
 | Collapse one section | LA 2.13 | Not possible. Empty sections can be collapsed or hidden for the whole view | - | Nothing | Small to medium |
 | Last view key, hop to next occurrence | LA 2.12, 2.13 | Not possible. `,` and `.` step in list order | View picker | Nothing | Small |
@@ -99,8 +99,8 @@ Agenda starts a new file with an Initial View and Initial Section to rename. Agl
 | Step | Result |
 |---|---|
 | Section `Task`, category `People` | Works |
-| `Finish` as a date category | Works from the CLI; the TUI shows it but cannot set it yet |
-| Columns People, When, Finish | Works; Finish as a tag |
+| `Finish` as a date category | Works |
+| Columns People, When, Finish | Works |
 | When and Finish 8 wide | Works: `W`, `8`, `Enter` |
 | Type people into the People column | Works. A new name creates the category |
 | Type start dates in When | Works |
@@ -112,19 +112,17 @@ Agenda starts a new file with an Initial View and Initial Section to rename. Agl
 
 TUI, verified:
 
-1. `c`, `n`, `People`, `Enter`. Repeat for `Task` and `Finish`. `Esc`.
+1. `c`, `n`, `People`, `Enter`. Repeat for `Task`. For `Finish`, press `Tab` and choose Date before `Enter`. `Esc`.
 2. `v`, `n`, `Tasks`, `Enter`. `Tab`, `f`, move to Task, `Space`, `Enter`. The section takes the name Task. `S`.
-3. `+`, `People`, `Enter`. `+`, `When`, `Enter`.
+3. `+`, `People`, `Enter`. `+`, `When`, `Enter`. `+`, `Finish`, `Enter`.
 4. `n`, task text, `Enter`. The item is assigned to Task.
-5. On a People cell: `Enter`, a name, `Enter`. On a When cell: `Enter`, `next monday`, `Enter`.
+5. On a People cell: `Enter`, a name, `Enter`. On a When or Finish cell: `Enter`, `next monday`, `Enter`.
 6. Task Assignments: `v`, `n`, name, `Enter`, `Tab`, `f`, People, `Space`, `Enter`, `Tab`, down to Section layout, `Enter`, `S`.
 7. Schedule: `v`, `n`, name, `Enter`, `t` for Datebook, `Tab`, `Enter` for Month, down twice to Anchor, `Enter` for Start of month, `S`.
 8. Dependency: on the dependent item `b`, part of the prerequisite's title, `Enter`. It gets an `&` mark.
 9. Hide dependents: `v`, `e`, `d`, `S`. `u` does the same for the session.
 10. `d` on the prerequisite, then `n` ("done only") to keep the link. The dependent item returns.
 11. Prerequisites: `Enter` or `p` on the dependent item shows "Blocked by open | ...". `list --blocked` lists all blocked items. There is no view of a whole chain.
-
-Finish workaround: type `2027-01-29` in the Finish column. It becomes a child category. It sorts correctly in ISO form, but "next friday" would become a category with that name, and the datebook cannot use it.
 
 Friction: a month by day is 31 lanes and about seven fit on the screen. In the view editor press `e` twice (Empty sections: Hide), or once to collapse. The category picker in the view editor has no search, so letters such as `k` move the cursor.
 
@@ -215,7 +213,7 @@ The new items appear in Weekly Tasks with `Goal`, as ASM 6.3 says. `i` in the it
 | Step | Result |
 |---|---|
 | Subject, To, Keywords | Works |
-| Sent and Reply as dates | Works another way: tags with ISO dates as children |
+| Sent and Reply as dates | Works, as date categories |
 | Memos view, columns, widths | Works |
 | Memo text in the note | Works: `o`, type, `Esc` |
 | Several keywords in one cell | Works: `Enter`, `Tab`, `Space` on each, `Enter` |
@@ -224,8 +222,8 @@ The new items appear in Weekly Tasks with `Goal`, as ASM 6.3 says. `i` in the it
 | Not Replied To (not assigned to Reply) | Works: `--exclude Reply` |
 
 ```bash
-aglet category create Sent --disable-implicit-string        # same for Subject, To, Reply, Keywords
-aglet category create 2026-12-20 --parent Sent
+aglet category create Subject --disable-implicit-string     # same for To, Keywords
+aglet category create Sent --type date                      # same for Reply
 aglet view create Memos
 aglet view section add Memos Subject --include Subject
 aglet view column add Memos 0 To --width 15                 # then Sent, Reply, Keywords
@@ -234,8 +232,6 @@ aglet view section add "Memos by recipient" To --include To --show-children
 aglet view create "Memos Not Replied To" --exclude Reply
 aglet view section add "Memos Not Replied To" Subject --include Subject
 ```
-
-Category names are unique in the file, so the same date cannot be under both Sent and Reply. A memo sent and another answered on the same day need different names, for example `Sent 2026-12-20` and `Reply 2026-12-20`.
 
 Friction: "Training budget for next year" gets a When date of 1 January 2027 from "next year".
 
@@ -283,7 +279,7 @@ A recurring item exists once, at its next date. Marking it done creates the next
 | Views, several sections, filters | LA 5.1 to 5.5 | Works. Each section is added separately, or all children at once with Section layout |
 | Hide column heads, number items, view protection | LA 5.1 | No such settings in the view editor or CLI |
 | Done date | LA 7.2 | Works: `d`. The date is always now |
-| Entry and Done date columns | LA 7.3 | Not possible. Refused in the CLI and not offered in the TUI |
+| Entry and Done date columns | LA 7.3 | Works, read-only, in the CLI and TUI |
 | Count, total, average, minimum, maximum | LA 7.6 | Works, one per column. Percent of total and negative style are missing |
 | Save, autosave, abandon | LA 8.1, 8.2 | Not needed. Each change is saved; `Ctrl-Z` and the deletion log undo |
 | Conditions | LA 10.1 | Profile and date conditions work. Text conditions only as Also Match terms |
@@ -303,7 +299,7 @@ A recurring item exists once, at its next date. Marking it done creates the next
 
 | Difference | Where |
 |---|---|
-| No printing | `docs/specs/product/target.md` section 6, "Never" |
+| No printing to paper | `docs/specs/product/target.md` section 6. PDF output is planned |
 | No calendar pop-up | Same list ("Calendar UI"); the datebook plan still has it as a deferred item 3b |
 | Macros deferred | `target.md` sections 2.7 and 6 |
 | No matching symbols or wildcards | `docs/plans/also-match-and-suffix-normalization.md`, Explicit Non-Goals |

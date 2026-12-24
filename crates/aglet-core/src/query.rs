@@ -47,6 +47,8 @@ fn compare_items_by_sort_key(
             key.direction,
         ),
         SortField::WhenDate => compare_optional(left.when_date, right.when_date, key.direction),
+        SortField::EntryDate => compare_present(left.created_at, right.created_at, key.direction),
+        SortField::DoneDate => compare_optional(left.done_date, right.done_date, key.direction),
         SortField::Category(category_id) => {
             let Some(category) = categories.iter().find(|c| c.id == category_id) else {
                 return Ordering::Equal;
@@ -206,6 +208,7 @@ pub fn section_column_header(
 /// TUI board and CLI `view show` so the two surfaces render identically.
 ///
 /// - `When` columns render the item's when-date humanely (midnight elided).
+/// - `Entry` and `Done` columns render the day alone.
 /// - Numeric headings render the assignment value via the category's
 ///   `numeric_format`.
 /// - Date headings render the item's date under them like a `When` column.
@@ -223,6 +226,12 @@ pub fn section_column_cell(
         ColumnKind::When => item
             .when_date
             .map(crate::dates::format_human_datetime)
+            .unwrap_or_else(|| "\u{2013}".to_string()),
+        ColumnKind::Entry | ColumnKind::Done => column
+            .kind
+            .date_source()
+            .and_then(|source| extract_item_date(item, source))
+            .map(|date| date.date().to_string())
             .unwrap_or_else(|| "\u{2013}".to_string()),
         ColumnKind::Standard => {
             let heading_category = categories

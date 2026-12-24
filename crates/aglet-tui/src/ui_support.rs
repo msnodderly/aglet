@@ -306,29 +306,11 @@ pub(super) struct BoardColumnLayout {
     pub(super) columns: Vec<BoardColumnSpec>,
 }
 
-/// Returns true if the category is eligible to be used as a board/section column heading.
-///
-/// Rules:
-/// - "Entry" and "Done" are never valid (reserved).
-/// - "When" is valid only if top-level.
-/// - Every other category is valid. One with no children gets its first ones
-///   from the names typed in the column.
-pub(super) fn is_valid_column_heading(category: &Category) -> bool {
-    column_heading_ineligibility_reason(category).is_none()
-}
-
-pub(super) fn column_heading_ineligibility_reason(category: &Category) -> Option<&'static str> {
-    if category.name.eq_ignore_ascii_case("When") {
-        return category.parent.is_some().then_some("nested When");
-    }
-    is_reserved_category_name(&category.name).then_some("reserved")
-}
-
 /// Whether a column for `category` would have nothing to show yet.
 pub(super) fn is_empty_tag(category: &Category) -> bool {
     category.children.is_empty()
         && category.value_kind == CategoryValueKind::Tag
-        && !category.name.eq_ignore_ascii_case("When")
+        && !is_reserved_category_name(&category.name)
 }
 
 /// The narrowest a board column gets.
@@ -337,15 +319,6 @@ pub(super) const MIN_COLUMN_WIDTH: usize = 8;
 /// Width a configured column asks for, at least [`MIN_COLUMN_WIDTH`].
 pub(super) fn configured_column_width(column: &Column) -> usize {
     (column.width as usize).max(MIN_COLUMN_WIDTH)
-}
-
-/// Determine the ColumnKind for a given heading category.
-pub(super) fn column_kind_for_heading(category: &Category) -> ColumnKind {
-    if category.name.eq_ignore_ascii_case("When") {
-        ColumnKind::When
-    } else {
-        ColumnKind::Standard
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -1127,46 +1100,6 @@ mod tests {
     fn wrap_text_for_board_cell_clamped_adds_ellipsis_on_last_line() {
         let lines = wrap_text_for_board_cell_clamped("alpha beta gamma delta", 10, 2);
         assert_eq!(lines, vec!["alpha beta", "gamma..."]);
-    }
-
-    #[test]
-    fn is_valid_column_heading_accepts_numeric_leaf() {
-        let mut cat = make_category("Cost");
-        cat.value_kind = CategoryValueKind::Numeric;
-        assert!(is_valid_column_heading(&cat));
-    }
-
-    #[test]
-    fn is_valid_column_heading_accepts_an_empty_tag_but_not_done() {
-        assert!(is_valid_column_heading(&make_category("Contacts")));
-        assert!(!is_valid_column_heading(&make_category("Done")));
-    }
-
-    #[test]
-    fn is_valid_column_heading_accepts_non_leaf_tag() {
-        let mut cat = make_category("Status");
-        cat.children = vec![CategoryId::new_v4()];
-        assert!(is_valid_column_heading(&cat));
-    }
-
-    #[test]
-    fn is_valid_column_heading_rejects_entry() {
-        let mut cat = make_category("Entry");
-        cat.children = vec![CategoryId::new_v4()];
-        assert!(!is_valid_column_heading(&cat));
-    }
-
-    #[test]
-    fn is_valid_column_heading_accepts_toplevel_when() {
-        let cat = make_category("When");
-        assert!(is_valid_column_heading(&cat));
-    }
-
-    #[test]
-    fn is_valid_column_heading_rejects_non_toplevel_when() {
-        let mut cat = make_category("When");
-        cat.parent = Some(CategoryId::new_v4());
-        assert!(!is_valid_column_heading(&cat));
     }
 
     // --- right_pad_cell tests ---

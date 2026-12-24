@@ -1,6 +1,6 @@
 ---
 title: Backlog Tasks
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Tasks: Aglet (Current Roadmap)
@@ -139,7 +139,7 @@ Goal: close major v0.6 deferred capability gaps.
 - [x] T050 Implement recurrence data model + next-instance generation on done.
 - [x] T051 Implement suggestion queue/review flow and rejected-suggestion memory behavior.
 - [x] T052 Implement assignment modes (off / suggest and review / auto-apply).
-- [~] T053 Implement typed value columns. Numeric values shipped; dates have storage and CLI, with the TUI, conditions, and datebook still to do in `docs/plans/date-categories.md`.
+- [~] T053 Implement typed value columns. Numeric values shipped; dates work in the CLI and TUI, with conditions and the datebook still to do in `docs/plans/date-categories.md`.
 - [x] T054 Implement view computations: a sum, average, minimum, maximum, or count per column.
 
 Checkpoint:

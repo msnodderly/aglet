@@ -242,6 +242,109 @@ fn done_acts_on_the_one_selected_item_not_the_one_under_the_cursor() {
     }
 }
 
+/// A board with one undated item and the columns named, in order.
+fn date_board(columns: &[&str]) -> (Harness, ItemId) {
+    let store = Store::open_memory().expect("memory store");
+    let mut due = Category::new("Due".to_string());
+    due.value_kind = CategoryValueKind::Date;
+    store.create_category(&due).expect("create Due");
+    let categories = store.get_hierarchy().expect("categories");
+    let mut view = View::new("Board".to_string());
+    view.sections.push(Section {
+        title: "All".to_string(),
+        columns: columns
+            .iter()
+            .map(|name| Column {
+                kind: ColumnKind::for_heading(name),
+                heading: categories.iter().find(|c| c.name == *name).unwrap().id,
+                width: Column::DEFAULT_WIDTH,
+                summary_fn: None,
+            })
+            .collect(),
+        ..Section::default()
+    });
+    store.create_view(&view).expect("create view");
+    let item = Item::new("Write the report".to_string());
+    Aglet::new(&store, &SubstringClassifier)
+        .create_item(&item)
+        .expect("create item");
+    let mut h = Harness::with_store(store);
+    h.view("Board");
+    (h, item.id)
+}
+
+/// The item's date under Due.
+fn due(h: &Harness, item_id: ItemId) -> Option<String> {
+    let item = h.store.get_item(item_id).expect("load item");
+    let date = item.assignments.values().find_map(|a| a.date_value)?;
+    Some(date.date().to_string())
+}
+
+#[test]
+fn a_date_column_sets_changes_and_clears_a_date_and_undoes_each() {
+    let (mut h, id) = date_board(&["Due"]);
+    h.keys("<Right> <Enter>");
+    assert!(h.screen().contains("Edit Due"), "{}", h.screen());
+    h.type_text("every friday").keys("<Enter>");
+    assert!(
+        h.screen().contains("Only When can repeat"),
+        "{}",
+        h.screen()
+    );
+    h.keys("<C-u>").type_text("2027-01-08").keys("<Enter>");
+    assert_eq!(due(&h, id).as_deref(), Some("2027-01-08"));
+    assert!(h.screen().contains("2027-01-08"), "{}", h.screen());
+
+    h.keys("<Enter> <C-u>")
+        .type_text("2027-01-15")
+        .keys("<Enter>");
+    assert_eq!(due(&h, id).as_deref(), Some("2027-01-15"));
+    h.keys("<Enter> <C-u> <Enter>");
+    assert_eq!(due(&h, id), None);
+
+    for expected in [Some("2027-01-15"), Some("2027-01-08"), None] {
+        h.keys("<C-z>");
+        assert_eq!(due(&h, id).as_deref(), expected);
+    }
+    for expected in [Some("2027-01-08"), Some("2027-01-15"), None] {
+        h.keys("<C-y>");
+        assert_eq!(due(&h, id).as_deref(), expected);
+    }
+}
+
+#[test]
+fn the_item_view_sets_a_date_by_category_name() {
+    let (mut h, id) = date_board(&[]);
+    // Enter on the bare name asks for the date.
+    h.keys("a").type_text("due").keys("<Enter>");
+    assert!(h.screen().contains("Type a date for Due"), "{}", h.screen());
+    h.type_text("jan 8, 2027").keys("<Enter>");
+    assert_eq!(due(&h, id).as_deref(), Some("2027-01-08"));
+    assert!(
+        h.screen().contains("Due set to 2027-01-08"),
+        "{}",
+        h.screen()
+    );
+}
+
+#[test]
+fn entry_and_done_columns_show_their_day_and_cannot_be_edited() {
+    let (mut h, id) = date_board(&["Entry", "Done"]);
+    let today = jiff::Zoned::now().date().to_string();
+    assert_eq!(h.screen().matches(&today).count(), 1, "{}", h.screen());
+    h.keys("<Right> <Enter>");
+    assert!(h.screen().contains("It cannot change"), "{}", h.screen());
+    h.keys("s");
+    assert!(h.screen().contains("Entry asc"), "{}", h.screen());
+
+    Aglet::new(&h.store, &SubstringClassifier)
+        .mark_item_done(id)
+        .expect("mark done");
+    let store = &h.store;
+    h.app.refresh(store).expect("refresh");
+    assert_eq!(h.screen().matches(&today).count(), 2, "{}", h.screen());
+}
+
 #[test]
 fn undoing_a_delete_keeps_the_date_under_a_category() {
     let store = Store::open_memory().expect("memory store");

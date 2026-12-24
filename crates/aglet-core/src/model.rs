@@ -1196,8 +1196,10 @@ pub enum SortDirection {
 pub enum SortField {
     ItemText,
     WhenDate,
-    /// A numeric category sorts by its value, and an exclusive one by the order
-    /// of its children. Any other category sorts by the names of the item's
+    EntryDate,
+    DoneDate,
+    /// A date category sorts by its date, a numeric one by its value, and an
+    /// exclusive one by the order of its children. Any other category sorts by the names of the item's
     /// assigned children, or by its own name when it has none.
     Category(CategoryId),
 }
@@ -1211,8 +1213,36 @@ pub struct SortKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ColumnKind {
     When,
+    /// The day the item was added. Read-only.
+    Entry,
+    /// The day the item was marked done. Read-only.
+    Done,
     #[default]
     Standard,
+}
+
+impl ColumnKind {
+    /// The kind of column that `heading` names.
+    pub fn for_heading(heading: &str) -> Self {
+        [Self::When, Self::Entry, Self::Done]
+            .into_iter()
+            .find(|kind| {
+                kind.date_source()
+                    .is_some_and(|source| source.label().eq_ignore_ascii_case(heading))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The item date the column shows. A standard column depends on its
+    /// category instead.
+    pub fn date_source(self) -> Option<DateSource> {
+        match self {
+            Self::When => Some(DateSource::When),
+            Self::Entry => Some(DateSource::Entry),
+            Self::Done => Some(DateSource::Done),
+            Self::Standard => None,
+        }
+    }
 }
 
 cycling_enum! {
@@ -1247,6 +1277,8 @@ impl Column {
     pub fn sort_field(&self) -> SortField {
         match self.kind {
             ColumnKind::When => SortField::WhenDate,
+            ColumnKind::Entry => SortField::EntryDate,
+            ColumnKind::Done => SortField::DoneDate,
             ColumnKind::Standard => SortField::Category(self.heading),
         }
     }

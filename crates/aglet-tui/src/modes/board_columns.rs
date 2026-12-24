@@ -30,6 +30,11 @@ pub(super) fn write_child_diff(
     Ok(())
 }
 
+/// Whether a column of this kind shows a date only Aglet sets.
+fn is_read_only(kind: ColumnKind) -> bool {
+    matches!(kind, ColumnKind::Entry | ColumnKind::Done)
+}
+
 impl App {
     pub(crate) fn board_add_column_input_text(&self) -> Option<&str> {
         self.board_add_column.as_ref().map(|s| s.input.text())
@@ -192,17 +197,20 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Valid column headings not yet in the add-column picker's section. The
-    /// empty categories, most of them tags, come after the ones with something
-    /// to show.
+    /// Column headings not yet in the add-column picker's section. Entry and
+    /// Done come after the ones that can be edited, and the empty categories,
+    /// most of them tags, after everything with something to show.
     fn board_add_column_scope_ids(&self) -> Vec<CategoryId> {
         let existing = self.board_add_column_section_headings();
         let mut headings: Vec<&Category> = self
             .categories
             .iter()
-            .filter(|c| is_valid_column_heading(c) && !existing.contains(&c.id))
+            .filter(|c| !existing.contains(&c.id))
             .collect();
-        headings.sort_by_key(|c| is_empty_tag(c));
+        headings.sort_by_key(|c| {
+            let read_only = is_read_only(ColumnKind::for_heading(&c.name));
+            (is_empty_tag(c), read_only)
+        });
         headings.iter().map(|c| c.id).collect()
     }
 
@@ -317,14 +325,9 @@ impl App {
             self.status = "Selected category no longer exists".to_string();
             return Ok(());
         };
-        if !is_valid_column_heading(heading) {
-            self.status = format!("'{}' is reserved and cannot be a column", heading.name);
-            return Ok(());
-        }
-
         let is_empty = is_empty_tag(heading);
         let column = Column {
-            kind: column_kind_for_heading(heading),
+            kind: ColumnKind::for_heading(&heading.name),
             heading: category_id,
             width: Column::DEFAULT_WIDTH,
             summary_fn: None,
@@ -487,9 +490,17 @@ impl App {
         let Some(meta) = self.current_category_direct_edit_column_meta() else {
             return;
         };
-        if meta.column_kind == ColumnKind::When {
-            self.open_when_column_editor(&meta);
-            return;
+        match meta.column_kind {
+            ColumnKind::When => return self.open_date_column_editor(&meta, None),
+            ColumnKind::Entry => {
+                self.status = "Entry is the day the item was added. It cannot change".to_string();
+                return;
+            }
+            ColumnKind::Done => {
+                self.status = "Done is the day the item was marked done. d marks it".to_string();
+                return;
+            }
+            ColumnKind::Standard => {}
         }
         let (value_kind, is_exclusive) = self
             .category_by_id(meta.parent_id)
@@ -500,12 +511,7 @@ impl App {
                 return;
             }
             CategoryValueKind::Date => {
-                self.status = format!(
-                    "Set this date with: aglet edit {} --value \"{}=friday\"",
-                    &meta.item_id.to_string()[..8],
-                    meta.parent_name
-                );
-                return;
+                return self.open_date_column_editor(&meta, Some(meta.parent_id));
             }
             CategoryValueKind::Tag => {}
         }
@@ -535,18 +541,28 @@ impl App {
         self.clamp_category_column_picker_list_index();
     }
 
-    fn open_when_column_editor(&mut self, meta: &CategoryDirectEditColumnMeta) {
+    /// The date field for When, or for the date category `category_id`.
+    fn open_date_column_editor(
+        &mut self,
+        meta: &CategoryDirectEditColumnMeta,
+        category_id: Option<CategoryId>,
+    ) {
         let current_value = self
             .selected_item()
-            .and_then(|item| item.when_date)
+            .and_then(|item| match category_id {
+                Some(id) => item.assignments.get(&id)?.date_value,
+                None => item.when_date,
+            })
             .map(aglet_core::dates::format_human_datetime)
             .unwrap_or_default();
         self.when_edit_target = Some(WhenEditTarget {
             item_id: meta.item_id,
+            category_id,
         });
-        self.input_panel = Some(input_panel::InputPanel::new_when_date_input(
+        self.input_panel = Some(input_panel::InputPanel::new_date_input(
             &current_value,
             &meta.item_label,
+            &meta.parent_name,
         ));
         self.name_input_context = Some(NameInputContext::WhenDateEdit);
         self.mode = Mode::InputPanel;
