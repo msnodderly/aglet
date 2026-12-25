@@ -3,7 +3,7 @@ use super::*;
 use crate::harness::Harness;
 use crate::Mode;
 use aglet_core::model::DatebookConfig;
-use aglet_core::model::{DateSource, DatebookInterval, DatebookPeriod};
+use aglet_core::model::{CategoryValue, DateSource, DatebookInterval, DatebookPeriod};
 
 /// `fixture` with the side pane shown.
 fn with_pane() -> Fixture {
@@ -525,4 +525,63 @@ fn a_datebook_of_a_date_category_sets_that_date_on_a_new_item() {
     assert_eq!(h.slot_items(), ["Send the report 2031-02-03"]);
     h.keys("<C-z>");
     assert!(h.store.list_items().expect("items").is_empty());
+}
+
+#[test]
+fn a_datebook_with_an_end_keeps_the_cursor_on_the_day_it_is_on() {
+    let store = Store::open_memory().expect("memory store");
+    let mut finish = Category::new("Finish".to_string());
+    finish.value_kind = CategoryValueKind::Date;
+    store.create_category(&finish).expect("create Finish");
+    let mut h = Harness::with_store(store);
+    // Date source is When; the row under it is the End date.
+    h.keys("v n").type_text("Schedule");
+    h.keys("<Enter> t <Tab> j j j j");
+    h.press_until("<Space>", 4, |app| {
+        let config = &app.view_edit_state.as_ref().unwrap().draft.datebook_config;
+        config.as_ref().unwrap().end_source == Some(DateSource::Category(finish.id))
+    });
+    let screen = h.screen();
+    let shown = |line: &str| line.contains("End date") && line.contains("Finish");
+    assert!(screen.lines().any(shown), "{screen}");
+    h.keys("S").view("Schedule");
+
+    h.app.slot_index = 1;
+    let (_, start) = h.app.datebook_slot_date().expect("a dated section");
+    h.keys("n").type_text("Paint").keys("<Enter>");
+    let id = h.app.selected_item_id().expect("added");
+    let end = CategoryValue::Date(start + jiff::Span::new().days(3));
+    let classifier = SubstringClassifier;
+    Aglet::new(&h.store, &classifier)
+        .assign_item_value_manual(id, finish.id, end, None)
+        .expect("set Finish");
+    h.refresh();
+    let held = |h: &Harness| -> Vec<usize> {
+        let slots = h.app.slots.iter().enumerate();
+        let held = slots.filter(|(_, slot)| slot.items.iter().any(|item| item.id == id));
+        held.map(|(index, _)| index).collect()
+    };
+    assert_eq!(held(&h), [1, 2, 3, 4]);
+
+    // Editing it on its third day, or marking it done, leaves the cursor there.
+    h.app.slot_index = 3;
+    h.keys("<Enter> e")
+        .type_text(" the wall")
+        .keys("<Enter> <Esc>");
+    assert_eq!(h.app.slot_index, 3);
+    assert_eq!(
+        h.app.selected_item().expect("selected").text,
+        "Paint the wall"
+    );
+    h.keys("d");
+    assert!(h.app.selected_item().expect("selected").is_done);
+    assert_eq!(h.app.slot_index, 3);
+
+    // An item that leaves the day is followed to where it went.
+    Aglet::new(&h.store, &classifier)
+        .set_item_when_date(id, Some(start + jiff::Span::new().days(3)), None)
+        .expect("move it");
+    h.refresh();
+    h.app.set_item_selection_by_id(id);
+    assert_eq!((h.app.slot_index, held(&h)), (4, vec![4]));
 }

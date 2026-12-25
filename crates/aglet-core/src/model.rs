@@ -1169,7 +1169,12 @@ pub struct DatebookConfig {
     pub period: DatebookPeriod,
     pub interval: DatebookInterval,
     pub anchor: DatebookAnchor,
+    /// The date that places an item, or its start when `end_source` is set.
     pub date_source: DateSource,
+    /// The date an item ends on. It is then in every section from its start to
+    /// its end; see [`crate::query::datebook_item_span`].
+    #[serde(default)]
+    pub end_source: Option<DateSource>,
     /// How to display empty time-slot sections.
     #[serde(default)]
     pub empty_sections: EmptySections,
@@ -1204,6 +1209,7 @@ impl Default for DatebookConfig {
             interval: DatebookInterval::Daily,
             anchor: DatebookAnchor::StartOfWeek,
             date_source: DateSource::When,
+            end_source: None,
             empty_sections: EmptySections::default(),
             browse_offset: 0,
             browse_interval_offset: 0,

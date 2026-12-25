@@ -359,12 +359,22 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
             interval,
             anchor,
             date_source,
+            end_source,
         } => {
+            let categories = store.get_hierarchy()?;
+            let date_source = date_source_by_name(&categories, &date_source)?;
+            let end_source = end_source
+                .map(|name| date_source_by_name(&categories, &name))
+                .transpose()?;
+            if end_source == Some(date_source) {
+                return Err("--end-source is the same date as --date-source".into());
+            }
             let config = DatebookConfig {
                 period: period.into_model(),
                 interval: interval.into_model(),
                 anchor: anchor.into_model(),
-                date_source: date_source_by_name(&store.get_hierarchy()?, &date_source)?,
+                date_source,
+                end_source,
                 ..Default::default()
             };
             if !config.is_valid() {

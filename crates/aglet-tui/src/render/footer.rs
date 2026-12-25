@@ -394,10 +394,7 @@ impl App {
                 ViewEditRegion::Criteria if state.name_focused => return Some("Name"),
                 ViewEditRegion::Criteria if state.view_type_focused => return Some("View type"),
                 ViewEditRegion::Criteria => return Some("Filter criteria"),
-                ViewEditRegion::Datebook => (
-                    &["Period", "Interval", "Anchor", "Date source"],
-                    state.datebook_field_index,
-                ),
+                ViewEditRegion::Datebook => (&Self::DATEBOOK_FIELDS, state.datebook_field_index),
                 ViewEditRegion::Unmatched => (
                     &[
                         "Date range include",

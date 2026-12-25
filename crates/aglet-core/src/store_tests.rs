@@ -1303,15 +1303,22 @@ fn a_date_category_in_use_cannot_be_deleted() {
         ..DatebookConfig::default()
     });
     store.create_view(&deadlines).unwrap();
+    let mut schedule = View::new("Schedule".to_string());
+    schedule.datebook_config = Some(DatebookConfig {
+        end_source: Some(source),
+        ..DatebookConfig::default()
+    });
+    store.create_view(&schedule).unwrap();
 
     let error = store.delete_category(due.id).unwrap_err().to_string();
     assert!(
-        error.contains("a condition on Late, the datebook Deadlines"),
+        error.contains("a condition on Late, the datebook Deadlines, the datebook Schedule"),
         "{error}"
     );
 
     store.delete_category(late.id).unwrap();
     store.delete_view(deadlines.id).unwrap();
+    store.delete_view(schedule.id).unwrap();
     store.delete_category(due.id).unwrap();
 }
 

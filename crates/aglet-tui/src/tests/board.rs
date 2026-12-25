@@ -277,4 +277,12 @@ fn stepping_a_datebook_past_its_last_items_keeps_the_cursor_on_a_shown_section()
     assert!(h.screen().contains("Pay rent"), "{}", h.screen());
     h.keys("J J");
     assert!(h.screen().contains("Pay rent"), "{}", h.screen());
+
+    // Going to today when today is one of the hidden sections.
+    let tomorrow = today.tomorrow().expect("date").at(0, 0, 0, 0);
+    item.when_date = Some(tomorrow);
+    h.store.update_item(&item).expect("update item");
+    h.refresh().keys("0");
+    let selected = h.app.selected_item().map(|item| item.text.as_str());
+    assert_eq!(selected, Some("Pay rent"));
 }

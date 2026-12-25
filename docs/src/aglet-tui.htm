@@ -988,19 +988,22 @@ aglet view section update &lt;VIEW&gt; 0 --clear-sort</code></pre></dd>
   <dt>TUI steps</dt>
   <dd>In the view picker, press <code>n</code>, type a name, and press
       <code>Enter</code>. Then <code>t</code> sets the view type to Datebook,
-      <code>Tab</code> goes to its period, interval, anchor, and date source,
+      <code>Tab</code> goes to its period, interval, anchor, date source, and end date,
       which <code>Enter</code> changes, and <code>S</code> saves.</dd>
   <dt>CLI steps</dt>
   <dd><pre><code>aglet view create-datebook "Scheduling" --period month --interval weekly
-aglet view create-datebook "Deadlines" --date-source Due</code></pre></dd>
+aglet view create-datebook "Deadlines" --date-source Due
+aglet view create-datebook "Schedule" --end-source Finish</code></pre></dd>
   <dt>How it works</dt>
   <dd>A datebook view is a distinct view type that groups items by their When,
       Entry, or Done date, or by a date category such as Due, into date-interval buckets (days, weeks, etc.). It is ideal for upcoming
-      work, appointments, renewals, and deadlines.</dd>
+      work, appointments, renewals, and deadlines. With an
+      <a href="aglet-manual.htm#datebook-views">end date</a>, an item is in every
+      bucket from its start to its end.</dd>
   <dt>Add an item</dt>
   <dd><code>n</code> gives the new item the date of the section it is added in:
       When, or Due in a datebook of Due. In a When datebook, a date in the title
-      wins. In a datebook of Entry or Done it sets no date.</dd>
+      wins. In a datebook of Entry or Done it sets no date. It never sets the end.</dd>
   <dt>Note</dt>
   <dd>A standard view and a datebook view are different types; one cannot be
       converted into the other.</dd>

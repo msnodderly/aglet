@@ -28,10 +28,11 @@ Some of the gaps have been closed since those tests. The tables below describe A
 | `edit --when "every friday"` set the date but not the repeat | It sets both. So do `add --when` and a CSV date column |
 | `--set-when +7` was refused | It works, as does `-2` |
 | `view column add` took Entry and Done, then showed empty cells | They show the day, read-only |
+| A datebook put an item on one date only | An End date puts it in every interval from its start to its end |
 
 ## The exercises done again on 0.3.0
 
-On 24 December 2026 all six exercises were done from start to finish in the TUI, key by key, by a script that checks the screen after each step. The first pass was on 0.3.0, the last on 0.3.0 with the fixes below. All six finish. Two things the course asks for are still missing: the End category in the project plan's datebook, and relative dates in columns (tasks and budget).
+On 24 December 2026 all six exercises were done from start to finish in the TUI, key by key, by a script that checks the screen after each step. The first pass was on 0.3.0, the last on 0.3.0 with the fixes below. All six finish. Two things the course asks for were still missing: the End category in the project plan's datebook, which has been added since, and relative dates in columns (tasks and budget).
 
 Faults they turned up, now fixed:
 
@@ -59,11 +60,11 @@ Still awkward:
 
 ## Summary
 
-ASM has six build exercises. Three can be done as written apart from how dates are shown, two work, and the project plan works apart from its End date in the datebook.
+ASM has six build exercises. Four can be done as written apart from how dates are shown, and two work.
 
 | Exercise | Result | What stops it |
 |---|---|---|
-| ASM 4 projplan | Partly | No End category in the datebook. Dependencies work. |
+| ASM 4 projplan | Works | Nothing. |
 | ASM 5 timelog | Works | Nothing. |
 | ASM 5 tasks | Works | No relative dates. Narrow columns are 8 wide, not 3. |
 | ASM 6 goals | Works | Nothing in this exercise. |
@@ -74,8 +75,7 @@ The general course has procedures, not named exercises. Entering items, categori
 
 ### Recommended order
 
-1. **The datebook End category.** Date categories are done (`docs/plans/date-categories.md`), so an item can hold an end date. The datebook does not use it yet. Plan: `docs/plans/datebook-end-date.md`.
-2. **Date display format** on a When column (relative, day of week).
+1. **Date display format** on a When column (relative, day of week).
 
 PDF output is planned (`docs/plans/pdf-output.md`), but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
 
@@ -86,7 +86,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 | Agenda feature | Source | Aglet status | Workaround | Blocks | Size |
 |---|---|---|---|---|---|
 | User-defined date categories | ASM 2.8, 4.3, 7.3; LA 7.1 | Works. `--type date` in the CLI and TUI, with columns, sorting, conditions, and datebooks | - | Nothing | None needed |
-| Datebook End category | ASM 4.4 | Not possible. An item sits on one date | None | projplan | Medium: change bucketing from a point to an overlap |
+| Datebook End category | ASM 4.4 | Works. End date in the view editor, `--end-source` in the CLI | - | Nothing | None needed |
 | Sort sections alphabetically | ASM 7.4 | Not possible | Reorder the children with `J` / `K` in the category manager | Nothing | Small |
 | Sort the children of a category | LA 3.6 | Not possible | `J` / `K` one at a time | Nothing | Small |
 | Date phrases | LA 7.4, 7.5 | Partly (table below) | Type ISO dates | All, lightly | Medium, all in `dates.rs` |
@@ -133,7 +133,7 @@ Agenda starts a new file with an Initial View and Initial Section to rename. Agl
 | Type people into the People column | Works. A new name creates the category |
 | Type start dates in When | Works |
 | View Task Assignments, children of People | Works |
-| View Schedule, datebook, month, daily | Works, without an End category |
+| View Schedule, datebook, month, daily, End category Finish | Works |
 | Set dependencies, hide dependent items | Works |
 | Mark prerequisites done, dependents return | Works |
 | Show View for prerequisites | Works another way |
@@ -146,7 +146,7 @@ TUI, verified:
 4. `n`, task text, `Enter`. The item is assigned to Task.
 5. On a People cell: `Enter`, a name, `Enter`. On a When or Finish cell: `Enter`, `next monday`, `Enter`.
 6. Task Assignments: `v`, `n`, name, `Enter`, `Tab`, `f`, People, `Space`, `Enter`, `Tab`, down to Section layout, `Enter`, `S`.
-7. Schedule: `v`, `n`, name, `Enter`, `t` for Datebook, `Tab`, `Enter` for Month, down twice to Anchor, `Enter` for Start of month, `S`.
+7. Schedule: `v`, `n`, name, `Enter`, `t` for Datebook, `Tab`, `Enter` for Month, which sets the Anchor to Start of month, down four times to End date, `Enter` until it says Finish, `S`.
 8. Dependency: on the dependent item `b`, part of the prerequisite's title, `Enter`. It gets an `&` mark.
 9. Hide dependents: `v`, `e`, `d`, `S`. `u` does the same for the session.
 10. `d` on the prerequisite, then `n` ("done only") to keep the link. The dependent item returns.

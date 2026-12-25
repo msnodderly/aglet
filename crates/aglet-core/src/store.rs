@@ -1011,7 +1011,9 @@ impl Store {
             .into_iter()
             .filter(|view| {
                 let config = view.datebook_config.as_ref();
-                config.is_some_and(|config| config.date_source == source)
+                config.is_some_and(|config| {
+                    config.date_source == source || config.end_source == Some(source)
+                })
             })
             .map(|view| format!("the datebook {}", view.name));
         Ok(conditions.chain(datebooks).collect())
