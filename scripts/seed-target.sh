@@ -40,8 +40,9 @@ mkdir -p "$partial"
 
 # Cargo tells whether a crate is up to date by file times, and the main checkout
 # may have been built after this worktree was made. Without its records, cargo
-# has to compile the aglet crates from the source that is here.
-rm -rf "$partial"/debug/.fingerprint/aglet-*
+# has to compile the aglet crates from the source that is here. Newer cargo
+# versions keep the records in build/, older ones in .fingerprint/.
+rm -rf "$partial"/debug/{.fingerprint,build}/aglet-*
 
 mv "$partial" "$to"
 echo "seed-target: copied compiled dependencies from $from"
