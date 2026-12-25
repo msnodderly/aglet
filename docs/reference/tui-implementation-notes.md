@@ -1,6 +1,6 @@
 ---
 title: TUI Implementation Notes
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # TUI Implementation Notes
@@ -122,6 +122,9 @@ this file as a routing checklist when changing the named area.
 - TUI auto-refresh interval is DB-backed in `app_settings` under
   `tui.auto_refresh_interval`. Load on startup, persist on `Ctrl-R`, and
   tolerate unknown/missing values by falling back to off.
+- An auto-refresh tick reloads only if `Store::revision()` or the local date
+  differs from `App::loaded_from`. A view that depends on anything else that
+  changes by itself, such as the time of day, must add it to `load_source`.
 - The TUI run loop should redraw only after state changes, not on every idle
   poll wakeup.
 - Clap help coverage depends on per-argument doc comments in parser enums; keep

@@ -340,6 +340,9 @@ impl Default for Tick {
     }
 }
 
+/// The store revision and local date the board was loaded from.
+type LoadSource = ((i64, u64), jiff::civil::Date);
+
 #[derive(Default)]
 struct App {
     mode: Mode,
@@ -353,6 +356,8 @@ struct App {
     show_pane: bool,
     /// The pane shows why the item has its categories (`i`).
     pane_info: bool,
+    /// Set by a complete `refresh`; auto-refresh reloads when it is out of date.
+    loaded_from: Option<LoadSource>,
     all_items: Vec<Item>,
     item_links_by_item_id: HashMap<ItemId, ItemLinksForItem>,
     blocked_item_ids: HashSet<ItemId>,

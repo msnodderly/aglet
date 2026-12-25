@@ -201,6 +201,8 @@ impl App {
         Ok(())
     }
 
+    /// Reloads when auto-refresh is due and there is something new to show.
+    /// Returns whether it reloaded.
     pub(crate) fn maybe_run_auto_refresh(&mut self, aglet: &Aglet<'_>) -> TuiResult<bool> {
         let due = self
             .auto_refresh_interval
@@ -208,12 +210,22 @@ impl App {
             .is_some_and(|interval| {
                 self.mode == Mode::Normal && self.auto_refresh_last_tick.0.elapsed() >= interval
             });
-        if due {
-            self.maybe_run_temporal_reevaluation(aglet)?;
-            self.refresh(aglet.store())?;
-            self.auto_refresh_last_tick = Tick(Instant::now());
+        if !due {
+            return Ok(false);
         }
-        Ok(due)
+        self.maybe_run_temporal_reevaluation(aglet)?;
+        let changed = self.loaded_from != Some(Self::load_source(aglet.store())?);
+        if changed {
+            self.refresh(aglet.store())?;
+        }
+        self.auto_refresh_last_tick = Tick(Instant::now());
+        Ok(changed)
+    }
+
+    /// What a reload depends on besides the state of `App`. The date moves
+    /// datebook windows.
+    fn load_source(store: &Store) -> TuiResult<LoadSource> {
+        Ok((store.revision()?, jiff::Zoned::now().date()))
     }
 
     pub(crate) fn is_horizontal_section_flow(&self) -> bool {
@@ -323,6 +335,8 @@ impl App {
     }
 
     pub(crate) fn refresh(&mut self, store: &Store) -> TuiResult<()> {
+        // Read before the data, so a commit during the load counts as new.
+        let source = Self::load_source(store)?;
         self.views = projection::load_views_with_ready_queue(store)?;
         self.workflow_config = store.get_workflow_config()?;
         self.vetoes_by_item = store.list_assignment_vetoes()?;
@@ -383,7 +397,9 @@ impl App {
             self.remember_item_index();
             self.column_index = self.column_index.min(self.current_slot_column_count());
         }
-        self.rebuild_classification_ui(store)
+        self.rebuild_classification_ui(store)?;
+        self.loaded_from = Some(source);
+        Ok(())
     }
 
     fn rebuild_classification_ui(&mut self, store: &Store) -> TuiResult<()> {
