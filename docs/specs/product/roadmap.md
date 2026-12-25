@@ -100,8 +100,9 @@ is planned here now.
 
 ## R8. PDF Output
 
-- Write a view to a PDF file, for reading or printing elsewhere. Aglet does not
-  talk to printers. Plan: `docs/plans/pdf-output.md` (draft).
+- Shipped: `aglet view pdf` writes a view to a file, for reading or printing
+  elsewhere. Aglet does not talk to printers. A TUI key for it was left for later.
+  Plan: `docs/plans/pdf-output.md`.
 
 ## 6. Evidence Anchors
 

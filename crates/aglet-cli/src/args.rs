@@ -646,6 +646,9 @@ pub(crate) enum ViewCommand {
         not_blocked: bool,
     },
 
+    /// Write a view to a PDF file
+    Pdf(ViewPdfArgs),
+
     /// Create a basic view from include/exclude categories
     Create {
         /// New view name.
@@ -794,6 +797,43 @@ pub(crate) enum ViewCommand {
 pub(crate) enum TableStyle {
     Compact,
     Verbose,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct ViewPdfArgs {
+    /// View name (case-insensitive).
+    pub(crate) name: String,
+    /// The file to write [default: the view's name, in the current folder].
+    #[arg(short, long, value_name = "FILE")]
+    pub(crate) output: Option<PathBuf>,
+    /// Paper size.
+    #[arg(long, value_enum, default_value_t = PaperArg::Letter)]
+    pub(crate) paper: PaperArg,
+    /// Turn the page sideways, for a view with many columns.
+    #[arg(long)]
+    pub(crate) landscape: bool,
+    /// Print each item's note under it.
+    #[arg(long)]
+    pub(crate) notes: bool,
+    /// Replace the file if it exists.
+    #[arg(long)]
+    pub(crate) force: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PaperArg {
+    Letter,
+    A4,
+}
+
+impl PaperArg {
+    /// The short and the long side, in points.
+    pub(crate) fn points(self) -> (f32, f32) {
+        match self {
+            Self::Letter => (612.0, 792.0),
+            Self::A4 => (595.0, 842.0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

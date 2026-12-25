@@ -909,3 +909,34 @@ fn a_datebook_places_items_by_a_date_category() {
     refused.assert_failure();
     assert!(refused.stderr.contains("the datebook Deadlines"));
 }
+
+#[test]
+fn view_pdf_writes_a_file_and_does_not_replace_one() {
+    let env = AgletEnv::new();
+    env.run(["add", "Pay rent"]).assert_success();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("plan.pdf");
+    let pdf = |more: &[&str]| {
+        let mut args = vec![
+            "view",
+            "pdf",
+            "all items",
+            "-o",
+            file.to_str().expect("path"),
+        ];
+        args.extend(more);
+        env.run(args)
+    };
+    let wrote = pdf(&[]);
+    wrote.assert_success();
+    assert!(wrote.stdout.contains("(1 page)"), "{}", wrote.stdout);
+    let letter = std::fs::read(&file).expect("the PDF");
+    assert!(letter.starts_with(b"%PDF-"));
+
+    let refused = pdf(&["--paper", "a4"]);
+    refused.assert_failure();
+    assert!(refused.stderr.contains("--force"), "{}", refused.stderr);
+    assert_eq!(std::fs::read(&file).expect("the PDF"), letter);
+    pdf(&["--paper", "a4", "--landscape", "--notes", "--force"]).assert_success();
+    assert_ne!(std::fs::read(&file).expect("the PDF"), letter);
+}

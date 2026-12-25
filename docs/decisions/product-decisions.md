@@ -1356,3 +1356,17 @@ Three things follow. A total counts the full amount in every section, so it
 matches the rows above it. An item with only an end is in that date's section, so
 no deadline disappears. After an edit the cursor stays in the section it was in,
 when the item is still there. Plan: `docs/plans/datebook-end-date.md`.
+
+## 54. A PDF is laid out in characters
+
+**Date**: 2026-12-24
+
+`aglet view pdf` uses one fixed-width font, IBM Plex Mono, which is built into the
+binary. A column is then a number of characters, so the page is laid out like a
+text table and only the drawing knows about points. No font is read from the
+system, so a view looks the same on every machine. The cost is that characters
+Plex Mono lacks, such as Chinese, show as boxes; the command names them.
+
+`view show` and the PDF take their rows from the same functions, `view_groups` and
+`section_table`, so they agree on order, cells, and totals. `krilla` writes the
+file. The other libraries looked at are in `docs/plans/pdf-output.md`.

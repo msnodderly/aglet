@@ -1,7 +1,8 @@
 ---
 title: PDF Output of a View
-status: draft
+status: shipped
 created: 2026-12-24
+shipped: 2026-12-24
 updated: 2026-12-24
 ---
 
@@ -23,8 +24,8 @@ aglet view pdf Memos --notes
 ```
 
 The PDF holds what `view show` holds: the view's title, its sections in order, its
-columns, sort, aliases and totals. The CLI comes first. A key in the TUI can call
-the same code later.
+columns, sort, aliases and totals. It leaves out the item ids, and a tick marks a
+done item. The CLI comes first. A key in the TUI can call the same code later.
 
 ## Design
 
@@ -43,7 +44,7 @@ them", with no change in what `view show` prints.
 | `printpdf` 0.14 | Maintained, also reads PDFs | Large, for features Aglet does not need |
 | Write HTML and let a browser print it | No dependency | Not a PDF, and page breaks depend on the browser |
 
-Recommended: `krilla`, with IBM Plex Mono built in (Open Font License). In a fixed
+Chosen: `krilla`, with IBM Plex Mono built in (Open Font License). In a fixed
 width font a column is a number of characters, so the layout is the CLI's table
 layout plus page breaks. No system fonts are used, so the same view gives the same
 page on every machine.
@@ -84,12 +85,12 @@ dependency.
   one after another.
 - Links, checkboxes or form fields in the PDF.
 
-## Questions for Matt
+## Decided
 
-1. Letter or A4 by default? Recommended: Letter, with `--paper a4`.
-2. The built-in font adds to the size of the binary for everyone. Is that fine, or
-   should PDF output be a build option? Recommended: built in, if step 2 finds the
-   whole feature adds less than about 3 MB.
-3. Is IBM Plex Mono right for the page as well, or do you want a proportional font?
-   Recommended: Plex Mono. It looks like Aglet and keeps the layout simple.
-4. A key in the TUI in the first version? Recommended: no, the CLI first.
+1. Letter by default, with `--paper a4`.
+2. Built in, not a build option. It adds 2.9 MB of code and data to the Linux
+   binary, and 0.7 MB of function names for crash reports: 14.6 MB became 18.2 MB.
+   The download went from 5.6 MB to 6.8 MB.
+3. IBM Plex Mono on the page as well.
+4. No key in the TUI yet. The code is in `crates/aglet-cli/src/pdf.rs` and would
+   move to a crate that both can use.

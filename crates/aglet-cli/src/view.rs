@@ -70,6 +70,7 @@ pub(crate) fn cmd_view(aglet: &Aglet<'_>, store: &Store, command: ViewCommand) -
                 TableStyle::Verbose,
             )?;
         }
+        ViewCommand::Pdf(args) => cmd_view_pdf(store, args)?,
         ViewCommand::Create {
             name,
             include,
