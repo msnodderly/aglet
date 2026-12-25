@@ -80,6 +80,9 @@ pub struct Aglet<'a> {
     /// Delete): each application reprocesses the item, which may produce more
     /// specials. Capped so cascades of specials terminate.
     specials_depth: std::cell::Cell<u8>,
+    /// Next occurrences created without asking the LLM; see
+    /// `take_unclassified_successors`.
+    unclassified_successors: std::cell::RefCell<Vec<ItemId>>,
 }
 
 /// The net category changes that would result from a section-move operation,
@@ -169,6 +172,7 @@ impl<'a> Aglet<'a> {
             chat_transport,
             debug: false,
             specials_depth: std::cell::Cell::new(0),
+            unclassified_successors: std::cell::RefCell::default(),
         }
     }
 
@@ -840,8 +844,14 @@ impl<'a> Aglet<'a> {
         }
 
         // Text counts as unchanged, so a date phrase in the title does not
-        // replace the date just computed from the rule.
-        self.process_item_save(successor.id, false, SaveOptions::default())?;
+        // replace the date just computed from the rule. The caller asks the
+        // LLM later: this runs inside its write transaction.
+        self.process_item_save(
+            successor.id,
+            false,
+            SaveOptions::default().without_semantic(),
+        )?;
+        self.unclassified_successors.borrow_mut().push(successor.id);
 
         Ok(successor.id)
     }
@@ -1068,6 +1078,34 @@ impl<'a> Aglet<'a> {
             .set_suggestion_status(suggestion_id, SuggestionStatus::Rejected)
     }
 
+    /// The next occurrences created since the last call that still need the
+    /// LLM half of their save, for `classify_item_semantic_after_save` or
+    /// `prepare_background_semantic`. Any change can create one, through a
+    /// Mark Done action, so callers take them after every change rather than
+    /// only after marking an item done. Empty when saves do not use the LLM.
+    /// Call it outside any transaction: it leaves out items that were rolled
+    /// back or deleted.
+    pub fn take_unclassified_successors(&self) -> Result<Vec<ItemId>> {
+        let item_ids = self.unclassified_successors.take();
+        if item_ids.is_empty() {
+            return Ok(item_ids);
+        }
+        let cfg = self.store.get_classification_config()?;
+        if !cfg.should_run_continuously()
+            || !cfg.run_on_item_save
+            || cfg.semantic_mode == SemanticClassificationMode::Off
+        {
+            return Ok(Vec::new());
+        }
+        let mut existing = Vec::new();
+        for item_id in item_ids {
+            if self.item_exists(item_id)? {
+                existing.push(item_id);
+            }
+        }
+        Ok(existing)
+    }
+
     /// The LLM half of an item save, for callers that saved with
     /// `SaveOptions::without_semantic`: runs only the semantic provider, under
     /// the same config gates as a full save. Call it outside any transaction, since it makes a network
@@ -1126,6 +1164,28 @@ impl<'a> Aglet<'a> {
         reference_date: jiff::civil::Date,
     ) -> Result<Option<BackgroundClassificationJob>> {
         let cfg = self.store.get_classification_config()?;
+        self.prepare_background_job(item_id, reference_date, cfg)
+    }
+
+    /// `classify_item_semantic_after_save` as a background job: only the LLM
+    /// runs, so a date phrase in the title cannot change the item's date.
+    pub fn prepare_background_semantic(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Option<BackgroundClassificationJob>> {
+        let cfg = ClassificationConfig {
+            literal_mode: LiteralClassificationMode::Off,
+            ..self.store.get_classification_config()?
+        };
+        self.prepare_background_job(item_id, jiff::Zoned::now().date(), cfg)
+    }
+
+    fn prepare_background_job(
+        &self,
+        item_id: ItemId,
+        reference_date: jiff::civil::Date,
+        cfg: ClassificationConfig,
+    ) -> Result<Option<BackgroundClassificationJob>> {
         self.debug_log(&format!(
             "prepare_background_classification: item_id={item_id} semantic_mode={:?} semantic_provider={:?}",
             cfg.semantic_mode, cfg.semantic_provider
