@@ -23,6 +23,18 @@ run `shellcheck` when available and fix actionable warnings.
 - Use `cargo run --bin aglet -- ...` for CLI commands.
 - Running `cargo run --bin aglet` without a subcommand opens the TUI.
 
+## Build and Test
+
+- Always pass `--workspace` and narrow by test name:
+  `cargo test --workspace --lib NAME`. `-p aglet-core` and `-p aglet-tui` pick
+  different dependency features, so cargo compiles the dependencies again.
+- Before committing, run what CI runs, once:
+  `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  `cargo test --workspace --locked`.
+- Check behavior with a debug build. Make a release build only to measure speed
+  or to package.
+
 Reserved categories cannot be modified or used as child category names:
 `Done`, `When`, and `Entry`. If you need a workflow category under an exclusive
 parent like `Status`, use names such as `Complete` or `Completed`, not `Done`.
@@ -292,7 +304,7 @@ Important current anchors:
 - Key documentation is single-sourced in `crates/aglet-tui/src/keymap.rs`.
   Help, footer hints, and the README keybinding table derive from it.
 - Regenerate the README keymap with:
-  `UPDATE_README=1 cargo test -p aglet-tui readme_keymap`
+  `UPDATE_README=1 cargo test --workspace --lib readme_keymap`
 
 For narrow TUI regression notes, see `docs/reference/tui-implementation-notes.md`
 before touching the relevant mode.

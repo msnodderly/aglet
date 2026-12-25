@@ -1,6 +1,6 @@
 ---
 title: Agent Workflow
-updated: 2026-05-10
+updated: 2026-12-24
 ---
 
 # Autonomous Agent Workflow
@@ -135,8 +135,8 @@ Do not start additional tasks after completing your assigned work.
 
 ```bash
 cargo fmt
-cargo clippy --all-targets --all-features
-cargo test
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 (Use targeted tests when faster, but ensure adequate coverage for changed behavior. Address all Clippy findings before finishing.)
@@ -264,8 +264,8 @@ cargo run --bin aglet -- --db /Users/mds/src/aglet-features.ag edit <ITEM_ID> --
 
 # 7) Implement + verify
 cargo fmt
-cargo clippy --all-targets --all-features
-cargo test
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 
 # 8) Commit
 git add <FILES>
@@ -304,8 +304,8 @@ git push origin HEAD:main
 
 Before finishing, confirm:
 
-- [ ] `cargo fmt` and `cargo test` pass
-- [ ] `cargo clippy --all-targets --all-features` runs clean and all findings are addressed
+- [ ] `cargo fmt` and `cargo test --workspace --locked` pass
+- [ ] `cargo clippy --workspace --all-targets --locked -- -D warnings` runs clean and all findings are addressed
 - [ ] `git status` is clean (or only expected uncommitted work if not finishing yet)
 - [ ] Branch has been pushed to remote (`git push` completed successfully)
 - [ ] `aglet show <ITEM_ID>` reflects latest plan/completion note and includes `Complete` in `assignments:` (set after push)
