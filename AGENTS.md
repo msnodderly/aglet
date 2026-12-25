@@ -22,6 +22,8 @@ run `shellcheck` when available and fix actionable warnings.
 - The only user-facing binary is `aglet`.
 - Use `cargo run --bin aglet -- ...` for CLI commands.
 - Running `cargo run --bin aglet` without a subcommand opens the TUI.
+- In a new worktree, run `scripts/seed-target.sh` before the first build. It
+  copies the main checkout's compiled dependencies, so only Aglet compiles.
 
 Reserved categories cannot be modified or used as child category names:
 `Done`, `When`, and `Entry`. If you need a workflow category under an exclusive
