@@ -53,9 +53,7 @@ asking after two requests in a row get `AgletError::LlmUnavailable` (unreachable
 timed out, connection lost, 401, 429) and warns once. Reason: a hung server cost
 the full timeout per row. Two, because the first request to a healthy server can
 time out while the model loads. A bad reply, or another HTTP error, does not
-count: the server is answering, and the next row may work. Known gap: a
-MarkDone action fired during bulk re-evaluation on a recurring item still
-classifies the successor, including the LLM, inside the transaction.
+count: the server is answering, and the next row may work.
 
 ### One OpenAI-compatible client for all semantic providers
 

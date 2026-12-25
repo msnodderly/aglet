@@ -1767,6 +1767,25 @@ mod tests {
         );
     }
 
+    /// Reads one HTTP request, headers and body.
+    fn read_request(stream: &mut std::net::TcpStream) {
+        use std::io::{BufRead, Read};
+        let mut reader = std::io::BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("header");
+            let line = line.trim_end().to_ascii_lowercase();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("content-length: ") {
+                length = value.parse().expect("content length");
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).expect("body");
+    }
+
     /// Send one request to a local server that writes `reply` and closes the
     /// connection, or that never answers when `reply` is `None`.
     fn request_error_from_server(reply: Option<&str>) -> AgletError {
@@ -1778,6 +1797,8 @@ mod tests {
             scope.spawn(|| {
                 let (mut stream, _) = listener.accept().expect("accept");
                 if let Some(reply) = reply {
+                    // A reply sent before the request is an error to the client.
+                    read_request(&mut stream);
                     stream.write_all(reply.as_bytes()).expect("reply");
                     stream.shutdown(std::net::Shutdown::Write).expect("close");
                 }
