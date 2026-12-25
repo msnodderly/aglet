@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use jiff::civil::{Date, DateTime};
 use jiff::Timestamp;
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
+use reqwest::StatusCode;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
@@ -451,6 +452,43 @@ impl ChatEndpoint {
             .ok()
             .filter(|key| !key.trim().is_empty())
     }
+
+    /// Sort a failed request into `LlmUnavailable`, with a reason a user can
+    /// act on, or an error about this one request, such as HTTP 500.
+    fn request_error(&self, err: reqwest::Error) -> AgletError {
+        let Self {
+            label,
+            base_url,
+            timeout_secs,
+            ..
+        } = self;
+        let status = err.status();
+        if status.is_some_and(|status| {
+            status != StatusCode::UNAUTHORIZED && status != StatusCode::TOO_MANY_REQUESTS
+        }) {
+            return storage_error(err);
+        }
+        let reason = match self.api_key_env {
+            _ if err.is_timeout() => format!(
+                "{label} timed out ({timeout_secs}s) — try a smaller model or increase timeout in Global Settings"
+            ),
+            Some(env) if status == Some(StatusCode::UNAUTHORIZED) => {
+                format!("{label}: invalid API key — check ${env}")
+            }
+            None if err.is_connect() => {
+                format!("{label} not reachable at {base_url} — is it running?")
+            }
+            _ => {
+                // reqwest's own message leaves out the cause.
+                let mut cause: &dyn std::error::Error = &err;
+                while let Some(source) = cause.source() {
+                    cause = source;
+                }
+                format!("{label} error: {cause}")
+            }
+        };
+        AgletError::LlmUnavailable { reason }
+    }
 }
 
 impl ClassificationConfig {
@@ -498,6 +536,7 @@ pub struct ChatCompletion {
 }
 
 /// Sends one chat-completions request. The seam tests use to fake the LLM.
+/// Fails with `AgletError::LlmUnavailable` when the server gave no answer.
 pub trait ChatTransport: Send + Sync {
     fn complete(
         &self,
@@ -579,13 +618,12 @@ impl ChatTransport for ReqwestChatTransport {
         if let Some(api_key) = api_key {
             request = request.header("Authorization", format!("Bearer {api_key}"));
         }
-        let OpenAiChatCompletionResponse { choices, usage } = request
+        let body = request
             .send()
-            .map_err(storage_error)?
-            .error_for_status()
-            .map_err(storage_error)?
-            .json()
-            .map_err(storage_error)?;
+            .and_then(Response::error_for_status)
+            .and_then(Response::bytes)
+            .map_err(|err| endpoint.request_error(err))?;
+        let OpenAiChatCompletionResponse { choices, usage } = serde_json::from_slice(&body)?;
         Ok(choices
             .into_iter()
             .next()
@@ -749,38 +787,9 @@ impl SemanticProvider<'_> {
         })
     }
 
-    /// Turn a transport failure into a message a user can act on.
-    fn describe_transport_error(&self, err: &AgletError) -> String {
-        let ChatEndpoint {
-            label,
-            timeout_secs,
-            ..
-        } = &self.endpoint;
-        let err = err.to_string();
-        if err.contains("timed out") || err.contains("Timeout") {
-            return format!(
-                "{label} timed out ({timeout_secs}s) — try a smaller model or increase timeout in Global Settings"
-            );
-        }
-        match self.endpoint.api_key_env {
-            Some(env) if err.contains("401") || err.contains("Unauthorized") => {
-                format!("{label}: invalid API key — check ${env}")
-            }
-            None if err.to_ascii_lowercase().contains("connection refused") => format!(
-                "{label} not reachable at {} — is it running?",
-                self.endpoint.base_url
-            ),
-            _ => format!("{label} error: {err}"),
-        }
-    }
-}
-
-impl ClassificationProvider for SemanticProvider<'_> {
-    fn id(&self) -> &'static str {
-        self.endpoint.provider_id
-    }
-
-    fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
+    /// Ask the LLM about one item. A bad reply is an empty result;
+    /// `AgletError::LlmUnavailable` means there was no reply.
+    pub fn ask(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
         let endpoint = &self.endpoint;
         let dbg = |message: &str| {
             if self.debug {
@@ -819,7 +828,10 @@ impl ClassificationProvider for SemanticProvider<'_> {
             Ok(completion) => completion,
             Err(err) => {
                 dbg(&format!("transport error: {err}"));
-                return Self::skipped(self.describe_transport_error(&err));
+                return match err {
+                    AgletError::LlmUnavailable { .. } => Err(err),
+                    _ => Self::skipped(format!("{} error: {err}", endpoint.label)),
+                };
             }
         };
         let Some(completion) = completion else {
@@ -838,6 +850,21 @@ impl ClassificationProvider for SemanticProvider<'_> {
             result.debug_summary
         ));
         Ok(result)
+    }
+}
+
+impl ClassificationProvider for SemanticProvider<'_> {
+    fn id(&self) -> &'static str {
+        self.endpoint.provider_id
+    }
+
+    /// `ask`, with an unavailable LLM reported in the debug summary so the
+    /// other providers' candidates still count.
+    fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
+        match self.ask(request) {
+            Err(AgletError::LlmUnavailable { reason }) => Self::skipped(reason),
+            result => result,
+        }
     }
 }
 
@@ -1738,6 +1765,98 @@ mod tests {
             "transport error should surface as user-facing message: {:?}",
             out.debug_summary
         );
+    }
+
+    /// Reads one HTTP request, headers and body.
+    fn read_request(stream: &mut std::net::TcpStream) {
+        use std::io::{BufRead, Read};
+        let mut reader = std::io::BufReader::new(stream);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("header");
+            let line = line.trim_end().to_ascii_lowercase();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("content-length: ") {
+                length = value.parse().expect("content length");
+            }
+        }
+        reader.read_exact(&mut vec![0; length]).expect("body");
+    }
+
+    /// Send one request to a local server that writes `reply` and closes the
+    /// connection, or that never answers when `reply` is `None`.
+    fn request_error_from_server(reply: Option<&str>) -> AgletError {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let mut endpoint = ClassificationConfig::default().semantic_endpoint();
+        endpoint.base_url = format!("http://{}", listener.local_addr().expect("address"));
+        endpoint.timeout_secs = 1;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut stream, _) = listener.accept().expect("accept");
+                if let Some(reply) = reply {
+                    // A reply sent before the request is an error to the client.
+                    read_request(&mut stream);
+                    stream.write_all(reply.as_bytes()).expect("reply");
+                    stream.shutdown(std::net::Shutdown::Write).expect("close");
+                }
+                // Drain the request until the client is done: closing with
+                // bytes unread would reset the connection and lose the reply.
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            });
+            ReqwestChatTransport
+                .complete(&endpoint, None, "system", "user")
+                .expect_err("no usable answer")
+        })
+    }
+
+    #[test]
+    fn a_request_without_an_answer_is_llm_unavailable() {
+        for (reply, expected) in [
+            (None, "timed out (1s)"),
+            (
+                Some("HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"choi"),
+                "error",
+            ),
+            (
+                Some("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"),
+                "401",
+            ),
+            (
+                Some("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n"),
+                "429",
+            ),
+        ] {
+            let err = request_error_from_server(reply);
+            assert!(
+                matches!(&err, AgletError::LlmUnavailable { reason } if reason.contains(expected)),
+                "{reply:?} gave {err:?}"
+            );
+        }
+
+        let mut endpoint = ClassificationConfig::default().semantic_endpoint();
+        endpoint.base_url = "http://127.0.0.1:1".to_string();
+        let refused = ReqwestChatTransport.complete(&endpoint, None, "system", "user");
+        assert!(
+            matches!(&refused, Err(AgletError::LlmUnavailable { reason }) if reason.contains("not reachable")),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_reply_is_not_llm_unavailable() {
+        for reply in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nnot json",
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+        ] {
+            let err = request_error_from_server(Some(reply));
+            assert!(
+                matches!(err, AgletError::StorageError { .. }),
+                "{reply:?} gave {err:?}"
+            );
+        }
     }
 
     #[test]

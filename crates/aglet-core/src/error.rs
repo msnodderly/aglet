@@ -26,6 +26,11 @@ pub enum AgletError {
     /// returned by callers that chose a short wait, such as previews.
     Busy,
 
+    /// The LLM gave no answer: unreachable, timed out, connection lost, API key
+    /// refused (401) or rate limited (429). The next item would likely fail the
+    /// same way, unlike after a bad reply. `reason` is written for the user.
+    LlmUnavailable { reason: String },
+
     /// SQLite or other storage failure.
     StorageError {
         source: Box<dyn std::error::Error + Send + Sync>,
@@ -46,6 +51,7 @@ impl fmt::Display for AgletError {
             }
             Self::InvalidOperation { message } => write!(f, "invalid operation: {message}"),
             Self::Busy => write!(f, "the database is busy with another write; try again"),
+            Self::LlmUnavailable { reason } => write!(f, "{reason}"),
             Self::StorageError { source } => write!(f, "storage error: {source}"),
         }
     }

@@ -2,6 +2,10 @@
 
 use crate::*;
 
+/// Unanswered LLM requests in a row before an import stops asking. One can be
+/// a cold model load on a healthy server; each can cost the full timeout.
+const MAX_UNANSWERED_IN_A_ROW: usize = 2;
+
 pub(crate) fn cmd_import(aglet: &Aglet<'_>, store: &Store, command: ImportCommand) -> CliResult {
     let ImportCommand::Csv {
         path,
@@ -126,6 +130,8 @@ pub(crate) fn cmd_import(aglet: &Aglet<'_>, store: &Store, command: ImportComman
     // failure is a warning: failing the command would invite a retry that
     // duplicates them.
     let mut unclassified = 0usize;
+    let mut unanswered_in_a_row = 0usize;
+    let mut cause = None;
     for item_id in &created {
         if matches!(
             aglet.store().get_item(*item_id),
@@ -134,14 +140,31 @@ pub(crate) fn cmd_import(aglet: &Aglet<'_>, store: &Store, command: ImportComman
             // A category action deleted it during the import.
             continue;
         }
-        if let Err(err) = aglet.classify_item_semantic_after_save(*item_id) {
+        if unanswered_in_a_row == MAX_UNANSWERED_IN_A_ROW {
             unclassified += 1;
-            eprintln!("warning: classification failed for {item_id}: {err}");
+            continue;
+        }
+        match aglet.classify_item_semantic_after_save(*item_id) {
+            Ok(Some(_)) => unanswered_in_a_row = 0,
+            Ok(None) => {}
+            Err(AgletError::LlmUnavailable { reason }) => {
+                unclassified += 1;
+                unanswered_in_a_row += 1;
+                cause = Some(reason);
+            }
+            Err(err) => {
+                unclassified += 1;
+                eprintln!("warning: classification failed for {item_id}: {err}");
+            }
         }
     }
     println!("imported_rows={}", created.len());
     if unclassified > 0 {
-        eprintln!("warning: {unclassified} imported row(s) were saved but not classified");
+        let cause = cause.map_or(String::new(), |cause| format!(" Cause: {cause}"));
+        eprintln!(
+            "warning: {unclassified} imported row(s) were saved but not classified. \
+             To classify them, select them in the TUI and press =.{cause}"
+        );
     }
     Ok(())
 }

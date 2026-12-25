@@ -1109,23 +1109,24 @@ impl<'a> Aglet<'a> {
     /// The LLM half of an item save, for callers that saved with
     /// `SaveOptions::without_semantic`: runs only the semantic provider, under
     /// the same config gates as a full save. Call it outside any transaction, since it makes a network
-    /// request. Returns the number of suggestions queued for review.
-    pub fn classify_item_semantic_after_save(&self, item_id: ItemId) -> Result<usize> {
+    /// request. Returns the number of suggestions queued for review, or `None`
+    /// when there was nothing to ask. Unlike a full save, it fails with
+    /// `AgletError::LlmUnavailable` so a caller with many items can stop.
+    pub fn classify_item_semantic_after_save(&self, item_id: ItemId) -> Result<Option<usize>> {
         let cfg = self.store.get_classification_config()?;
         if !cfg.should_run_continuously() || !cfg.run_on_item_save {
-            return Ok(0);
+            return Ok(None);
         }
         let Some(provider) = self.semantic_provider(&cfg) else {
-            return Ok(0);
+            return Ok(None);
         };
-        let service = ClassificationService::new(self.store, vec![Box::new(provider)]);
-        self.classify_with(&service, item_id)
-    }
-
-    fn classify_with(&self, service: &ClassificationService<'_>, item_id: ItemId) -> Result<usize> {
-        let (_item, item_revision_hash, candidates, _debug) =
-            service.collect_candidates(item_id)?;
-        self.apply_classification_results(item_id, &item_revision_hash, &candidates)
+        let (_item, request, item_revision_hash) =
+            ClassificationService::new(self.store, Vec::new()).prepare_request(item_id)?;
+        let mut candidates = provider.ask(&request)?.candidates;
+        candidates.sort_by_key(|candidate| candidate.assignment.stable_key());
+        let queued =
+            self.apply_classification_results(item_id, &item_revision_hash, &candidates)?;
+        Ok((!request.semantic_candidate_categories.is_empty()).then_some(queued))
     }
 
     /// Apply pre-computed classification candidates for an item.

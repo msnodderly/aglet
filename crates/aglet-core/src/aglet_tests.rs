@@ -4564,7 +4564,7 @@ fn semantic_classification_after_cheap_save_queues_the_llm_suggestion() {
     );
 
     let queued = aglet.classify_item_semantic_after_save(item.id).unwrap();
-    assert_eq!(queued, 1);
+    assert_eq!(queued, Some(1));
     let pending = aglet
         .list_pending_classification_suggestions_for_item(item.id)
         .unwrap();
