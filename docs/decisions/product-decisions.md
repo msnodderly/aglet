@@ -1343,3 +1343,16 @@ therefore left the category when it was edited and came back when they were.
 Both now follow the spec. Turning off text matching for the category, or for the
 whole file, leaves only the conditions. The CLI says so when it sets mode `all`,
 and the TUI says so above the list of rules.
+
+## 53. A datebook with an End date repeats the item in each section
+
+**Date**: 2026-12-24
+
+A datebook can name a second date as its End. An item is then in every section
+from its start to its end, as one row in each. The other choice was one row with
+a bar across the days, which a list of sections cannot draw.
+
+Three things follow. A total counts the full amount in every section, so it
+matches the rows above it. An item with only an end is in that date's section, so
+no deadline disappears. After an edit the cursor stays in the section it was in,
+when the item is still there. Plan: `docs/plans/datebook-end-date.md`.

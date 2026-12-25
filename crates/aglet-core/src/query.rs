@@ -1,4 +1,4 @@
-use jiff::civil::{Date, DateTime};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::Span;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
@@ -755,8 +755,29 @@ pub fn extract_item_date(item: &Item, source: DateSource) -> Option<DateTime> {
     }
 }
 
-/// One section per datebook interval, holding the view items whose date
-/// falls in it; every item placed is recorded in `matched_ids`.
+/// The first and last moment an item covers in a datebook, both included, or
+/// `None` for an item with neither date.
+///
+/// An end with no time of day covers its whole day. Without an end, with one
+/// before the start, or with only an end, the item covers that single moment.
+pub fn datebook_item_span(item: &Item, config: &DatebookConfig) -> Option<(DateTime, DateTime)> {
+    let end = config
+        .end_source
+        .filter(|source| *source != config.date_source)
+        .and_then(|source| extract_item_date(item, source));
+    let Some(start) = extract_item_date(item, config.date_source) else {
+        return end.map(|end| (end, end));
+    };
+    let last = match end {
+        Some(end) if end.time() == Time::midnight() => end.date().to_datetime(Time::MAX),
+        Some(end) => end,
+        None => start,
+    };
+    Some((start, last.max(start)))
+}
+
+/// One section per datebook interval, holding the view items whose span
+/// overlaps it; every item placed is recorded in `matched_ids`.
 fn datebook_sections(
     config: &DatebookConfig,
     view_items: &[Item],
@@ -770,8 +791,9 @@ fn datebook_sections(
             let items: Vec<Item> = view_items
                 .iter()
                 .filter(|item| {
-                    extract_item_date(item, config.date_source)
-                        .is_some_and(|d| d >= section.range_start && d < section.range_end)
+                    datebook_item_span(item, config).is_some_and(|(start, last)| {
+                        start < section.range_end && last >= section.range_start
+                    })
                 })
                 .cloned()
                 .collect();
@@ -2527,6 +2549,68 @@ mod tests {
         // Unmatched: "No date task" + "Outside window"
         let unmatched = result.unmatched.as_ref().unwrap();
         assert_eq!(unmatched.len(), 2);
+    }
+
+    /// The sections that hold an item with these dates, in a week of days from
+    /// Monday 6 April 2026 or, for `hourly`, in that Monday's hours.
+    fn sections_of_span(
+        hourly: bool,
+        start: Option<DateTime>,
+        finish: Option<DateTime>,
+    ) -> Vec<usize> {
+        let finish_id = Uuid::new_v4();
+        let mut item = item_with_assignments("Task", None, start, &[]);
+        if finish.is_some() {
+            let date = Assignment {
+                date_value: finish,
+                ..assignment()
+            };
+            item.assignments.insert(finish_id, date);
+        }
+        let mut config = DatebookConfig {
+            end_source: Some(DateSource::Category(finish_id)),
+            ..DatebookConfig::default()
+        };
+        if hourly {
+            config.period = DatebookPeriod::Day;
+            config.interval = DatebookInterval::Hourly;
+        }
+        let mut view = View::new("Schedule".to_string());
+        view.datebook_config = Some(config);
+        let result = resolve_view(&view, &[item], &[], day(2026, 4, 6));
+        let held = result.sections.iter().filter(|s| !s.items.is_empty());
+        let held: Vec<usize> = held.map(|s| s.section_index).collect();
+        assert_eq!(held.is_empty(), result.unmatched.unwrap().len() == 1);
+        held
+    }
+
+    #[test]
+    fn datebook_end_puts_an_item_in_every_section_it_covers() {
+        let at = |date, hour| Some(datetime(2026, 4, date, hour, 0));
+        let days = |start, finish| sections_of_span(false, start, finish);
+        assert_eq!(days(at(6, 0), at(8, 0)), [0, 1, 2]);
+        assert_eq!(days(at(6, 15), at(8, 9)), [0, 1, 2]);
+        assert_eq!(days(at(7, 0), None), [1]);
+        assert_eq!(days(at(8, 0), at(7, 0)), [2], "ends before it starts");
+        assert_eq!(days(None, at(9, 0)), [3], "only an end");
+        // It began before the window, ends after it, or misses it.
+        assert_eq!(days(at(1, 0), at(7, 0)), [0, 1]);
+        assert_eq!(days(at(11, 0), at(20, 0)), [5, 6]);
+        assert!(days(at(1, 0), at(5, 0)).is_empty());
+        assert!(days(None, None).is_empty());
+
+        let hours = |start, finish| sections_of_span(true, start, finish);
+        assert_eq!(hours(at(6, 13), at(6, 15)), [13, 14, 15]);
+        // An end with no time covers the rest of its day.
+        assert_eq!(hours(at(6, 21), at(6, 0)), [21, 22, 23]);
+    }
+
+    #[test]
+    fn datebook_config_without_an_end_still_loads() {
+        let mut json = serde_json::to_value(DatebookConfig::default()).unwrap();
+        json.as_object_mut().unwrap().remove("end_source").unwrap();
+        let config: DatebookConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(config, DatebookConfig::default());
     }
 
     #[test]

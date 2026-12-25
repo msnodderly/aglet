@@ -884,6 +884,27 @@ fn a_datebook_places_items_by_a_date_category() {
     assert!(rent.is_some() && rent < undated, "{shown}");
     assert!(undated.is_some() && undated < sam, "{shown}");
 
+    // With an end, an item is in every section from its start to its end.
+    let schedule = |name: &'static str, end: &'static str| {
+        env.run([
+            "view",
+            "create-datebook",
+            name,
+            "--anchor",
+            "today",
+            "--end-source",
+            end,
+        ])
+    };
+    schedule("Schedule", "Due").assert_success();
+    schedule("Broken", "when").assert_failure();
+    env.run(["add", "Paint", "--when", "today", "--value", "Due=tomorrow"])
+        .assert_success();
+    env.run(["view", "clone", "Schedule", "Copy"])
+        .assert_success();
+    let shown = env.run(["view", "show", "Copy"]).stdout;
+    assert_eq!(shown.matches("Paint").count(), 2, "{shown}");
+
     let refused = env.run(["category", "delete", "Due"]);
     refused.assert_failure();
     assert!(refused.stderr.contains("the datebook Deadlines"));

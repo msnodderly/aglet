@@ -642,12 +642,20 @@ A datebook view has:
 
 - A date source — When, Entry, Done, or a
   [date category](#date-categories) such as Due.
+- An end date, if you want one: a second date, such as Finish. An item is
+  then in every bucket from its start to its end.
 - A period — how much time the window shows: day, week, month, quarter, or year.
 - An interval — the size of each bucket: hourly, daily, weekly, or monthly.
 - An anchor — where the window starts.
 
 Its columns, totals, and sort are the same in every interval: adding a column
 in one adds it to all.
+
+End date  
+An end with no time of day covers that whole day. An item with only one of
+the two dates is in that date's bucket, and one that ends before it starts is
+in its start's bucket. A total counts an item in every bucket it is in, so a
+cost of 500 over five days adds 500 to each day.
 
 Browse  
 In the TUI, `{` and `}` step buckets, `(`

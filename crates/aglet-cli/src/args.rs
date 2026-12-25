@@ -770,6 +770,9 @@ pub(crate) enum ViewCommand {
         /// The date that places an item: when, entry, done, or a category of type date.
         #[arg(long, value_name = "SOURCE", default_value = "when")]
         date_source: String,
+        /// The date an item ends on. It then shows in every section from its start to its end.
+        #[arg(long, value_name = "SOURCE")]
+        end_source: Option<String>,
     },
 
     /// Shift a datebook view's browse window

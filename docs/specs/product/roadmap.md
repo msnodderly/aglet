@@ -95,10 +95,8 @@ Exit criteria:
 ## R7. Advanced Intelligence + Model Expansion
 
 Recurrence, suggestion review, classification modes, numeric values, column
-totals, and date categories have shipped. What is left:
-
-- An End date in the datebook, so that an item covers every day from its start
-  to its end. Plan: `docs/plans/datebook-end-date.md` (draft).
+totals, date categories, and an End date in the datebook have shipped. Nothing
+is planned here now.
 
 ## R8. PDF Output
 

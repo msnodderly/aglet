@@ -647,6 +647,8 @@ aglet category unassign &lt;item&gt; Due</code></pre>
     <ul>
       <li>A date source — When, Entry, Done, or a
         <a href="#date-categories">date category</a> such as Due.</li>
+      <li>An end date, if you want one: a second date, such as Finish. An item is
+        then in every bucket from its start to its end.</li>
       <li>A period — how much time the window shows: day, week, month, quarter, or year.</li>
       <li>An interval — the size of each bucket: hourly, daily, weekly, or monthly.</li>
       <li>An anchor — where the window starts.</li>
@@ -654,6 +656,11 @@ aglet category unassign &lt;item&gt; Due</code></pre>
     Its columns, totals, and sort are the same in every interval: adding a column
     in one adds it to all.
   </dd>
+  <dt>End date</dt>
+  <dd>An end with no time of day covers that whole day. An item with only one of
+      the two dates is in that date's bucket, and one that ends before it starts is
+      in its start's bucket. A total counts an item in every bucket it is in, so a
+      cost of 500 over five days adds 500 to each day.</dd>
   <dt>Browse</dt>
   <dd>In the TUI, <code>{</code> and <code>}</code> step buckets, <code>(</code>
       and <code>)</code> step the window, and <code>0</code> jumps to today. From

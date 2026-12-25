@@ -186,7 +186,9 @@ impl App {
         }
     }
 
-    pub(crate) const DATEBOOK_FIELD_COUNT: usize = 4; // Period, Interval, Anchor, DateSource
+    /// The rows of the Datebook region, in order.
+    pub(crate) const DATEBOOK_FIELDS: [&'static str; 5] =
+        ["Period", "Interval", "Anchor", "Date source", "End date"];
 
     /// The settings field that has focus.
     fn focused_settings_field(state: &ViewEditState) -> SettingsField {
@@ -405,7 +407,7 @@ impl App {
         match key.code {
             KeyCode::Char('j') | KeyCode::Down => {
                 state.datebook_field_index =
-                    (state.datebook_field_index + 1).min(Self::DATEBOOK_FIELD_COUNT - 1);
+                    (state.datebook_field_index + 1).min(Self::DATEBOOK_FIELDS.len() - 1);
             }
             KeyCode::Char('k') | KeyCode::Up => {
                 state.datebook_field_index = state.datebook_field_index.saturating_sub(1);
@@ -425,6 +427,13 @@ impl App {
                         1 => config.interval = config.interval.next(),
                         2 => config.anchor = config.anchor.next(),
                         3 => config.date_source = cycle_value(&sources, config.date_source, true),
+                        4 => {
+                            let ends = sources.iter().filter(|end| **end != config.date_source);
+                            let ends: Vec<_> = std::iter::once(None)
+                                .chain(ends.copied().map(Some))
+                                .collect();
+                            config.end_source = cycle_value(&ends, config.end_source, true);
+                        }
                         _ => {}
                     }
                     // Auto-fix invalid combos

@@ -769,9 +769,13 @@ impl App {
             .position(|s| today_dt >= s.range_start && today_dt < s.range_end)
     }
 
-    /// Puts the cursor on today's section of a datebook, or the first section.
+    /// Puts the cursor on today's section of a datebook, or the first section;
+    /// when that one is hidden, on the nearest shown.
     pub(crate) fn select_first_or_today_slot(&mut self) {
         self.slot_index = self.datebook_today_slot_index().unwrap_or(0);
+        if self.effective_empty_sections() == EmptySections::Hide {
+            self.skip_hidden_slots(1);
+        }
         self.item_index = 0;
     }
 
@@ -1876,8 +1880,12 @@ impl App {
         self.sync_category_manager_state_from_selection();
     }
 
+    /// Selects an item, in the section the cursor is in when the item is there.
+    /// An item can be in several sections.
     pub(crate) fn set_item_selection_by_id(&mut self, item_id: ItemId) {
-        for (slot_index, slot) in self.slots.iter().enumerate() {
+        let slots = self.slots.iter().enumerate();
+        let current = slots.clone().skip(self.slot_index).take(1);
+        for (slot_index, slot) in current.chain(slots) {
             if let Some(item_index) = slot.items.iter().position(|item| item.id == item_id) {
                 self.slot_index = slot_index;
                 self.item_index = item_index;

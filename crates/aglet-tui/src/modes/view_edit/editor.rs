@@ -115,7 +115,7 @@ impl App {
             state.region = ViewEditRegion::Datebook;
             state.datebook_field_index = state
                 .datebook_field_index
-                .min(Self::DATEBOOK_FIELD_COUNT - 1);
+                .min(Self::DATEBOOK_FIELDS.len() - 1);
         } else {
             state.region = ViewEditRegion::Sections;
             if state.section_index >= state.draft.sections.len() {

@@ -689,13 +689,19 @@ impl App {
             let mut rows = Rows::default();
             if let Some(config) = &state.draft.datebook_config {
                 let date_source = self.date_source_name(config.date_source);
-                let fields = [
-                    ("Period", config.period.label()),
-                    ("Interval", config.interval.label()),
-                    ("Anchor", config.anchor.label()),
-                    ("Date source", &date_source),
+                let end_date = config.end_source.map_or_else(
+                    || "(none)".to_string(),
+                    |source| self.date_source_name(source),
+                );
+                let values = [
+                    config.period.label(),
+                    config.interval.label(),
+                    config.anchor.label(),
+                    &date_source,
+                    &end_date,
                 ];
-                for (idx, (label, value)) in fields.into_iter().enumerate() {
+                let fields = Self::DATEBOOK_FIELDS.into_iter().zip(values);
+                for (idx, (label, value)) in fields.enumerate() {
                     let selected = pane_focused
                         && state.region == ViewEditRegion::Datebook
                         && state.datebook_field_index == idx;

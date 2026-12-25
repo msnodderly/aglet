@@ -1,7 +1,8 @@
 ---
 title: An End Date in the Datebook
-status: draft
+status: shipped
 created: 2026-12-24
+shipped: 2026-12-24
 updated: 2026-12-24
 ---
 
@@ -47,7 +48,7 @@ range overlaps the section" where it is now "the item's date is in the section".
 | Start and end | Every section from the start to the end, both included |
 | Start only | The start's section, as now |
 | End before start | The start's section only |
-| End only | See question 1 |
+| End only | The end's section only |
 
 A date with no time of day covers its whole day, so "finish Friday" includes
 Friday. A finish of Friday 15:00 ends in the 15:00 section of an hourly datebook.
@@ -63,7 +64,7 @@ its date categories already move by the same number of days, so its length stays
 - Selection. The TUI finds an item again by its id and takes the first section
   that has it. After an edit on Wednesday the cursor must stay on Wednesday.
 - Totals. A section's total counts each item in the section. A five day task
-  costing 500 adds 500 to each of its five days. See question 2.
+  costing 500 adds 500 to each of its five days.
 - Deleting a date category. It is refused while a datebook uses it as its date
   source. The same check must cover the end.
 
@@ -73,7 +74,7 @@ Each step works on its own.
 
 1. Core: the setting, the overlap test, the delete check, and tests for each row of
    the table, an hourly end, and a window that starts mid-task.
-2. CLI: `--end-source`, shown by `view show` and kept by `view clone`.
+2. CLI: `--end-source`, used by `view show` and kept by `view clone`.
 3. TUI: the editor row, its preview counts, and the selection rule.
 4. Docs, and the project plan exercise done again with an End.
 
@@ -85,11 +86,9 @@ To undo it, set End to (none). Nothing about the items changes.
 - Setting an end from a phrase in the title ("Monday to Friday").
 - A length ("3 days") in place of an end date.
 
-## Questions for Matt
+## Decided
 
-1. An item with a finish and no start: show it on its finish day, or leave it out?
-   Recommended: show it, since a deadline that vanishes is worse than one that
-   shows on one day.
-2. Totals for a task that covers several days: count the full amount each day, or
-   only on its first day? Recommended: each day, because the total then matches the
-   rows above it. The docs would say so.
+1. An item with a finish and no start shows on its finish day. A deadline that
+   vanishes is worse than one that shows on one day.
+2. A total counts the full amount in each section the item is in, so it matches the
+   rows above it.
