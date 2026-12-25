@@ -4762,3 +4762,121 @@ fn match_all_needs_the_name_and_the_conditions_on_every_run() {
         .unwrap()
         .contains_key(&late.id));
 }
+
+/// A store whose saves ask the LLM, which always suggests Garden.
+fn store_with_garden_llm() -> (Store, Arc<FakeChatTransport>) {
+    let store = Store::open_memory().unwrap();
+    let mut cfg = ClassificationConfig {
+        semantic_mode: SemanticClassificationMode::SuggestReview,
+        ..ClassificationConfig::default()
+    };
+    cfg.ollama.enabled = true;
+    store.set_classification_config(&cfg).unwrap();
+    store.create_category(&category("Garden", false)).unwrap();
+    let response = r#"{"suggestions":[{"category":"Garden","confidence":0.9,"rationale":"x"}]}"#;
+    let transport = Arc::new(FakeChatTransport {
+        response: Some(response.to_string()),
+    });
+    (store, transport)
+}
+
+#[test]
+fn a_next_occurrence_gets_its_llm_suggestions_after_the_save() {
+    let (store, transport) = store_with_garden_llm();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::with_chat_transport(&store, &classifier, transport);
+    let item = recurring_item("Water plants");
+    store.create_item(&item).unwrap();
+
+    let next_id = aglet.mark_item_done(item.id).unwrap().successor_item_id;
+    let next_id = next_id.unwrap();
+    assert!(store
+        .list_pending_suggestions_for_item(next_id)
+        .unwrap()
+        .is_empty());
+
+    assert_eq!(aglet.take_unclassified_successors().unwrap(), [next_id]);
+    assert!(aglet.take_unclassified_successors().unwrap().is_empty());
+    aglet.classify_item_semantic_after_save(next_id).unwrap();
+    let pending = store.list_pending_suggestions_for_item(next_id).unwrap();
+    assert_eq!(pending.len(), 1);
+}
+
+#[test]
+fn a_next_occurrence_made_by_a_bulk_mark_done_action_is_reported() {
+    let (store, transport) = store_with_garden_llm();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::with_chat_transport(&store, &classifier, transport);
+    let item = recurring_item("Water plants");
+    store.create_item(&item).unwrap();
+
+    let mut finished = category("Plants", true);
+    finished.actions.push(Action::MarkDone);
+    aglet.create_category(&finished).unwrap();
+
+    assert!(store.get_item(item.id).unwrap().is_done);
+    let next = aglet.take_unclassified_successors().unwrap();
+    // The new item matches the category too, so the action repeats up to its
+    // depth limit; every item it leaves behind is reported.
+    let created: HashSet<ItemId> = store
+        .list_items()
+        .unwrap()
+        .into_iter()
+        .map(|other| other.id)
+        .filter(|id| *id != item.id)
+        .collect();
+    assert!(!next.is_empty());
+    assert_eq!(HashSet::from_iter(next), created);
+}
+
+#[test]
+fn a_rolled_back_next_occurrence_is_not_reported() {
+    let (store, transport) = store_with_garden_llm();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::with_chat_transport(&store, &classifier, transport);
+    let item = recurring_item("Water plants");
+    store.create_item(&item).unwrap();
+
+    aglet.preview(|| aglet.mark_item_done(item.id)).unwrap();
+    assert!(aglet.take_unclassified_successors().unwrap().is_empty());
+}
+
+#[test]
+fn no_next_occurrence_is_reported_when_saves_do_not_ask_the_llm() {
+    let (store, transport) = store_with_garden_llm();
+    let mut cfg = store.get_classification_config().unwrap();
+    cfg.run_on_item_save = false;
+    store.set_classification_config(&cfg).unwrap();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::with_chat_transport(&store, &classifier, transport);
+    let item = recurring_item("Water plants");
+    store.create_item(&item).unwrap();
+
+    aglet.mark_item_done(item.id).unwrap();
+    assert!(aglet.take_unclassified_successors().unwrap().is_empty());
+}
+
+/// The rule set the next date; "friday" in the title must not replace it.
+#[test]
+fn classifying_a_next_occurrence_in_the_background_keeps_its_date() {
+    let (store, transport) = store_with_garden_llm();
+    let classifier = SubstringClassifier;
+    let aglet = Aglet::with_chat_transport(&store, &classifier, transport);
+    let item = recurring_item("Water plants every friday");
+    store.create_item(&item).unwrap();
+    aglet.mark_item_done(item.id).unwrap();
+    let next_id = aglet.take_unclassified_successors().unwrap()[0];
+    let before = store.get_item(next_id).unwrap();
+
+    let job = aglet.prepare_background_semantic(next_id).unwrap().unwrap();
+    let (candidates, _) = job.run().unwrap();
+    let queued = aglet
+        .apply_classification_results(next_id, &job.item_revision_hash, &candidates)
+        .unwrap();
+
+    assert_eq!(queued, 1);
+    let after = store.get_item(next_id).unwrap();
+    assert_eq!(after.when_date, Some(date(2026, 4, 13).at(9, 0, 0, 0)));
+    assert_eq!(after.recurrence_rule, before.recurrence_rule);
+    assert_eq!(after.assignments, before.assignments);
+}

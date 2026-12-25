@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use aglet_core::classification::PROVIDER_ID_IMPLICIT_STRING;
+use aglet_core::classification::{BackgroundClassificationJob, PROVIDER_ID_IMPLICIT_STRING};
 use aglet_core::workflow::{blocked_item_ids, READY_QUEUE_VIEW_NAME};
 
 pub(crate) fn parse_external_editor_command(editor: &str) -> Result<(String, Vec<String>), String> {
@@ -439,10 +439,17 @@ impl App {
         Ok(())
     }
 
-    /// Drain completed background classification results and apply them.
+    /// Queue next occurrences created since the last call, then drain
+    /// completed background classification results and apply them.
     pub(crate) fn process_classification_results(&mut self, aglet: &Aglet<'_>) -> TuiResult<bool> {
         let mut any_applied = false;
-        let mut state_changed = false;
+        let mut state_changed = match self.submit_successor_classification(aglet) {
+            Ok(submitted) => submitted,
+            Err(err) => {
+                self.status = format!("Classification error: {err}");
+                true
+            }
+        };
         while let Some(result) = self.classification.worker.try_recv() {
             state_changed = true;
             self.classification
@@ -477,11 +484,23 @@ impl App {
                 continue;
             }
 
-            let queued = aglet.apply_classification_results(
+            let applied = aglet.apply_classification_results(
                 result.item_id,
                 &result.item_revision_hash,
                 &result.candidates,
-            )?;
+            );
+            let queued = match applied {
+                Ok(queued) => queued,
+                // Usually another process is writing. An error returned from
+                // here would close the TUI.
+                Err(err) => {
+                    self.status = format!(
+                        "Suggestions for '{}' not saved: {err}. Press = on it to ask again",
+                        truncate_str(&current_item.text, 30)
+                    );
+                    continue;
+                }
+            };
 
             any_applied = true;
             let noun = if queued == 1 {
@@ -521,6 +540,19 @@ impl App {
         Ok(state_changed)
     }
 
+    /// Queue the LLM request for each next occurrence that marking a
+    /// repeating item done created. Returns whether there were any.
+    fn submit_successor_classification(&mut self, aglet: &Aglet<'_>) -> TuiResult<bool> {
+        let mut submitted = false;
+        for item_id in aglet.take_unclassified_successors()? {
+            if let Some(job) = aglet.prepare_background_semantic(item_id)? {
+                self.submit_classification_job(aglet, job)?;
+                submitted = true;
+            }
+        }
+        Ok(submitted)
+    }
+
     /// Submit background classification for a single item.
     pub(crate) fn submit_background_classification(
         &mut self,
@@ -543,6 +575,19 @@ impl App {
             log(&format!("skip item_id={item_id} reason=no_providers"));
             return Ok(BackgroundClassificationSubmitResult::NoProvidersEnabled);
         };
+        self.submit_classification_job(aglet, job)?;
+        Ok(BackgroundClassificationSubmitResult::Submitted)
+    }
+
+    fn submit_classification_job(
+        &mut self,
+        aglet: &Aglet<'_>,
+        job: BackgroundClassificationJob,
+    ) -> TuiResult<()> {
+        let log = |event: &str| {
+            debug_log_classification(aglet, &format!("background_classification: {event}"))
+        };
+        let item_id = job.item_id;
         log(&format!(
             "submit item_id={item_id} semantic_provider={:?}",
             job.config.semantic_provider
@@ -551,7 +596,7 @@ impl App {
             self.classification
                 .in_flight_classifications
                 .insert(item_id);
-            return Ok(BackgroundClassificationSubmitResult::Submitted);
+            return Ok(());
         }
         log(&format!(
             "submit_failed item_id={item_id} reason=worker_disconnected"

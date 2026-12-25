@@ -6,6 +6,7 @@ mod help_panel;
 mod item_assign;
 mod item_edit;
 mod item_pane;
+mod successor_classification;
 mod text_input;
 mod view_picker;
 

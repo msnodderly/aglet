@@ -85,7 +85,7 @@ fn run() -> CliResult {
     temporal_reevaluate_before_command(&aglet)?;
 
     // `aglet item <verb>` shares the top-level command handlers.
-    match command {
+    let outcome = match command {
         Command::Add(args) | Command::Item(ItemCommand::Add(args)) => cmd_add(
             &aglet,
             args.text,
@@ -171,6 +171,25 @@ fn run() -> CliResult {
         Command::Link { command } => cmd_link(&aglet, command),
         Command::Unlink { command } => cmd_unlink(&aglet, command),
         Command::Tui { .. } => Ok(()),
+    };
+    // Also after an error, which can follow a change that was saved.
+    classify_successors(&aglet);
+    outcome
+}
+
+/// Asks the LLM about the next occurrences the command created. It runs after
+/// the command, so the write lock is not held while waiting. They are saved by
+/// now, so a failure is only a warning.
+fn classify_successors(aglet: &Aglet<'_>) {
+    let classified = aglet.take_unclassified_successors().map(|item_ids| {
+        for item_id in item_ids {
+            if let Err(err) = aglet.classify_item_semantic_after_save(item_id) {
+                eprintln!("warning: classification failed for {item_id}: {err}");
+            }
+        }
+    });
+    if let Err(err) = classified {
+        eprintln!("warning: next occurrences not classified: {err}");
     }
 }
 
