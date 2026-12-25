@@ -45,6 +45,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          # Every branch can read main's cache, and no other branch can read this one's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build standalone package
         shell: bash
@@ -61,6 +63,7 @@ jobs:
 
   # Only for version tags and manual runs: GitHub often has no Mac runner free.
   # One job builds both targets, so a release waits for one Mac, not two.
+  # No cache: a tag can't read another tag's, and main doesn't build for Mac.
   package-mac:
     name: Package macOS (both targets)
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -74,11 +77,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Cache cargo build output
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: macos
 
       - name: Build standalone packages
         run: |
