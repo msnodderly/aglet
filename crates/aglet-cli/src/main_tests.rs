@@ -3767,7 +3767,7 @@ impl aglet_core::classification::ChatTransport for ScriptedChatTransport {
             .requests
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.script.get(request) {
-            Some(None) => Err(AgletError::LlmUnavailable {
+            Some(None) => Err(aglet_core::error::AgletError::LlmUnavailable {
                 reason: "timed out".to_string(),
             }),
             reply => Ok(Some(aglet_core::classification::ChatCompletion {
