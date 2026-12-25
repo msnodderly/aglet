@@ -48,7 +48,12 @@ on any item now rolls back every item in that bulk run.
 
 CSV import saves rows with `SaveOptions::without_semantic()` inside the
 transaction, then calls `Aglet::classify_item_semantic_after_save` per item after commit.
-Reason: the write lock must not be held across network calls. Known gap: a
+Reason: the write lock must not be held across network calls. The import stops
+asking after two requests in a row get `AgletError::LlmUnavailable` (unreachable,
+timed out, connection lost, 401, 429) and warns once. Reason: a hung server cost
+the full timeout per row. Two, because the first request to a healthy server can
+time out while the model loads. A bad reply, or another HTTP error, does not
+count: the server is answering, and the next row may work. Known gap: a
 MarkDone action fired during bulk re-evaluation on a recurring item still
 classifies the successor, including the LLM, inside the transaction.
 

@@ -3747,3 +3747,84 @@ fn cmd_import_csv_skips_rows_deleted_by_an_action_when_classifying() {
         "rows after the deleted one are still classified"
     );
 }
+
+/// Answers LLM requests from a script, then with no suggestions. `None` is a
+/// request the server never answered.
+struct ScriptedChatTransport {
+    script: &'static [Option<&'static str>],
+    requests: std::sync::atomic::AtomicUsize,
+}
+
+impl aglet_core::classification::ChatTransport for ScriptedChatTransport {
+    fn complete(
+        &self,
+        _endpoint: &aglet_core::classification::ChatEndpoint,
+        _api_key: Option<&str>,
+        _system_prompt: &str,
+        _user_prompt: &str,
+    ) -> aglet_core::error::Result<Option<aglet_core::classification::ChatCompletion>> {
+        let request = self
+            .requests
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match self.script.get(request) {
+            Some(None) => Err(AgletError::LlmUnavailable {
+                reason: "timed out".to_string(),
+            }),
+            reply => Ok(Some(aglet_core::classification::ChatCompletion {
+                content: reply
+                    .copied()
+                    .flatten()
+                    .unwrap_or(r#"{"suggestions":[]}"#)
+                    .to_string(),
+                usage: None,
+            })),
+        }
+    }
+}
+
+#[test]
+fn cmd_import_csv_stops_asking_the_llm_after_two_unanswered_requests_in_a_row() {
+    use aglet_core::classification::{ClassificationConfig, SemanticClassificationMode};
+
+    const BAD_REPLY: Option<&str> = Some("not json");
+    const ROWS: usize = 6;
+    let scripts: [(&[Option<&str>], usize); 4] = [
+        (&[None; ROWS], 2),
+        (&[BAD_REPLY, None, None], 3),
+        (&[None, BAD_REPLY, None, BAD_REPLY, None], ROWS),
+        (&[BAD_REPLY; ROWS], ROWS),
+    ];
+    for (script, expected_requests) in scripts {
+        let store = Store::open_memory().expect("store");
+        let classifier = SubstringClassifier;
+        let transport = std::sync::Arc::new(ScriptedChatTransport {
+            script,
+            requests: Default::default(),
+        });
+        let aglet = Aglet::with_chat_transport(&store, &classifier, transport.clone());
+        store
+            .set_classification_config(&ClassificationConfig {
+                semantic_mode: SemanticClassificationMode::SuggestReview,
+                ..ClassificationConfig::default()
+            })
+            .expect("config");
+
+        let csv_path = temp_test_path("aglet-cli-import-dead-llm", "csv");
+        let rows: String = (0..ROWS)
+            .map(|row| format!("Row {row},2026-02-20,Errands\n"))
+            .collect();
+        fs::write(&csv_path, format!("Title,Date,Tag\n{rows}")).expect("write csv");
+        store
+            .create_category(&Category::new("Travel".to_string()))
+            .expect("create travel");
+        let result = cmd_import(&aglet, &store, import_csv_command(csv_path.clone(), false));
+        let _ = fs::remove_file(&csv_path);
+
+        result.expect("the import succeeds whatever the LLM does");
+        assert_eq!(store.list_items().expect("items").len(), ROWS);
+        let requests = transport
+            .requests
+            .load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(requests, expected_requests, "script {script:?}");
+    }
+}
