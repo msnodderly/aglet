@@ -302,6 +302,16 @@ impl Store {
         &self.conn
     }
 
+    /// A value that differs from an earlier one if anything was written since,
+    /// by another connection (SQLite's `data_version`, which leaves out our
+    /// own writes) or by this one (its count of changed rows).
+    pub fn revision(&self) -> Result<(i64, u64)> {
+        let others = self
+            .conn
+            .pragma_query_value(None, "data_version", |row| row.get(0))?;
+        Ok((others, self.conn.total_changes()))
+    }
+
     /// `INSERT INTO {table} (columns) VALUES (?1, ..){suffix}`.
     fn insert_row(&self, table: &str, columns: Columns, suffix: &str) -> rusqlite::Result<usize> {
         let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();

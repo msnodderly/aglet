@@ -1,4 +1,5 @@
 // Tests ported to the key-driven harness live in per-mode files under tests/.
+mod auto_refresh;
 mod board;
 mod category_manager;
 mod confirm_delete;
