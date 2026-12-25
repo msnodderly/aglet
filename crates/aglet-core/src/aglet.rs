@@ -188,8 +188,59 @@ impl<'a> Aglet<'a> {
             .any(|category| category_uses_date_conditions(&category.conditions)))
     }
 
-    pub fn reevaluate_temporal_conditions(&self) -> Result<EvaluateAllItemsResult> {
-        self.bulk_evaluate(None, false, EvaluationContext::now())
+    /// Bring date rules up to date. The first call of a local day, and the
+    /// first after a category change, runs the rules on every item. Later
+    /// ones run them only on items written since their last run, and write
+    /// nothing when there are none.
+    pub fn reevaluate_temporal_conditions(&self) -> Result<()> {
+        self.reevaluate_temporal_conditions_at(EvaluationContext::now())
+    }
+
+    fn reevaluate_temporal_conditions_at(&self, context: EvaluationContext) -> Result<()> {
+        let inputs = self.rule_run_inputs(&context)?;
+        // Not "older than": a clock or time zone moved back counts too.
+        let is_current =
+            || -> Result<bool> { Ok(self.store.rules_checked_for()?.as_ref() == Some(&inputs)) };
+        if is_current()? && !self.store.has_items_to_recheck()? {
+            return Ok(());
+        }
+        self.transaction(|| {
+            // Before the run, so that an item the run itself writes is listed
+            // again: its new state can match more rules.
+            let written_items = self.store.take_items_to_recheck()?;
+            // Asked again under the write lock, since another process may have
+            // just done the full run.
+            if !is_current()? {
+                self.store.set_rules_checked_for(&inputs)?;
+                self.bulk_evaluate(None, false, context)?;
+                return Ok(());
+            }
+            for item_id in written_items {
+                // An earlier item's actions can delete it.
+                if !self.item_exists(item_id)? {
+                    continue;
+                }
+                self.reprocess_with_options(
+                    item_id,
+                    false,
+                    context.clone(),
+                    HashSet::new(),
+                    Vec::new(),
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Everything besides the items and categories that decides what a run of
+    /// the rules does. The version stands for the rules' own code.
+    fn rule_run_inputs(&self, context: &EvaluationContext) -> Result<String> {
+        Ok(format!(
+            "{} aglet={} all_needs_text={}",
+            context.day_and_zone(),
+            env!("CARGO_PKG_VERSION"),
+            self.all_mode_needs_text()?
+        ))
     }
 
     /// Run `f` as one atomic unit: all of its writes commit together, or none

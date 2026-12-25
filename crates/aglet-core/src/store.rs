@@ -27,6 +27,12 @@ use crate::workflow::{WorkflowConfig, READY_QUEUE_VIEW_NAME, WORKFLOW_CONFIG_KEY
 const SCHEMA_VERSION: i32 = 23;
 /// App setting that marks a file whose done times are all in local time.
 const DONE_DATES_LOCAL_KEY: &str = "done_dates_local";
+/// App setting naming what the last run of the rules over every item was for
+/// (`Aglet::rule_run_inputs`). A category change deletes it.
+const RULES_CHECKED_KEY: &str = "rules.checked_for";
+/// App settings with this prefix and an item id name the items written since
+/// the rules last ran on them.
+const RULES_RECHECK_PREFIX: &str = "rules.recheck.";
 pub const DEFAULT_VIEW_NAME: &str = "All Items";
 /// How long a write waits for another connection's write to finish.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -458,6 +464,80 @@ impl Store {
             .get_app_setting(CLASSIFICATION_CONFIG_KEY)?
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default())
+    }
+
+    /// What the last run of the rules over every item was for, or `None` if
+    /// there was none or a category has changed since.
+    pub(crate) fn rules_checked_for(&self) -> Result<Option<String>> {
+        self.get_app_setting(RULES_CHECKED_KEY)
+    }
+
+    pub(crate) fn set_rules_checked_for(&self, inputs: &str) -> Result<()> {
+        self.set_app_setting(RULES_CHECKED_KEY, inputs)
+    }
+
+    pub(crate) fn has_items_to_recheck(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM app_settings WHERE key GLOB '{RULES_RECHECK_PREFIX}*')"
+            ),
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The items written since the rules last ran on them, clearing the list.
+    /// Call it in the transaction that runs the rules on them.
+    pub(crate) fn take_items_to_recheck(&self) -> Result<Vec<ItemId>> {
+        let keys = format!("FROM app_settings WHERE key GLOB '{RULES_RECHECK_PREFIX}*'");
+        let id_start = RULES_RECHECK_PREFIX.len() + 1;
+        let items = self.query_item_ids(
+            // Leaves out items deleted since.
+            &format!("SELECT id FROM items WHERE id IN (SELECT substr(key, {id_start}) {keys})"),
+            [],
+            "items.id",
+        )?;
+        self.conn.execute(&format!("DELETE {keys}"), [])?;
+        Ok(items)
+    }
+
+    /// Make every write through this connection record what it means for the
+    /// rules: a write to an item, its assignments, or its vetoes lists that
+    /// item for a recheck, and a write to a category calls for a run over
+    /// every item. The triggers are temporary, so they are not in the file.
+    fn track_rule_inputs(&self) -> Result<()> {
+        let mut sql = String::new();
+        for (table, event, item_id) in [
+            ("items", "INSERT", "NEW.id"),
+            ("items", "UPDATE", "NEW.id"),
+            ("assignments", "INSERT", "NEW.item_id"),
+            ("assignments", "UPDATE", "NEW.item_id"),
+            ("assignments", "DELETE", "OLD.item_id"),
+            ("assignment_vetoes", "INSERT", "NEW.item_id"),
+            ("assignment_vetoes", "DELETE", "OLD.item_id"),
+        ] {
+            sql += &format!(
+                "CREATE TEMP TRIGGER IF NOT EXISTS recheck_{table}_{event}
+                 AFTER {event} ON main.{table}
+                 WHEN EXISTS (SELECT 1 FROM app_settings WHERE key = '{RULES_CHECKED_KEY}')
+                 BEGIN
+                     INSERT OR IGNORE INTO app_settings (key, value)
+                     VALUES ('{RULES_RECHECK_PREFIX}' || {item_id}, '');
+                 END;"
+            );
+        }
+        // BEFORE, so that deleting a category does not list each of its items.
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            sql += &format!(
+                "CREATE TEMP TRIGGER IF NOT EXISTS recheck_all_{event}
+                 BEFORE {event} ON main.categories
+                 BEGIN
+                     DELETE FROM app_settings WHERE key = '{RULES_CHECKED_KEY}';
+                 END;"
+            );
+        }
+        self.conn.execute_batch(&sql)?;
+        Ok(())
     }
 
     pub fn get_classification_suggestion(
@@ -1991,6 +2071,7 @@ impl Store {
         } else if version < SCHEMA_VERSION {
             self.upgrade()?;
         }
+        self.track_rule_inputs()?;
 
         self.ensure_reserved_categories()?;
         self.ensure_default_view()?;

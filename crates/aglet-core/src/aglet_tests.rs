@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::civil::{Date, DateTime};
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan};
 use rust_decimal::Decimal;
 
 use super::{Aglet, SaveOptions};
@@ -13,12 +13,14 @@ use crate::classification::{
     SemanticClassificationMode, SuggestionStatus, PROVIDER_ID_IMPLICIT_STRING,
     PROVIDER_ID_OLLAMA_OPENAI_COMPAT,
 };
+use crate::date_rules::EvaluationContext;
 use crate::error::AgletError;
 use crate::matcher::SubstringClassifier;
 use crate::model::{
     Action, Assignment, AssignmentExplanation, AssignmentSource, Category, CategoryId,
-    CategoryValue, CategoryValueKind, Condition, CriterionMode, Item, ItemId, ItemLinkKind, Query,
-    Section, View, WhenBucket, RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
+    CategoryValue, CategoryValueKind, Condition, CriterionMode, DateCompareOp, DateMatcher,
+    DateSource, DateValueExpr, Item, ItemId, ItemLinkKind, Query, Section, View, WhenBucket,
+    RESERVED_CATEGORY_NAME_DONE, RESERVED_CATEGORY_NAME_WHEN,
 };
 use crate::query::{resolve_view, resolve_when_bucket};
 use crate::store::Store;
@@ -4879,4 +4881,208 @@ fn classifying_a_next_occurrence_in_the_background_keeps_its_date() {
     assert_eq!(after.when_date, Some(date(2026, 4, 13).at(9, 0, 0, 0)));
     assert_eq!(after.recurrence_rule, before.recurrence_rule);
     assert_eq!(after.assignments, before.assignments);
+}
+
+fn noon_on(date: Date, zone: &str) -> EvaluationContext {
+    EvaluationContext::from_zoned(date.at(12, 0, 0, 0).in_tz(zone).unwrap())
+}
+
+fn date_rule(source: DateSource, value: DateValueExpr) -> Condition {
+    let op = DateCompareOp::Before;
+    let matcher = DateMatcher::Compare { op, value };
+    Condition::Date { source, matcher }
+}
+
+/// Every item by text, with what the rules can change about it.
+fn rule_state(store: &Store) -> Vec<String> {
+    let mut items: Vec<String> = (store.list_items().unwrap().iter())
+        .map(|item| {
+            let mut assignments: Vec<String> = (item.assignments.iter())
+                .map(|(id, assignment)| format!("{id} {:?}", assignment.explanation))
+                .collect();
+            assignments.sort();
+            let done = item.is_done;
+            format!("{} {:?} {done} {assignments:?}", item.text, item.when_date)
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+fn skipping_unchanged_items_gives_what_a_run_over_every_item_would() {
+    let store = Store::open_memory().unwrap();
+    let aglet = Aglet::new(&store, &SubstringClassifier);
+    // Days from today, not fixed dates, since saving an item runs the rules
+    // for the real date.
+    let today = jiff::Zoned::now().date();
+    let date = |days: i64| today.checked_add(days.days()).unwrap();
+    let day = std::cell::Cell::new(-2);
+    // Reevaluate, and compare with rerunning the rules on every item.
+    let check = |step: &str| {
+        let context = noon_on(date(day.get()), "America/Denver");
+        let before = rule_state(&store);
+        let every_item = store
+            .with_rolled_back_transaction(|store| {
+                aglet.bulk_evaluate(None, false, context.clone())?;
+                Ok(rule_state(store))
+            })
+            .unwrap();
+        aglet.reevaluate_temporal_conditions_at(context).unwrap();
+        assert_eq!(rule_state(&store), every_item, "{step}");
+        before != every_item
+    };
+
+    let mut tidy = category("Tidy", false);
+    store.create_category(&tidy).unwrap();
+    let mut overdue = category("Overdue", false);
+    overdue.conditions = vec![date_rule(DateSource::When, DateValueExpr::Today)];
+    store.create_category(&overdue).unwrap();
+    // Takes Overdue away, so the rule gives it back in the next run.
+    let mut paused = category("Paused", false);
+    let targets = HashSet::from([overdue.id]);
+    paused.actions.push(Action::Remove { targets });
+    store.create_category(&paused).unwrap();
+    // Moves the item out of the rule that put it there.
+    let mut stale = category("Stale", false);
+    stale.conditions = vec![date_rule(DateSource::When, DateValueExpr::DaysAgo(5))];
+    let value = DateValueExpr::Today;
+    stale.actions.push(Action::SetWhen { value });
+    store.create_category(&stale).unwrap();
+
+    let mut rent = Item::new("Rent".to_string());
+    rent.when_date = Some(date(-3).at(9, 0, 0, 0));
+    store.create_item(&rent).unwrap();
+    let other = make_item(&store, "Other");
+    assert!(check("first run"));
+    assert!(!check("nothing written"));
+
+    rent = store.get_item(rent.id).unwrap();
+    rent.when_date = Some(date(-1).at(9, 0, 0, 0));
+    store.update_item(&rent).unwrap();
+    assert!(check("item written without running the rules"));
+
+    day.set(0);
+    assert!(check("next day"));
+    day.set(-2);
+    assert!(check("clock moved back"));
+    day.set(0);
+    check("and forward");
+
+    aglet.assign_item_manual(rent.id, paused.id, None).unwrap();
+    assert!(check("a category that an action removed"));
+
+    store.unassign_item(rent.id, overdue.id).unwrap();
+    assert!(check("unassigned without running the rules"));
+    store
+        .add_assignment_veto(rent.id, overdue.id, None)
+        .unwrap();
+    check("veto added");
+    store.unassign_item(rent.id, overdue.id).unwrap();
+    check("unassigned under a veto");
+    store.remove_assignment_veto(rent.id, overdue.id).unwrap();
+    assert!(check("veto removed"));
+
+    let log_entry = aglet.delete_item(rent.id, "test").unwrap();
+    assert!(!check("item deleted"));
+    day.set(1);
+    check("next day while deleted");
+    aglet.restore_deleted_item(log_entry).unwrap();
+    check("item restored");
+
+    // Every item was entered before then.
+    tidy.conditions = vec![date_rule(
+        DateSource::Entry,
+        DateValueExpr::DaysFromToday(400),
+    )];
+    store.update_category(&tidy).unwrap();
+    assert!(check("category changed without running the rules"));
+    aglet.mark_item_done(other).unwrap();
+    check("done");
+    store.delete_category(paused.id).unwrap();
+    check("category deleted");
+
+    day.set(8);
+    assert!(check("an action moves the item's date"));
+    check("the item that the last run moved");
+    check("settled");
+
+    tidy.enable_implicit_string = true;
+    tidy.condition_match_mode = crate::model::ConditionMatchMode::All;
+    store.update_category(&tidy).unwrap();
+    check("needs its name in the text");
+    let config = ClassificationConfig {
+        literal_mode: LiteralClassificationMode::Off,
+        ..ClassificationConfig::default()
+    };
+    store.set_classification_config(&config).unwrap();
+    assert!(check("text matching turned off"));
+}
+
+#[test]
+fn an_entry_date_rule_follows_the_time_zone() {
+    let store = Store::open_memory().unwrap();
+    let aglet = Aglet::new(&store, &SubstringClassifier);
+    let mut early = category("Early", false);
+    early.conditions = vec![date_rule(DateSource::Entry, DateValueExpr::Today)];
+    store.create_category(&early).unwrap();
+    let mut item = Item::new("Rent".to_string());
+    // The 10th in Denver, the 9th in Honolulu.
+    item.created_at = "2026-12-10T08:00:00Z".parse().unwrap();
+    store.create_item(&item).unwrap();
+
+    for (zone, matches) in [
+        ("America/Denver", false),
+        ("Pacific/Honolulu", true),
+        ("America/Denver", false),
+    ] {
+        aglet
+            .reevaluate_temporal_conditions_at(noon_on(Date::constant(2026, 12, 10), zone))
+            .unwrap();
+        let assignments = store.get_assignments_for_item(item.id).unwrap();
+        assert_eq!(assignments.contains_key(&early.id), matches, "{zone}");
+    }
+}
+
+#[test]
+fn a_current_file_needs_no_write_lock_and_a_failed_run_is_not_recorded() {
+    let path = std::env::temp_dir().join(format!("aglet-rules-{}.ag", uuid::Uuid::new_v4()));
+    let store = Store::open(&path).unwrap();
+    let aglet = Aglet::new(&store, &SubstringClassifier);
+    let mut overdue = category("Overdue", false);
+    overdue.conditions = vec![date_rule(DateSource::When, DateValueExpr::Today)];
+    store.create_category(&overdue).unwrap();
+    let mut item = Item::new("Rent".to_string());
+    item.when_date = Some(datetime(2026, 12, 9, 9, 0));
+    store.create_item(&item).unwrap();
+    let day = Date::constant(2026, 12, 10);
+    let run = || aglet.reevaluate_temporal_conditions_at(noon_on(day, "America/Denver"));
+    let is_overdue = || {
+        let assignments = store.get_assignments_for_item(item.id).unwrap();
+        assignments.contains_key(&overdue.id)
+    };
+
+    store
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail BEFORE INSERT ON main.assignments
+             BEGIN SELECT RAISE(ABORT, 'stopped halfway'); END",
+        )
+        .unwrap();
+    run().unwrap_err();
+    store.conn().execute_batch("DROP TRIGGER fail").unwrap();
+    assert!(!is_overdue());
+    run().unwrap();
+    assert!(is_overdue());
+    // The run changed the item, so it is run once more.
+    run().unwrap();
+
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    run().unwrap();
+
+    drop(writer);
+    drop(aglet);
+    drop(store);
+    let _ = std::fs::remove_file(&path);
 }
