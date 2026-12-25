@@ -1452,7 +1452,7 @@ Chandler-style scope creep.
 - **Collaboration / multi-user** — Local, single-user only.
 - **Sync / cloud** — Local file only. No server.
 - **Mobile app** — TUI works over SSH if needed.
-- **Printing to paper** — Aglet does not talk to printers. PDF output is on the roadmap
+- **Printing to paper** — Aglet does not talk to printers. `aglet view pdf` writes a file
   (`docs/specs/product/roadmap.md`, R8).
 
 ### Phase 2 (Deferred but Planned)

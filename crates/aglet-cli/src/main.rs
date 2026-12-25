@@ -14,13 +14,14 @@ use aglet_core::matcher::{unknown_hashtag_tokens, SubstringClassifier};
 use aglet_core::model::{
     Action, Category, CategoryId, CategoryValue, CategoryValueKind, Column, ColumnKind, Condition,
     ConditionMatchMode, Criterion, CriterionMode, DateCompareOp, DateMatcher, DateSource,
-    DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, Item, ItemId, Query,
-    RecurrenceRule, Section, SummaryFn, View,
+    DatebookAnchor, DatebookConfig, DatebookInterval, DatebookPeriod, EmptySections, Item, ItemId,
+    Query, RecurrenceRule, Section, SummaryFn, View,
 };
 use aglet_core::numeric_format::NumericAggregate;
 use aglet_core::query::{
     category_name_map, compare_items_by_sort_keys, display_category_ids, evaluate_query,
     resolve_view, section_column_cell, section_column_header, SortDirection, SortField, SortKey,
+    ViewResult,
 };
 use aglet_core::store::{Store, DEFAULT_VIEW_NAME};
 use aglet_core::workflow::{
@@ -48,6 +49,7 @@ mod import;
 mod item;
 mod link;
 mod output;
+mod pdf;
 mod resolve;
 mod view;
 
@@ -57,6 +59,7 @@ use import::*;
 use item::*;
 use link::*;
 use output::*;
+use pdf::cmd_view_pdf;
 use resolve::*;
 use view::*;
 

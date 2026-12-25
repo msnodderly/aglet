@@ -338,6 +338,7 @@ pane.
 |-----------------------------|-------------------------------------------|
 | `list`                      | List views                                |
 | `show`                      | Show the contents of a view               |
+| `pdf`                       | Write a view to a PDF file                |
 | `create`                    | Create a view from include/exclude        |
 | `edit`                      | Edit mutable view properties              |
 | `clone`                     | Clone into a new mutable view             |
@@ -366,7 +367,36 @@ pane.
 [Add a section](aglet-tui.md#add-a-section),
 [Add a column](aglet-tui.md#add-a-column),
 [View aliases](aglet-tui.md#view-aliases),
-[Create a datebook view](aglet-tui.md#create-a-datebook-view)
+[Create a datebook view](aglet-tui.md#create-a-datebook-view),
+[Write a view to a PDF](#cli-view-pdf)
+
+### Write a View to a PDF
+
+**Purpose** Make a file to send, keep, or read away from the terminal.
+
+**Examples**
+
+    aglet view pdf Budget
+    aglet view pdf Schedule -o plan.pdf --landscape
+    aglet view pdf Memos --notes --paper a4
+
+**Options**
+
+|  |  |
+|----|----|
+| `-o, --output FILE` | The file to write. Without it, the view's name in the current folder: `Budget.pdf` |
+| `--paper letter|a4` | Paper size; Letter unless you say otherwise |
+| `--landscape` | Turn the page sideways, for a view with many columns |
+| `--notes` | Print each item's note under it |
+| `--force` | Replace the file if it exists |
+
+**How it works** The PDF has the view's sections in order, with their columns, sort, and totals. Category aliases, the item column's label, and the Empty sections setting apply as they do in the TUI. A tick marks a done item. Lanes that are side by side in the TUI come one after another.
+
+**Note** The text can be selected and searched. The font, IBM Plex Mono, is built into aglet and covers Latin and Cyrillic. Other characters, such as emoji and Chinese, show as boxes, and the command names them.
+
+**See also**  
+[CLI view commands](#cli-view-commands),
+[CLI import and export](#cli-import-export)
 
 ## Link Commands
 

@@ -77,7 +77,7 @@ The general course has procedures, not named exercises. Entering items, categori
 
 1. **Date display format** on a When column (relative, day of week).
 
-PDF output is planned (`docs/plans/pdf-output.md`), but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
+`aglet view pdf` writes a view to a PDF. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
 
 ## Gap table
 
@@ -99,7 +99,7 @@ Size is about code, not time. Small: one place, no model change. Medium: several
 | Matching symbols ; , ! " ^ ~ ? * | LA 6.2 | Not possible, by decision | `;` as Also Match lines; `,` and `!` as profile conditions | Nothing | Medium |
 | Item or category from marked note text | LA 4.5 | Not possible | Retype it, or cut and paste | Nothing | Medium |
 | Note files: import, export, external | LA 4.6, 10.1 | Partly | `Ctrl-G` opens `$EDITOR`; CLI `edit --note-stdin` | Nothing | Small |
-| Printing views, categories, notes | LA 9.1, 9.2 | Not possible. PDF output is on the roadmap; printing to paper is not | `view show`, `export` | Nothing | Not sized; needs a plan |
+| Printing views, categories, notes | LA 9.1, 9.2 | Works for views, with notes: `aglet view pdf`. No page of categories, and no printing to paper | `category list`, `export` | Nothing | None needed |
 | Unindexed categories | LA 3.3 | Not possible | A normal category with Auto-match off | Nothing | Medium |
 | Collapse one section | LA 2.13 | Not possible. Empty sections can be collapsed or hidden for the whole view | - | Nothing | Small to medium |
 | Last view key, hop to next occurrence | LA 2.12, 2.13 | Not possible. `,` and `.` step in list order | View picker | Nothing | Small |
@@ -327,7 +327,7 @@ A recurring item exists once, at its next date. Marking it done creates the next
 
 | Difference | Where |
 |---|---|
-| No printing to paper | `docs/specs/product/target.md` section 6. PDF output is planned |
+| No printing to paper | `docs/specs/product/target.md` section 6. `aglet view pdf` writes a PDF |
 | No calendar pop-up | Same list ("Calendar UI"); the datebook plan still has it as a deferred item 3b |
 | Macros deferred | `target.md` sections 2.7 and 6 |
 | No matching symbols or wildcards | `docs/plans/also-match-and-suffix-normalization.md`, Explicit Non-Goals |

@@ -317,6 +317,65 @@ pub(crate) fn view_category_alias_rows(
     rows
 }
 
+/// One heading of a resolved view and the items under it, in reading order.
+/// `view show` and `view pdf` both print these.
+pub(crate) struct ViewGroup {
+    /// `None` for the items of a view that has no sections.
+    pub(crate) title: Option<String>,
+    pub(crate) is_subsection: bool,
+    /// The section that gives the columns and sort; `None` for items outside
+    /// every section.
+    pub(crate) section_index: Option<usize>,
+    /// `None` for a section whose items are all in its subsections.
+    pub(crate) items: Option<Vec<Item>>,
+}
+
+pub(crate) fn view_groups(result: ViewResult) -> Vec<ViewGroup> {
+    let has_sections = !result.sections.is_empty();
+    let mut groups = Vec::new();
+    for section in result.sections {
+        let section_index = Some(section.section_index);
+        groups.push(ViewGroup {
+            title: Some(section.title),
+            is_subsection: false,
+            section_index,
+            items: section.subsections.is_empty().then_some(section.items),
+        });
+        groups.extend(section.subsections.into_iter().map(|sub| ViewGroup {
+            title: Some(sub.title),
+            is_subsection: true,
+            section_index,
+            items: Some(sub.items),
+        }));
+    }
+    if let Some(unmatched) = result.unmatched.filter(|items| !items.is_empty()) {
+        let heading = match result.unmatched_label.as_deref() {
+            None | Some("Unassigned") => "Other",
+            Some(label) => label,
+        };
+        groups.push(ViewGroup {
+            title: has_sections.then(|| heading.to_string()),
+            is_subsection: false,
+            section_index: None,
+            items: Some(unmatched),
+        });
+    }
+    groups
+}
+
+/// The sort of a section: `sort_keys` from the command line, or else the sort
+/// saved with it.
+pub(crate) fn section_sort_keys<'a>(
+    view: &'a View,
+    section_index: usize,
+    sort_keys: &'a [SortKey],
+) -> &'a [SortKey] {
+    match view.layout_section(section_index) {
+        Some(section) if sort_keys.is_empty() => section.sort.as_slice(),
+        _ => sort_keys,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn print_items_for_view(
     view: &View,
@@ -332,22 +391,16 @@ pub(crate) fn print_items_for_view(
     if view.hide_dependent_items {
         result.retain_items(|item| !blocked_item_ids.contains(&item.id));
     }
-    let has_sections = !result.sections.is_empty();
     let alias_rows = view_category_alias_rows(view, category_names);
-    let unmatched = result.unmatched.filter(|rows| !rows.is_empty());
-    // `--sort` wins over the sort saved with the section.
-    let section_sort = |section_index: usize| match view.layout_section(section_index) {
-        Some(section) if sort_keys.is_empty() => section.sort.as_slice(),
-        _ => sort_keys,
-    };
     let summaries = |section_index: usize, items: &[Item]| {
         section_summary_entries(view, section_index, items, categories, category_names)
     };
 
     if output_format == OutputFormatArg::Json {
+        let unmatched = result.unmatched.filter(|rows| !rows.is_empty());
         let rows = |section_index: usize, items: &[Item]| {
             let section = Some((view, section_index));
-            let sort_keys = section_sort(section_index);
+            let sort_keys = section_sort_keys(view, section_index, sort_keys);
             json_rows(items, category_names, sort_keys, categories, section)
         };
         let mut sections = Vec::new();
@@ -405,7 +458,7 @@ pub(crate) fn print_items_for_view(
         print_item_table(items, category_names, sort_keys, categories, table_style)
     };
     let print_section = |section_index: usize, items: &[Item]| {
-        let sort_keys = section_sort(section_index);
+        let sort_keys = section_sort_keys(view, section_index, sort_keys);
         // Configured columns render as real table columns with an inline
         // TOTAL row; the definitions line and the separate summary line are
         // redundant there.
@@ -427,26 +480,16 @@ pub(crate) fn print_items_for_view(
             println!("{line}");
         }
     };
-    for section in result.sections {
-        println!("\n## {}", section.title);
-        if section.subsections.is_empty() {
-            print_section(section.section_index, &section.items);
+    for group in view_groups(result) {
+        if let Some(title) = &group.title {
+            let marks = if group.is_subsection { "###" } else { "##" };
+            println!("\n{marks} {title}");
         }
-        for subsection in section.subsections {
-            println!("\n### {}", subsection.title);
-            print_section(section.section_index, &subsection.items);
+        match (group.section_index, &group.items) {
+            (Some(section_index), Some(items)) => print_section(section_index, items),
+            (None, Some(items)) => print_table(items, sort_keys),
+            (_, None) => {}
         }
-    }
-
-    if let Some(unmatched) = unmatched {
-        if has_sections {
-            let heading = match result.unmatched_label.as_deref() {
-                None | Some("Unassigned") => "Other",
-                Some(label) => label,
-            };
-            println!("\n## {heading}");
-        }
-        print_table(&unmatched, sort_keys);
     }
     Ok(())
 }
@@ -573,11 +616,85 @@ pub(crate) fn render_compact_item_table(
     out
 }
 
-/// Renders a section's items as a table with the configured section columns
-/// as real columns (numeric formatting matches the TUI cells) and a TOTAL
-/// row when any column has a summary configured (UX audit P2-CLI-1).
-/// Returns `None` when the section defines no columns (caller falls back to
-/// the generic table).
+/// A section's items as rows of cells, before any layout.
+pub(crate) struct SectionTable<'a> {
+    /// One per column. The items' titles are the column at `item_column`.
+    pub(crate) headers: Vec<String>,
+    pub(crate) item_column: usize,
+    /// Which columns hold numbers.
+    pub(crate) numeric: Vec<bool>,
+    pub(crate) rows: Vec<(&'a Item, Vec<String>)>,
+    /// Each column's summary and its value, when any column has a summary.
+    pub(crate) totals: Option<Vec<Option<(SummaryFn, String)>>>,
+}
+
+/// The table of a section with its configured columns (numeric formatting
+/// matches the TUI cells), or `None` when it defines no columns.
+pub(crate) fn section_table<'a>(
+    view: &View,
+    section_index: usize,
+    items: &'a [Item],
+    category_names: &HashMap<CategoryId, String>,
+    sort_keys: &[SortKey],
+    categories: &[Category],
+) -> Option<SectionTable<'a>> {
+    let section = view.layout_section(section_index)?;
+    let columns = &section.columns;
+    if columns.is_empty() {
+        return None;
+    }
+    let item_column = section.item_column_index.min(columns.len());
+    let category = |column: &Column| categories.iter().find(|c| c.id == column.heading);
+
+    let mut headers: Vec<String> = columns
+        .iter()
+        .map(|column| section_column_header(view, column, category_names))
+        .collect();
+    headers.insert(item_column, "TITLE".to_string());
+    let mut numeric: Vec<bool> = columns
+        .iter()
+        .map(|column| category(column).is_some_and(|c| c.value_kind == CategoryValueKind::Numeric))
+        .collect();
+    numeric.insert(item_column, false);
+    let rows = sorted_rows(items, sort_keys, categories)
+        .into_iter()
+        .map(|item| {
+            let mut cells: Vec<String> = columns
+                .iter()
+                .map(|column| section_column_cell(item, column, categories, category_names))
+                .collect();
+            cells.insert(item_column, item.text.clone());
+            (item, cells)
+        })
+        .collect();
+    let has_totals = columns.iter().any(|c| active_summary(c).is_some());
+    let totals = has_totals.then(|| {
+        let mut totals: Vec<_> = columns
+            .iter()
+            .map(|column| {
+                let summary_fn = active_summary(column)?;
+                let value = column_summary_value(summary_fn, column.heading, items, categories)?;
+                let format = category(column).and_then(|c| c.numeric_format.as_ref());
+                let cell = aglet_core::numeric_format::format_numeric_cell(Some(value), format);
+                Some((summary_fn, cell))
+            })
+            .collect();
+        totals.insert(item_column, None);
+        totals
+    });
+    Some(SectionTable {
+        headers,
+        item_column,
+        numeric,
+        rows,
+        totals,
+    })
+}
+
+/// Renders a section's items as a text table with the configured section
+/// columns as real columns and a TOTAL row when any column has a summary
+/// configured (UX audit P2-CLI-1). Returns `None` when the section defines no
+/// columns (caller falls back to the generic table).
 pub(crate) fn render_section_column_table(
     view: &View,
     section_index: usize,
@@ -586,59 +703,35 @@ pub(crate) fn render_section_column_table(
     sort_keys: &[SortKey],
     categories: &[Category],
 ) -> Option<String> {
-    let section = view.layout_section(section_index)?;
-    let columns = &section.columns;
-    if columns.is_empty() {
-        return None;
-    }
-
-    // Each row is two lead cells (ID, STATUS), then one cell per section
-    // column with the title cell spliced in at the section's item column
-    // position.
-    let item_column_index = section.item_column_index.min(columns.len());
-    let row = |lead: [String; 2], cell: &dyn Fn(&Column) -> String, title: &str| {
-        let mut cells: Vec<String> = lead.into_iter().chain(columns.iter().map(cell)).collect();
-        cells.insert(2 + item_column_index, title.to_string());
-        cells
+    let table = section_table(
+        view,
+        section_index,
+        items,
+        category_names,
+        sort_keys,
+        categories,
+    )?;
+    let row = |id: String, status: &str, cells: Vec<String>| -> Vec<String> {
+        [id, status.to_string()].into_iter().chain(cells).collect()
     };
-    let headers = row(
-        ["ID".into(), "STATUS".into()],
-        &|column| section_column_header(view, column, category_names),
-        "TITLE",
-    );
-    let body: Vec<Vec<String>> = sorted_rows(items, sort_keys, categories)
+    let headers = row("ID".to_string(), "STATUS", table.headers);
+    let body: Vec<Vec<String>> = table
+        .rows
         .into_iter()
-        .map(|item| {
-            row(
-                [item.id.to_string(), item.status_label().into()],
-                &|column| section_column_cell(item, column, categories, category_names),
-                &item.text,
-            )
-        })
+        .map(|(item, cells)| row(item.id.to_string(), item.status_label(), cells))
         .collect();
-    // TOTAL row when any column has a summary configured.
-    let totals = columns
-        .iter()
-        .any(|c| active_summary(c).is_some())
-        .then(|| {
-            let total = |column: &Column| {
-                let Some(summary_fn) = active_summary(column) else {
-                    return String::new();
-                };
-                let Some(value) =
-                    column_summary_value(summary_fn, column.heading, items, categories)
-                else {
-                    return String::new();
-                };
-                let format = categories
-                    .iter()
-                    .find(|category| category.id == column.heading)
-                    .and_then(|category| category.numeric_format.as_ref());
-                let cell = aglet_core::numeric_format::format_numeric_cell(Some(value), format);
-                format!("{cell} ({})", summary_fn.label())
-            };
-            row([String::new(), String::new()], &total, "TOTAL")
-        });
+    let totals = table.totals.map(|totals| {
+        let mut cells: Vec<String> = totals
+            .into_iter()
+            .map(|total| {
+                total.map_or_else(String::new, |(summary_fn, value)| {
+                    format!("{value} ({})", summary_fn.label())
+                })
+            })
+            .collect();
+        cells[table.item_column] = "TOTAL".to_string();
+        row(String::new(), "", cells)
+    });
 
     let mut widths: Vec<usize> = headers.iter().map(|cell| cell.chars().count()).collect();
     for row in body.iter().chain(totals.iter()) {

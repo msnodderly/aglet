@@ -325,6 +325,7 @@ aglet category remove-action &lt;CATEGORY&gt; &lt;INDEX&gt;</code></pre>
       <tbody>
         <tr><td><code>list</code></td><td>List views</td></tr>
         <tr><td><code>show</code></td><td>Show the contents of a view</td></tr>
+        <tr><td><code>pdf</code></td><td>Write a view to a PDF file</td></tr>
         <tr><td><code>create</code></td><td>Create a view from include/exclude</td></tr>
         <tr><td><code>edit</code></td><td>Edit mutable view properties</td></tr>
         <tr><td><code>clone</code></td><td>Clone into a new mutable view</td></tr>
@@ -351,7 +352,30 @@ aglet view section update "Work Queue" 0 --sort Priority</code></pre>
   <a href="aglet-tui.htm#add-a-section">Add a section</a>,
   <a href="aglet-tui.htm#add-a-column">Add a column</a>,
   <a href="aglet-tui.htm#view-aliases">View aliases</a>,
-  <a href="aglet-tui.htm#create-a-datebook-view">Create a datebook view</a></p>
+  <a href="aglet-tui.htm#create-a-datebook-view">Create a datebook view</a>,
+  <a href="#cli-view-pdf">Write a view to a PDF</a></p>
+
+<h3 id="cli-view-pdf">Write a View to a PDF</h3>
+<p class="lead"><strong>Purpose</strong> Make a file to send, keep, or read away from the terminal.</p>
+<p class="group"><strong>Examples</strong></p>
+<pre><code>aglet view pdf Budget
+aglet view pdf Schedule -o plan.pdf --landscape
+aglet view pdf Memos --notes --paper a4</code></pre>
+<p class="group"><strong>Options</strong></p>
+<table>
+      <tbody>
+        <tr><td><code>-o, --output FILE</code></td><td>The file to write. Without it, the view's name in the current folder: <code>Budget.pdf</code></td></tr>
+        <tr><td><code>--paper letter|a4</code></td><td>Paper size; Letter unless you say otherwise</td></tr>
+        <tr><td><code>--landscape</code></td><td>Turn the page sideways, for a view with many columns</td></tr>
+        <tr><td><code>--notes</code></td><td>Print each item's note under it</td></tr>
+        <tr><td><code>--force</code></td><td>Replace the file if it exists</td></tr>
+      </tbody>
+    </table>
+<p class="lead"><strong>How it works</strong> The PDF has the view's sections in order, with their columns, sort, and totals. Category aliases, the item column's label, and the Empty sections setting apply as they do in the TUI. A tick marks a done item. Lanes that are side by side in the TUI come one after another.</p>
+<p class="lead"><strong>Note</strong> The text can be selected and searched. The font, IBM Plex Mono, is built into aglet and covers Latin and Cyrillic. Other characters, such as emoji and Chinese, show as boxes, and the command names them.</p>
+<p class="seealso"><strong>See also</strong> &nbsp;
+  <a href="#cli-view-commands">CLI view commands</a>,
+  <a href="#cli-import-export">CLI import and export</a></p>
 
 
 <h2 id="link-commands">Link Commands</h2>
