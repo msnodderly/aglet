@@ -6949,7 +6949,7 @@ fn readme_keymap_cheatsheet_matches_keymap_table() {
         &readme[begin..end],
         generated,
         "README keybinding cheat sheet drifted from the keymap table; \
-         regenerate with: UPDATE_README=1 cargo test -p aglet-tui readme_keymap"
+         regenerate with: UPDATE_README=1 cargo test --workspace --lib readme_keymap"
     );
 }
 

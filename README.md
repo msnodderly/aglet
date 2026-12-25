@@ -209,7 +209,7 @@ appointments, renewals, and deadlines visible together.
 
 ### Keybinding Cheat Sheet
 
-<!-- BEGIN GENERATED KEYMAP (regenerate: UPDATE_README=1 cargo test -p aglet-tui readme_keymap) -->
+<!-- BEGIN GENERATED KEYMAP (regenerate: UPDATE_README=1 cargo test --workspace --lib readme_keymap) -->
 | Area | Keys | Action |
 | --- | --- | --- |
 | Items | `n` | Add a new item to the focused section |

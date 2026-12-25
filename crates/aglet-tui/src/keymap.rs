@@ -435,6 +435,6 @@ pub(crate) fn readme_cheatsheet_markdown() -> String {
 
 #[cfg(test)]
 pub(crate) const README_KEYMAP_BEGIN: &str =
-    "<!-- BEGIN GENERATED KEYMAP (regenerate: UPDATE_README=1 cargo test -p aglet-tui readme_keymap) -->";
+    "<!-- BEGIN GENERATED KEYMAP (regenerate: UPDATE_README=1 cargo test --workspace --lib readme_keymap) -->";
 #[cfg(test)]
 pub(crate) const README_KEYMAP_END: &str = "<!-- END GENERATED KEYMAP -->";
