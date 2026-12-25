@@ -98,13 +98,12 @@ Recurrence, suggestion review, classification modes, numeric values, column
 totals, and date categories have shipped. What is left:
 
 - An End date in the datebook, so that an item covers every day from its start
-  to its end. Needs a plan.
+  to its end. Plan: `docs/plans/datebook-end-date.md` (draft).
 
 ## R8. PDF Output
 
 - Write a view to a PDF file, for reading or printing elsewhere. Aglet does not
-  talk to printers. Needs a plan: which views, page layout, and how the PDF is
-  made.
+  talk to printers. Plan: `docs/plans/pdf-output.md` (draft).
 
 ## 6. Evidence Anchors
 

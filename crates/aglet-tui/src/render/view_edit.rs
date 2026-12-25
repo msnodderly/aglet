@@ -2,7 +2,9 @@ use super::*;
 use crate::modes::view_edit::{SettingsField, SETTINGS_COLUMNS};
 use aglet_core::query::ViewSectionResult;
 use std::borrow::Cow;
-use ViewEditInlineInput::{CategoryAlias, SectionTitle, SectionsFilter, UnmatchedLabel, ViewName};
+use ViewEditInlineInput::{
+    CategoryAlias, PickerFilter, SectionTitle, SectionsFilter, UnmatchedLabel, ViewName,
+};
 
 const FOCUSED_BORDER: Color = Color::Cyan;
 const INACTIVE_BORDER: Color = Color::Rgb(60, 70, 90);
@@ -920,17 +922,27 @@ impl App {
             }
         };
         let hint = if is_alias_picker {
-            "A/Enter edit alias, Esc done"
+            "A/Enter edit alias, / find, Esc done"
         } else if is_criteria_picker {
-            "Sp:cycle +/-:req/exc 0:clr Enter/Tab done"
+            "Sp:cycle +/-:req/exc 0:clr /:find Enter:done"
         } else {
-            "Space/Enter toggle, Esc done"
+            "Space/Enter toggle, / find, Esc done"
         };
-        let title = format!(
-            " {context_label}  {}/{}  ({hint}) ",
-            (selected_filtered_index + 1).min(filtered_indices.len().max(1)),
-            filtered_indices.len()
-        );
+        let filter = &state.picker_filter_buf;
+        let title = if state.inline_input == Some(PickerFilter) {
+            inline_line(&format!(" {context_label}  /"), filter, Style::default())
+        } else {
+            let found = if filter.trimmed().is_empty() {
+                String::new()
+            } else {
+                format!("  /{}", filter.text())
+            };
+            Line::from(format!(
+                " {context_label}{found}  {}/{}  ({hint}) ",
+                (selected_filtered_index + 1).min(filtered_indices.len()),
+                filtered_indices.len()
+            ))
+        };
         let query = match target {
             CategoryEditTarget::ViewCriteria => Some(&state.draft.criteria),
             CategoryEditTarget::SectionCriteria => section.map(|s| &s.criteria),

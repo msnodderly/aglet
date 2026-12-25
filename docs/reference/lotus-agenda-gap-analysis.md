@@ -29,6 +29,34 @@ Some of the gaps have been closed since those tests. The tables below describe A
 | `--set-when +7` was refused | It works, as does `-2` |
 | `view column add` took Entry and Done, then showed empty cells | They show the day, read-only |
 
+## The exercises done again on 0.3.0
+
+On 24 December 2026 all six exercises were done from start to finish in the TUI, key by key, by a script that checks the screen after each step. The first pass was on 0.3.0, the last on 0.3.0 with the fixes below. All six finish. Two things the course asks for are still missing: the End category in the project plan's datebook, and relative dates in columns (tasks and budget).
+
+Faults they turned up, now fixed:
+
+- A new item started on a side column, so the next key edited the wrong cell.
+- A date in an 8 wide column was cut to "2026-12-". It is now written 12/28/26.
+- A section that requires a date category said it had added that category.
+- A category created while the category manager's filter was on did not appear.
+- The category pickers in the view editor had no search. `/` finds a name.
+- Filtering for "Routine" selected "Routine Tasks". A whole name now wins.
+- Saving an edited view left the view list open.
+- Changing a datebook's period kept the old anchor, so a one day datebook started on Monday.
+- Monthly sections started on the anchor's day, so "December 2026" ran into January.
+- With empty sections hidden, `)` could leave the cursor on a hidden section and the board blank.
+- `aglet --version` was refused.
+
+Still awkward:
+
+- Period and Interval only step forward: Week to Day takes four presses.
+- A section with three items can show two while empty sections keep their full height.
+- The condition picker in the category manager has no search. Goals was 17 keys down.
+- Section layout is six rows down in the section details.
+- The leftover section reads "Goals / Goals (Other)".
+- With columns to the left of the item, the item heading repeats the section title.
+- `e` (Empty sections) does nothing while the datebook settings have the focus.
+
 ## Summary
 
 ASM has six build exercises. Three can be done as written apart from how dates are shown, two work, and the project plan works apart from its End date in the datebook.
@@ -46,10 +74,10 @@ The general course has procedures, not named exercises. Entering items, categori
 
 ### Recommended order
 
-1. **The datebook End category.** Date categories are done (`docs/plans/date-categories.md`), so an item can hold an end date. The datebook does not use it yet. Needs its own plan.
+1. **The datebook End category.** Date categories are done (`docs/plans/date-categories.md`), so an item can hold an end date. The datebook does not use it yet. Plan: `docs/plans/datebook-end-date.md`.
 2. **Date display format** on a When column (relative, day of week).
 
-PDF output is on the roadmap, but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
+PDF output is planned (`docs/plans/pdf-output.md`), but the videos do not need it. I would not build passwords, macros, unindexed categories or the matching symbols for these videos. No ASM exercise needs them.
 
 ## Gap table
 
@@ -124,7 +152,7 @@ TUI, verified:
 10. `d` on the prerequisite, then `n` ("done only") to keep the link. The dependent item returns.
 11. Prerequisites: `Enter` or `p` on the dependent item shows "Blocked by open | ...". `list --blocked` lists all blocked items. There is no view of a whole chain.
 
-Friction: a month by day is 31 lanes and about seven fit on the screen. In the view editor press `e` twice (Empty sections: Hide), or once to collapse. The category picker in the view editor has no search, so letters such as `k` move the cursor.
+Friction: a month by day is 31 lanes and about seven fit on the screen. In the view editor press `e` twice (Empty sections: Hide), or once to collapse.
 
 ### ASM 5: timelog (5.3, 5.4)
 

@@ -187,10 +187,11 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 **Criteria list**
 
-|                       |                                              |
-|-----------------------|----------------------------------------------|
-| `Space`               | Cycle the category through the choices below |
-| `1` / `2` / `3` / `0` | Require / exclude / OR-include / clear       |
+|  |  |
+|----|----|
+| `Space` | Cycle the category through the choices below |
+| `1` / `2` / `3` / `0` | Require / exclude / OR-include / clear |
+| `/` | Find a category by name. `Enter` keeps the filter, `Esc` clears it |
 
 **Edit** Edit criteria (include / exclude / OR-include), date ranges, display mode (single-line or multi-line), section flow (vertical stacked or horizontal lanes), unmatched-item visibility, and category aliases.
 
@@ -198,7 +199,7 @@ the [CLI Reference](aglet-cli.md). Core concepts are in the
 
 |  |  |
 |----|----|
-| `S` / `Ctrl-S` | Save the view |
+| `S` / `Ctrl-S` | Save the view and return to the board |
 | `Esc` | Close. With unsaved changes it asks: `y` saves, `n` discards, `Esc` keeps editing |
 
 **Note** Section and per-section filters are reset when you switch views or save the editor.
@@ -1143,7 +1144,7 @@ Open a view in the editor from the view picker. `Tab` moves
 between the view settings, the sections (or the datebook settings), and the
 section details. `Enter`
 operates the focused row or inline input. Save with `S` or
-`Ctrl-S`.
+`Ctrl-S`, which returns to the board.
 
 How it works  
 The editor edits mutable view properties: include/exclude criteria, date

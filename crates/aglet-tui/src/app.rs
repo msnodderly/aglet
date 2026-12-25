@@ -573,17 +573,20 @@ impl App {
     }
 
     /// When EmptySections::Hide is active, move slot_index to the nearest
-    /// non-empty slot (the current one included) in the direction of `delta`.
-    /// If no non-empty slot is reachable, stay put.
+    /// non-empty slot (the current one included) in the direction of `delta`,
+    /// or else in the other direction: a hidden slot must not keep the cursor.
+    /// If every slot is empty, stay put.
     fn skip_hidden_slots(&mut self, delta: i32) {
         if self.slot_index >= self.slots.len() {
             return;
         }
         let non_empty = |index: &usize| !self.slots[*index].items.is_empty();
+        let after = (self.slot_index..self.slots.len()).find(non_empty);
+        let before = (0..=self.slot_index).rev().find(non_empty);
         let found = if delta > 0 {
-            (self.slot_index..self.slots.len()).find(non_empty)
+            after.or(before)
         } else {
-            (0..=self.slot_index).rev().find(non_empty)
+            before.or(after)
         };
         if let Some(index) = found {
             self.slot_index = index;
@@ -1543,6 +1546,20 @@ impl App {
         self.sync_category_manager_state_from_selection();
     }
 
+    /// Clears the category manager's filter if it hides the selected category.
+    pub(crate) fn show_selected_category_past_filter(&mut self) {
+        let hidden = self
+            .category_manager_visible_row_indices()
+            .is_some_and(|rows| !rows.contains(&self.category_index));
+        if hidden {
+            if let Some(filter) = self.category_manager_filter_mut() {
+                filter.clear();
+            }
+            self.rebuild_category_manager_visible_rows();
+            self.sync_category_manager_state_from_selection();
+        }
+    }
+
     pub(crate) fn open_category_manager_session(&mut self) {
         let selected_category_id = self.selected_category_id();
         let (note, also_match, details_focus) = self.category_details_draft();
@@ -1827,6 +1844,21 @@ impl App {
         state.tree_index = selected_pos.unwrap_or(state.tree_index.min(last));
         self.category_index = state.visible_row_indices[state.tree_index];
         state.selected_category_id = rows.get(self.category_index).map(|row| row.id);
+    }
+
+    /// Moves the cursor to the category whose whole name is the filter text, if any.
+    pub(crate) fn select_exact_category_filter_match(&mut self) {
+        let exact = self.cm().and_then(|state| {
+            let filter = state.filter.trimmed();
+            state.visible_row_indices.iter().position(|&i| {
+                self.category_rows
+                    .get(i)
+                    .is_some_and(|row| row.name.eq_ignore_ascii_case(filter))
+            })
+        });
+        if let Some(index) = exact {
+            self.set_category_manager_visible_selection(index);
+        }
     }
 
     pub(crate) fn set_category_manager_visible_selection(&mut self, visible_index: usize) {

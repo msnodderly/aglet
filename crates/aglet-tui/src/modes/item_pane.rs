@@ -216,6 +216,16 @@ impl App {
     /// Categories the current section gives an item added to it. A datebook
     /// places items by date and gives none.
     fn new_item_categories(&self) -> HashSet<CategoryId> {
+        let mut targets = self.section_insert_categories();
+        targets.retain(|id| {
+            self.categories
+                .iter()
+                .any(|c| c.id == *id && c.value_kind != CategoryValueKind::Date)
+        });
+        targets
+    }
+
+    fn section_insert_categories(&self) -> HashSet<CategoryId> {
         let Some(view) = self.current_view() else {
             return HashSet::new();
         };
@@ -307,6 +317,8 @@ impl App {
         self.push_undo(UndoEntry::ItemCreated { item_id });
         self.refresh(aglet.store())?;
         self.set_item_selection_by_id(item_id);
+        // The cursor may be on the column edited for the item before.
+        self.column_index = self.current_slot_item_column_index();
         self.close_item_pane();
 
         let mut status = "Item added.".to_string();

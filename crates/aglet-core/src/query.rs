@@ -665,7 +665,12 @@ pub fn compute_datebook_window(
     config: &DatebookConfig,
     reference_date: Date,
 ) -> (DateTime, DateTime) {
-    let start = resolve_datebook_anchor(&config.anchor, reference_date)
+    let mut anchor = resolve_datebook_anchor(&config.anchor, reference_date);
+    // Month sections are calendar months wherever the window is anchored.
+    if config.interval == DatebookInterval::Monthly {
+        anchor = anchor.first_of_month();
+    }
+    let start = anchor
         .checked_add(period_span(config.period, config.browse_offset))
         .expect("browse offset overflow")
         .checked_add(interval_span(
@@ -2375,6 +2380,21 @@ mod tests {
         assert!(sections[0].title.contains("April"));
         assert!(sections[1].title.contains("May"));
         assert!(sections[2].title.contains("June"));
+    }
+
+    #[test]
+    fn datebook_month_sections_are_calendar_months_from_any_anchor() {
+        let config = DatebookConfig {
+            period: DatebookPeriod::Quarter,
+            interval: DatebookInterval::Monthly,
+            anchor: DatebookAnchor::Today,
+            ..Default::default()
+        };
+        let sections = generate_datebook_sections(&config, day(2026, 12, 24));
+        assert_eq!(sections[0].title, "December 2026");
+        assert_eq!(sections[0].range_start, datetime(2026, 12, 1, 0, 0));
+        assert_eq!(sections[1].range_start, datetime(2027, 1, 1, 0, 0));
+        assert_eq!(sections.len(), 3);
     }
 
     #[test]

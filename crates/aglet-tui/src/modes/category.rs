@@ -1335,6 +1335,7 @@ impl App {
                         .is_some_and(|filter| filter.handle_key_event(key, false))
                     {
                         self.rebuild_category_manager_visible_rows();
+                        self.select_exact_category_filter_match();
                         let count = self
                             .category_manager_visible_row_indices()
                             .map_or(0, <[usize]>::len);

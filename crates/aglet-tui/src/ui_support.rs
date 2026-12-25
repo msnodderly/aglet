@@ -594,6 +594,17 @@ pub(super) fn board_column_widths(slot_width: u16) -> BoardColumnWidths {
     }
 }
 
+/// A date for a board cell: `2026-12-28`, or `12/28/26` (read back the same way)
+/// in a column too narrow for that.
+pub(super) fn board_date_cell(date: jiff::civil::Date, width: usize) -> String {
+    let iso = date.to_string();
+    if iso.len() <= width {
+        iso
+    } else {
+        date.strftime("%-m/%-d/%y").to_string()
+    }
+}
+
 pub(super) fn truncate_board_cell(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();

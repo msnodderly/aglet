@@ -11,6 +11,8 @@ impl App {
     }
 
     pub(crate) const VIEW_EDIT_STATUS: &'static str = "View editor";
+    pub(crate) const VIEW_EDIT_PICKER_FILTER_STATUS: &'static str =
+        "Filter: type part of a name  Enter:keep  Esc:clear";
     pub(crate) const VIEW_EDIT_ALIAS_STATUS: &'static str =
         "Aliases: j/k select  A/Enter:edit alias  Esc:done";
 
@@ -39,6 +41,7 @@ impl App {
             preview_visible: true,
             preview_scroll: 0,
             sections_filter_buf: text_buffer::TextBuffer::empty(),
+            picker_filter_buf: text_buffer::TextBuffer::empty(),
             dirty: false,
             discard_confirm: false,
             section_delete_confirm: None,
@@ -278,15 +281,12 @@ impl App {
         }
         self.reset_section_filters();
         self.view_edit_state = None;
-        if is_new_view {
-            self.mode = Mode::Normal;
-            self.status = format!("Created and switched to view \"{view_name}\"");
+        self.mode = Mode::Normal;
+        self.status = if is_new_view {
+            format!("Created and switched to view \"{view_name}\"")
         } else {
-            // Saving selected the edited view; the picker follows it.
-            let index = self.view_index;
-            self.mode = Mode::ViewPicker { index };
-            self.status = format!("Saved view \"{view_name}\"");
-        }
+            format!("Saved view \"{view_name}\"")
+        };
         Ok(true)
     }
 }

@@ -141,10 +141,11 @@ EOF
 
 tar -C "$out_dir" -czf "$archive" "$package_stem"
 
+# Named without its folder, so that "sha256sum -c" works next to a downloaded file.
 if command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 "$archive" > "${archive}.sha256"
+  (cd "$out_dir" && shasum -a 256 "${package_stem}.tar.gz") > "${archive}.sha256"
 elif command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$archive" > "${archive}.sha256"
+  (cd "$out_dir" && sha256sum "${package_stem}.tar.gz") > "${archive}.sha256"
 else
   echo "warning: neither shasum nor sha256sum is available; skipping checksum" >&2
 fi
