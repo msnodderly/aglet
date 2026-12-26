@@ -143,10 +143,12 @@ fn board_row_marker(focused: bool, marked: bool) -> String {
 }
 
 /// A board table row from cell texts. Multi-line rows grow to their tallest
-/// cell; `focus_cell` is the table index highlighted as the focused cell.
+/// cell, up to `most_lines`: the table scrolls past a row taller than itself.
+/// `focus_cell` is the table index highlighted as the focused cell.
 fn board_row(
     texts: Vec<String>,
     multi_line: bool,
+    most_lines: usize,
     focused: bool,
     marked: bool,
     focus_cell: Option<usize>,
@@ -156,6 +158,7 @@ fn board_row(
         .map(|text| text.lines().count())
         .max()
         .unwrap_or(0)
+        .min(most_lines)
         .max(1);
     let cells = texts.into_iter().enumerate().map(|(index, text)| {
         let cell = Cell::from(text);
@@ -235,11 +238,11 @@ fn columns_beside_pane(columns: &[Column], cursor: Option<usize>, inner_width: u
 
 /// Fixed summary footer for numeric columns with a summary function,
 /// aligned under the table columns. None when no column has a value.
-fn summary_line(items: &[Item], layout: &SlotLayout) -> Option<Line<'static>> {
+fn summary_line(items: &[Rc<Item>], layout: &SlotLayout) -> Option<Line<'static>> {
     if items.is_empty() {
         return None;
     }
-    let item_refs: Vec<&Item> = items.iter().collect();
+    let item_refs: Vec<&Item> = items.iter().map(Rc::as_ref).collect();
     // Per column: the spec and its summary value, for numeric columns with
     // a summary function.
     let summaries: Vec<Option<(&BoardColumnSpec, Option<rust_decimal::Decimal>)>> = layout
@@ -519,6 +522,14 @@ impl App {
                 self.horizontal_slot_item_indices.get(slot_index).copied(),
             ))
         }
+    }
+
+    /// `offset`, or the selected row when building `count` rows from `offset`
+    /// would leave it out. That happens only in a section one row high.
+    fn first_built_row(offset: usize, count: usize, selected_row: Option<usize>) -> usize {
+        selected_row
+            .filter(|row| *row >= offset + count)
+            .unwrap_or(offset)
     }
 
     fn remember_slot_scroll_offset(&self, slot_index: usize, offset: usize) {
@@ -958,35 +969,6 @@ impl App {
             fg(border_color),
         );
 
-        let rows = if slot.items.is_empty() {
-            let item_cell = layout
-                .columns
-                .iter()
-                .position(|column| matches!(column.cell, SlotCell::Item))
-                .unwrap_or(0);
-            vec![self.empty_board_row(slot_index, widths.len(), 2 + item_cell)]
-        } else {
-            slot.items
-                .iter()
-                .enumerate()
-                .map(|(item_index, item)| {
-                    let focused = is_selected_slot && item_index == self.item_index;
-                    let marked = self.is_item_selected(item.id);
-                    let mut texts = vec![board_row_marker(focused, marked), self.item_glyphs(item)];
-                    texts.extend(layout.columns.iter().map(|column| {
-                        self.slot_cell_text(item, column, category_names, multi_line)
-                    }));
-                    board_row(
-                        texts,
-                        multi_line,
-                        focused,
-                        marked,
-                        layout.cursor.map(|index| 2 + index),
-                    )
-                })
-                .collect()
-        };
-
         // Split the slot area: table on top, optional 1-line summary footer.
         let (table_area, summary) = match summary_line(&slot.items, &layout) {
             Some(summary) if slot_area.height > 3 => {
@@ -999,10 +981,54 @@ impl App {
 
         let len = slot.items.len();
         let selected_row = (is_selected_slot && len > 0).then(|| self.item_index.min(len - 1));
-        let mut state = Self::table_state_for(table_area, selected_row);
-        *state.offset_mut() = self.slot_scroll_offset(slot_index, len, |remembered| {
+        // Only the rows from `first_row` that can be on screen are built. The
+        // table scrolls down further within them when tall rows push the
+        // selected one off, and then still has a screenful after it.
+        let first_row = self.slot_scroll_offset(slot_index, len, |remembered| {
             Self::stable_table_offset(table_area, selected_row, remembered, len)
         });
+        let screens = if multi_line { 2 } else { 1 };
+        let row_count = table_area.height as usize * screens;
+        let first_row = Self::first_built_row(first_row, row_count, selected_row);
+
+        let most_lines = Block::new()
+            .borders(self.board_section_borders())
+            .inner(table_area)
+            .height as usize;
+        let rows = if slot.items.is_empty() {
+            let item_cell = layout
+                .columns
+                .iter()
+                .position(|column| matches!(column.cell, SlotCell::Item))
+                .unwrap_or(0);
+            vec![self.empty_board_row(slot_index, widths.len(), 2 + item_cell)]
+        } else {
+            slot.items
+                .iter()
+                .enumerate()
+                .skip(first_row)
+                .take(row_count)
+                .map(|(item_index, item)| {
+                    let focused = is_selected_slot && item_index == self.item_index;
+                    let marked = self.is_item_selected(item.id);
+                    let mut texts = vec![board_row_marker(focused, marked), self.item_glyphs(item)];
+                    texts.extend(layout.columns.iter().map(|column| {
+                        self.slot_cell_text(item, column, category_names, multi_line)
+                    }));
+                    board_row(
+                        texts,
+                        multi_line,
+                        most_lines,
+                        focused,
+                        marked,
+                        layout.cursor.map(|index| 2 + index),
+                    )
+                })
+                .collect()
+        };
+
+        let mut state = TableState::default()
+            .with_selected(selected_row.map(|row| row.saturating_sub(first_row)));
         let constraints = widths
             .iter()
             .map(|width| Constraint::Length((*width).min(u16::MAX as usize) as u16));
@@ -1013,11 +1039,12 @@ impl App {
             table_area,
             &mut state,
         );
-        self.remember_slot_scroll_offset(slot_index, state.offset());
+        let offset = first_row + state.offset();
+        self.remember_slot_scroll_offset(slot_index, offset);
         if let Some((summary_area, summary)) = summary {
             frame.render_widget(Paragraph::new(summary), summary_area);
         }
-        Self::render_vertical_scrollbar(frame, table_area, len, state.offset());
+        Self::render_vertical_scrollbar(frame, table_area, len, offset);
     }
 
     /// Text of one table cell after the marker and note.
@@ -1221,19 +1248,60 @@ impl App {
             let title_width = card_width.saturating_sub(1).max(1);
             let meta_width = card_width.saturating_sub(3).max(1);
             let is_selected_slot = slot_index == self.slot_index;
-            let (cards, card_heights): (Vec<ListItem<'_>>, Vec<usize>) = slot
+            let len = slot.items.len();
+            let selected_row = is_selected_slot.then(|| self.item_index.min(len - 1));
+            let marker_prefix = |item_index: usize, item: &Item| {
+                let is_focused_item = is_selected_slot && item_index == self.item_index;
+                if self.is_item_selected(item.id) && !is_focused_item {
+                    "+ "
+                } else {
+                    ""
+                }
+            };
+            // Scrolling needs every card's height, but only the cards that can
+            // be on screen are built.
+            let card_heights: Vec<usize> = slot
                 .items
                 .iter()
                 .enumerate()
                 .map(|(item_index, item)| {
+                    if !multi_line {
+                        return 1;
+                    }
+                    let prefix = marker_prefix(item_index, item);
+                    let title = if fits_one_board_line(prefix, &item.text, title_width) {
+                        1
+                    } else {
+                        2
+                    };
+                    let divider = usize::from(item_index + 1 < len);
+                    title + 1 + divider
+                })
+                .collect();
+            let offset = self.slot_scroll_offset(slot_index, len, |remembered| {
+                Self::stable_variable_height_list_offset(
+                    slot_area,
+                    &card_heights,
+                    selected_row,
+                    remembered,
+                )
+            });
+            let card_count = slot_area.height as usize;
+            let offset = Self::first_built_row(offset, card_count, selected_row);
+            let cards: Vec<ListItem<'_>> = slot
+                .items
+                .iter()
+                .enumerate()
+                .skip(offset)
+                .take(card_count)
+                .map(|(item_index, item)| {
                     let is_focused_item = is_selected_slot && item_index == self.item_index;
                     let is_marked_selected = self.is_item_selected(item.id);
-                    let marker_prefix = if is_marked_selected && !is_focused_item {
-                        "+ "
-                    } else {
-                        ""
-                    };
-                    let label = format!("{marker_prefix}{}", board_item_label(item));
+                    let label = format!(
+                        "{}{}",
+                        marker_prefix(item_index, item),
+                        board_item_label(item)
+                    );
                     let glyphs = self.item_glyphs(item);
                     let lines = if multi_line {
                         let meta = self.card_meta(item, glyphs, meta_width, category_display_names);
@@ -1267,28 +1335,19 @@ impl App {
                             truncate_board_cell(&glyph_prefix, title_width)
                         })]
                     };
-                    let height = lines.len().max(1);
+                    debug_assert_eq!(lines.len(), card_heights[item_index]);
                     let mut card = ListItem::new(lines);
                     if !is_focused_item && is_marked_selected {
                         card = card.style(marked_board_row_style());
                     }
-                    (card, height)
+                    card
                 })
-                .unzip();
+                .collect();
 
-            let selected_row = is_selected_slot.then(|| self.item_index.min(cards.len() - 1));
-            let mut list_state = ListState::default().with_selected(selected_row);
-            *list_state.offset_mut() =
-                self.slot_scroll_offset(slot_index, cards.len(), |remembered| {
-                    Self::stable_variable_height_list_offset(
-                        slot_area,
-                        &card_heights,
-                        selected_row,
-                        remembered,
-                    )
-                });
-            self.remember_slot_scroll_offset(slot_index, list_state.offset());
-            let scroll_position = card_heights.iter().take(list_state.offset()).sum::<usize>();
+            let mut list_state = ListState::default()
+                .with_selected(selected_row.map(|row| row.saturating_sub(offset)));
+            self.remember_slot_scroll_offset(slot_index, offset);
+            let scroll_position = card_heights.iter().take(offset).sum::<usize>();
             let total_card_height = card_heights.iter().sum::<usize>();
 
             frame.render_stateful_widget(

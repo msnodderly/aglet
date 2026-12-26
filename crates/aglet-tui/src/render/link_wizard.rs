@@ -50,7 +50,8 @@ impl App {
         let anchor_label = self.link_item_label(state.anchor_item_id);
         let source_count = self.link_wizard_source_count();
         let matches = self.link_wizard_target_matches();
-        let selected_target_id = self.link_wizard_selected_target_id();
+        let selected = (!matches.is_empty()).then(|| state.target_index.min(matches.len() - 1));
+        let selected_target_id = selected.map(|index| matches[index]);
         let target_focused = state.focus == LinkWizardFocus::Target;
 
         let rows = wizard_rows(area, 1);
@@ -103,8 +104,12 @@ impl App {
             .title("Matches")
             .border_style(pane_style(target_focused));
         if action.requires_target() {
+            // Only the matches from `first` that fit the pane are built.
+            let first = Self::list_state_for(rows[3], selected).offset();
             let mut target_items: Vec<ListItem> = matches
                 .iter()
+                .skip(first)
+                .take(rows[3].height as usize)
                 .map(|item_id| {
                     let label = self
                         .item_by_id(*item_id)
@@ -120,16 +125,15 @@ impl App {
             if target_items.is_empty() {
                 target_items.push(ListItem::new("  (no matches)"));
             }
-            let selected = (!matches.is_empty())
-                .then(|| state.target_index.min(matches.len().saturating_sub(1)));
-            let mut list_state = Self::list_state_for(rows[3], selected);
-            let item_count = target_items.len();
+            let mut list_state =
+                ListState::default().with_selected(selected.map(|index| index - first));
             frame.render_stateful_widget(
                 select_list(target_items).block(matches_block),
                 rows[3],
                 &mut list_state,
             );
-            Self::render_vertical_scrollbar(frame, rows[3], item_count, list_state.offset());
+            let offset = first + list_state.offset();
+            Self::render_vertical_scrollbar(frame, rows[3], matches.len(), offset);
         } else {
             frame.render_widget(
                 List::new([ListItem::new(

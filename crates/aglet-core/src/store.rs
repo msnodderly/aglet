@@ -273,6 +273,23 @@ fn not_found(entity: &'static str, id: Uuid) -> impl FnOnce(rusqlite::Error) -> 
     }
 }
 
+/// Backs `Store::take_touched_items`.
+const TRACK_TOUCHED_ITEMS_SQL: &str = "
+CREATE TEMP TABLE touched_items (item_id TEXT NOT NULL);
+CREATE TEMP TRIGGER touch_item_insert AFTER INSERT ON main.items
+    BEGIN INSERT INTO touched_items VALUES (NEW.id); END;
+CREATE TEMP TRIGGER touch_item_update AFTER UPDATE ON main.items
+    BEGIN INSERT INTO touched_items VALUES (NEW.id); END;
+CREATE TEMP TRIGGER touch_item_delete AFTER DELETE ON main.items
+    BEGIN INSERT INTO touched_items VALUES (OLD.id); END;
+CREATE TEMP TRIGGER touch_assignment_insert AFTER INSERT ON main.assignments
+    BEGIN INSERT INTO touched_items VALUES (NEW.item_id); END;
+CREATE TEMP TRIGGER touch_assignment_update AFTER UPDATE ON main.assignments
+    BEGIN INSERT INTO touched_items VALUES (NEW.item_id); END;
+CREATE TEMP TRIGGER touch_assignment_delete AFTER DELETE ON main.assignments
+    BEGIN INSERT INTO touched_items VALUES (OLD.item_id); END;
+";
+
 pub struct Store {
     conn: Connection,
 }
@@ -310,6 +327,34 @@ impl Store {
             .conn
             .pragma_query_value(None, "data_version", |row| row.get(0))?;
         Ok((others, self.conn.total_changes()))
+    }
+
+    /// The items this connection created, changed, or deleted since the last
+    /// call, in the order it first did; `None` the first time, when nothing
+    /// was keeping track. The caller can then read just those again. Triggers
+    /// that exist only on this connection record them, so every way of writing
+    /// an item or assignment counts, cascades and rollbacks included. Other
+    /// connections' writes are left out: see `revision`.
+    pub fn take_touched_items(&self) -> Result<Option<Vec<ItemId>>> {
+        let tracking: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM temp.sqlite_master WHERE name = 'touched_items')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !tracking {
+            self.conn.execute_batch(TRACK_TOUCHED_ITEMS_SQL)?;
+            return Ok(None);
+        }
+        let ids = self.query_rows(
+            "SELECT item_id FROM temp.touched_items GROUP BY item_id ORDER BY min(rowid)",
+            [],
+            |row| row.get::<_, String>(0),
+        )?;
+        if !ids.is_empty() {
+            self.conn.execute("DELETE FROM temp.touched_items", [])?;
+        }
+        let parse = |id: &String| parse_db_uuid(id, "touched_items.item_id");
+        Ok(Some(ids.iter().map(parse).collect::<Result<_>>()?))
     }
 
     /// `INSERT INTO {table} (columns) VALUES (?1, ..){suffix}`.

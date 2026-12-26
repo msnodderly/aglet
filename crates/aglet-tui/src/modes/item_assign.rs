@@ -453,7 +453,8 @@ impl App {
             return Ok(());
         };
         let reference_date = jiff::Zoned::now().date();
-        let result = resolve_view(&view, &self.all_items, &self.categories, reference_date);
+        let items = self.items_by_ids(&action_ids);
+        let result = resolve_view(&view, &items, &self.categories, reference_date);
 
         let mut changed = 0usize;
         let mut first_error: Option<String> = None;

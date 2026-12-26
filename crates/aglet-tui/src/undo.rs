@@ -278,7 +278,8 @@ impl App {
     }
 
     /// Runs `change`, which edits any of `item_ids` and handles its own
-    /// errors, and records what it changed as one undo step.
+    /// errors, in one transaction, and records what it changed as one undo
+    /// step.
     pub(crate) fn edit_items_undoably<T>(
         &mut self,
         store: &Store,
@@ -292,7 +293,7 @@ impl App {
                 .collect()
         };
         let before = capture()?;
-        let value = change();
+        let value = store.with_immediate_transaction(|_| -> TuiResult<T> { Ok(change()) })?;
         self.push_items_edit(before.into_iter().zip(capture()?).collect());
         Ok(value)
     }
@@ -466,10 +467,12 @@ impl App {
             }
             UndoEntry::BatchDone { toggles } => UndoEntry::BatchDone {
                 // An item deleted since is skipped.
-                toggles: toggles
-                    .iter()
-                    .filter_map(|toggle| self.revert_done(aglet, toggle).ok())
-                    .collect(),
+                toggles: aglet.transaction(|| -> TuiResult<_> {
+                    let reverted = toggles
+                        .iter()
+                        .filter_map(|toggle| self.revert_done(aglet, toggle).ok());
+                    Ok(reverted.collect())
+                })?,
             },
         };
         self.refresh(aglet.store())?;

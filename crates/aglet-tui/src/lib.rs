@@ -2,6 +2,7 @@ use std::cell::{Cell as ScrollCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use aglet_core::aglet::{can_be_marked_done, Aglet, SaveOptions};
@@ -356,9 +357,9 @@ struct App {
     show_pane: bool,
     /// The pane shows why the item has its categories (`i`).
     pane_info: bool,
-    /// Set by a complete `refresh`; auto-refresh reloads when it is out of date.
+    /// Set by a complete `load`; `refresh` loads again when it is out of date.
     loaded_from: Option<LoadSource>,
-    all_items: Vec<Item>,
+    all_items: Vec<Rc<Item>>,
     item_links_by_item_id: HashMap<ItemId, ItemLinksForItem>,
     blocked_item_ids: HashSet<ItemId>,
 

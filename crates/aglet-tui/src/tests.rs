@@ -132,7 +132,7 @@ fn open_category_direct_edit_initializes_rows_in_parent_order_with_alpha_fallbac
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item.clone()],
+            items: vec![item.clone().into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -216,7 +216,7 @@ fn open_category_direct_edit_adds_single_blank_row_when_no_child_assignment_exis
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -352,7 +352,7 @@ fn category_direct_edit_empty_input_shows_full_child_suggestions_excluding_when(
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -434,7 +434,7 @@ fn category_direct_edit_suggestions_follow_active_row_input() {
         }],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![Item::new("Demo".to_string())],
+            items: vec![Item::new("Demo".to_string()).into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -627,7 +627,7 @@ fn category_direct_edit_input_focus_allows_typing_n_a_x() {
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -694,7 +694,7 @@ fn category_direct_edit_input_focus_plus_adds_row_without_switching_focus() {
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -760,7 +760,7 @@ fn category_direct_edit_input_focus_plus_is_blocked_for_exclusive_parent() {
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -817,7 +817,7 @@ fn category_direct_edit_entries_focus_n_and_x_still_add_and_remove_rows() {
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -889,7 +889,7 @@ fn category_direct_edit_tab_cycles_focus_instead_of_autocomplete_from_suggestion
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -956,7 +956,7 @@ fn category_direct_edit_right_autocompletes_from_suggestions_focus() {
         views: vec![view],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -1951,7 +1951,7 @@ fn board_when_column_enter_opens_when_datetime_editor() {
         }],
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items: vec![item],
+            items: vec![item.into()],
             context: super::SlotContext::Section { section_index: 0 },
         }],
         view_index: 0,
@@ -3789,7 +3789,7 @@ fn confirm_delete_app(items: Vec<Item>) -> App {
         mode: Mode::Normal,
         slots: vec![super::Slot {
             title: "Main".to_string(),
-            items,
+            items: items.into_iter().map(std::rc::Rc::new).collect(),
             context: super::SlotContext::Unmatched,
         }],
         slot_index: 0,
@@ -15051,7 +15051,7 @@ fn text_input_editing_supports_navigation_insert_backspace_and_delete() {
 fn should_render_unmatched_lane_hides_empty_and_shows_non_empty() {
     assert!(!should_render_unmatched_lane(&[]));
     let item = Item::new("one".to_string());
-    assert!(should_render_unmatched_lane(&[item]));
+    assert!(should_render_unmatched_lane(&[item.into()]));
 }
 
 #[test]
@@ -19692,7 +19692,7 @@ fn render_non_datebook_empty_sections_mode(mode: EmptySections) -> String {
         slots: vec![
             super::Slot {
                 title: "Filled".to_string(),
-                items: vec![app_item],
+                items: vec![app_item.into()],
                 context: super::SlotContext::Section { section_index: 0 },
             },
             super::Slot {

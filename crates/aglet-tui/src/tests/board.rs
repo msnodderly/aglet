@@ -113,7 +113,7 @@ fn a_datebook_has_the_same_columns_totals_and_sort_in_every_interval() {
     });
     store.create_view(&view).expect("create view");
     let today = jiff::Zoned::now().date();
-    let start = aglet_core::query::resolve_view(&view, &[], &[], today);
+    let start = aglet_core::query::resolve_view::<Item>(&view, &[], &[], today);
     assert_eq!(start.sections.len(), 7);
     let days = aglet_core::query::generate_datebook_sections(
         view.datebook_config.as_ref().expect("config"),
@@ -285,4 +285,58 @@ fn stepping_a_datebook_past_its_last_items_keeps_the_cursor_on_a_shown_section()
     h.refresh().keys("0");
     let selected = h.app.selected_item().map(|item| item.text.as_str());
     assert_eq!(selected, Some("Pay rent"));
+}
+
+/// Only the rows that can be on screen are built, so scrolling must pick the
+/// right ones.
+#[test]
+fn a_long_list_shows_the_selected_item_and_its_neighbours_in_order() {
+    let store = Store::open_memory().expect("memory store");
+    let count = 60;
+    for number in 0..count {
+        // Titles of one line and of several, so rows differ in height.
+        let text = format!("n{number:03}{}", " and more".repeat(number % 4 * 6));
+        store.create_item(&Item::new(text)).expect("create item");
+    }
+    let mut view = View::new("Tall".to_string());
+    view.show_unmatched = true;
+    store.create_view(&view).expect("create view");
+
+    let mut h = Harness::with_store(store);
+    h.view("Tall").size(60, 20);
+    for flow in [SectionFlow::Vertical, SectionFlow::Horizontal] {
+        for mode in [BoardDisplayMode::SingleLine, BoardDisplayMode::MultiLine] {
+            let view = &mut h.app.views;
+            let view = view.iter_mut().find(|view| view.name == "Tall");
+            let view = view.expect("Tall");
+            view.section_flow = flow;
+            view.board_display_mode = mode;
+            // Down one at a time, a jump to the end, then up again.
+            let down = 0..count;
+            let up = (0..count).rev();
+            for index in down.chain(up) {
+                h.app.item_index = index;
+                let screen = h.screen();
+                let shown: Vec<&str> = screen
+                    .match_indices(" n")
+                    .map(|(at, _)| &screen[at + 1..at + 5])
+                    .filter(|word| word[1..].parse::<usize>().is_ok())
+                    .collect();
+                let titles: Vec<String> = h.slot_items();
+                let selected = shown
+                    .iter()
+                    .position(|word| titles[index].starts_with(word));
+                let selected = selected.unwrap_or_else(|| {
+                    panic!("{flow:?} {mode:?}: item {index} is off screen\n{screen}")
+                });
+                let first = index - selected;
+                for (word, title) in shown.iter().zip(&titles[first..]) {
+                    assert!(title.starts_with(word), "{flow:?} {mode:?}\n{screen}");
+                }
+                if mode == BoardDisplayMode::SingleLine {
+                    assert!(shown.len() > 9, "{flow:?}: mostly empty\n{screen}");
+                }
+            }
+        }
+    }
 }

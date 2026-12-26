@@ -99,7 +99,7 @@ fn bucket_summary(set: &HashSet<WhenBucket>, empty: &str) -> String {
 }
 
 /// Items in a resolved section, counting generated subsections when present.
-fn resolved_item_count(section: &ViewSectionResult) -> usize {
+fn resolved_item_count(section: &ViewSectionResult<Rc<Item>>) -> usize {
     if section.subsections.is_empty() {
         section.items.len()
     } else {

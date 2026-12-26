@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -92,11 +93,11 @@ pub fn item_is_dependency_blocked(store: &Store, item_id: ItemId) -> Result<bool
 
 /// The subset of `items` with an unresolved `depends-on` prerequisite. One
 /// query regardless of how many items are passed.
-pub fn blocked_item_ids(store: &Store, items: &[Item]) -> Result<HashSet<ItemId>> {
+pub fn blocked_item_ids(store: &Store, items: &[impl Borrow<Item>]) -> Result<HashSet<ItemId>> {
     let blocked = store.list_blocked_item_ids()?;
     Ok(items
         .iter()
-        .map(|item| item.id)
+        .map(|item| item.borrow().id)
         .filter(|item_id| blocked.contains(item_id))
         .collect())
 }
@@ -123,12 +124,13 @@ pub fn claimability_for_item(
 /// `Claimable`, with the dependency check done once for the whole list.
 pub fn claimable_item_ids(
     store: &Store,
-    items: &[Item],
+    items: &[impl Borrow<Item>],
     config: ResolvedWorkflowConfig,
 ) -> Result<HashSet<ItemId>> {
     let blocked = store.list_blocked_item_ids()?;
     let mut claimable = HashSet::new();
     for item in items {
+        let item = item.borrow();
         if claimability(item, config, || Ok(blocked.contains(&item.id)))? == Claimability::Claimable
         {
             claimable.insert(item.id);

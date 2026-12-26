@@ -69,7 +69,11 @@ impl App {
             })
             .map(|category| category.id)
             .collect();
-        let mut rows: Vec<(String, ItemId, String)> = self
+        let by_text = self.search_mode == SearchMode::Substring || query.is_empty();
+        let matches_text = |lower: &str, item: &Item| {
+            lower.contains(&query_lower) || item.id.to_string().contains(&query_lower)
+        };
+        let mut rows: Vec<(String, &Item)> = self
             .all_items
             .iter()
             .filter(|item| {
@@ -80,30 +84,22 @@ impl App {
                         .keys()
                         .any(|category_id| closed_category_ids.contains(category_id))
             })
-            .map(|item| (item.text.to_ascii_lowercase(), item.id, item.text.clone()))
+            .map(|item| (item.text.to_ascii_lowercase(), item.as_ref()))
+            .filter(|(lower, item)| !by_text || matches_text(lower, item))
             .collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
-        if query.is_empty() {
-            return rows.into_iter().map(|(_, id, _)| id).collect();
-        }
-        if self.search_mode == SearchMode::Substring {
-            return rows
-                .into_iter()
-                .filter(|(lower, id, _)| {
-                    lower.contains(&query_lower) || id.to_string().contains(&query_lower)
-                })
-                .map(|(_, id, _)| id)
-                .collect();
+        if by_text {
+            return rows.into_iter().map(|(_, item)| item.id).collect();
         }
 
         crate::fuzzy::ranked_indices_with_substring_fallback(
             &rows,
             query,
-            |(_, _, text)| text.clone(),
-            |(_, id, _), needle| id.to_string().contains(needle),
+            |(_, item)| item.text.clone(),
+            |(_, item), needle| item.id.to_string().contains(needle),
         )
         .into_iter()
-        .filter_map(|index| rows.get(index).map(|(_, id, _)| *id))
+        .filter_map(|index| rows.get(index).map(|(_, item)| item.id))
         .collect()
     }
 
@@ -164,18 +160,21 @@ impl App {
         let (status, clear_selection) = if action == LinkWizardAction::ClearDependencies {
             let mut total_prereqs = 0usize;
             let mut total_dependents = 0usize;
-            for source_item_id in &source_item_ids {
-                let prereqs = aglet.immediate_prereq_ids(*source_item_id)?;
-                let dependents = aglet.immediate_dependent_ids(*source_item_id)?;
-                total_prereqs += prereqs.len();
-                total_dependents += dependents.len();
-                for dependency_id in &prereqs {
-                    aglet.unlink_items_depends_on(*source_item_id, *dependency_id)?;
+            aglet.transaction(|| -> TuiResult<()> {
+                for source_item_id in &source_item_ids {
+                    let prereqs = aglet.immediate_prereq_ids(*source_item_id)?;
+                    let dependents = aglet.immediate_dependent_ids(*source_item_id)?;
+                    total_prereqs += prereqs.len();
+                    total_dependents += dependents.len();
+                    for dependency_id in &prereqs {
+                        aglet.unlink_items_depends_on(*source_item_id, *dependency_id)?;
+                    }
+                    for blocked_id in &dependents {
+                        aglet.unlink_items_blocks(*source_item_id, *blocked_id)?;
+                    }
                 }
-                for blocked_id in &dependents {
-                    aglet.unlink_items_blocks(*source_item_id, *blocked_id)?;
-                }
-            }
+                Ok(())
+            })?;
             let sources = if batch_mode {
                 source_label
             } else {
@@ -194,24 +193,29 @@ impl App {
             let target_label = truncate_board_cell(&self.link_item_label(target_id), 30);
             let (mut created, mut skipped, mut failed) = (0usize, 0usize, 0usize);
             let mut first_error = None;
-            for source_item_id in &source_item_ids {
-                let result = match action {
-                    LinkWizardAction::Blocks => aglet.link_items_blocks(*source_item_id, target_id),
-                    LinkWizardAction::RelatedTo => {
-                        aglet.link_items_related(*source_item_id, target_id)
-                    }
-                    // Blocked-by stores the same depends-on link as depends-on.
-                    _ => aglet.link_items_depends_on(*source_item_id, target_id),
-                };
-                match result {
-                    Ok(result) if result.created => created += 1,
-                    Ok(_) => skipped += 1,
-                    Err(err) => {
-                        failed += 1;
-                        first_error.get_or_insert(err.to_string());
+            aglet.transaction(|| -> TuiResult<()> {
+                for source_item_id in &source_item_ids {
+                    let result = match action {
+                        LinkWizardAction::Blocks => {
+                            aglet.link_items_blocks(*source_item_id, target_id)
+                        }
+                        LinkWizardAction::RelatedTo => {
+                            aglet.link_items_related(*source_item_id, target_id)
+                        }
+                        // Blocked-by stores the same depends-on link as depends-on.
+                        _ => aglet.link_items_depends_on(*source_item_id, target_id),
+                    };
+                    match result {
+                        Ok(result) if result.created => created += 1,
+                        Ok(_) => skipped += 1,
+                        Err(err) => {
+                            failed += 1;
+                            first_error.get_or_insert(err.to_string());
+                        }
                     }
                 }
-            }
+                Ok(())
+            })?;
             if batch_mode {
                 let what = format!(
                     "Linked {created} item{}: {} '{target_label}'",
