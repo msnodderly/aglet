@@ -876,7 +876,8 @@ impl<'a> Aglet<'a> {
 
     /// Returns the id of the deletion-log entry, for `restore_deleted_item`.
     pub fn delete_item(&self, item_id: ItemId, deleted_by: &str) -> Result<Uuid> {
-        self.store.delete_item(item_id, deleted_by)
+        // The log entry and the deletion together, or neither.
+        self.transaction(|| self.store.delete_item(item_id, deleted_by))
     }
 
     /// Put a deleted item back as it was. A link to another deleted item

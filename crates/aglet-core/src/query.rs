@@ -1,5 +1,6 @@
 use jiff::civil::{Date, DateTime, Time};
 use jiff::Span;
+use std::borrow::Borrow;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 
@@ -360,7 +361,11 @@ pub fn bucket_contains(
 }
 
 /// Evaluate a query against a slice of items, preserving input order.
-pub fn evaluate_query<'a>(query: &Query, items: &'a [Item], reference_date: Date) -> Vec<&'a Item> {
+pub fn evaluate_query<'a, I: Borrow<Item>>(
+    query: &Query,
+    items: &'a [I],
+    reference_date: Date,
+) -> Vec<&'a I> {
     let normalized_search = query
         .text_search
         .as_ref()
@@ -369,39 +374,43 @@ pub fn evaluate_query<'a>(query: &Query, items: &'a [Item], reference_date: Date
     items
         .iter()
         .filter(|item| {
+            let item = (*item).borrow();
             item_matches_query(query, item, reference_date, normalized_search.as_deref())
         })
         .collect()
 }
 
 #[derive(Debug, Clone)]
-pub struct ViewSectionResult {
+pub struct ViewSectionResult<I = Item> {
     pub section_index: usize,
     pub title: String,
-    pub items: Vec<Item>,
-    pub subsections: Vec<ViewSubsectionResult>,
+    pub items: Vec<I>,
+    pub subsections: Vec<ViewSubsectionResult<I>>,
 }
 
 #[derive(Debug, Clone)]
-pub struct ViewSubsectionResult {
+pub struct ViewSubsectionResult<I = Item> {
     pub subsection_index: usize,
     pub title: String,
-    pub items: Vec<Item>,
+    pub items: Vec<I>,
     pub on_insert_assign: HashSet<CategoryId>,
     pub on_remove_unassign: HashSet<CategoryId>,
 }
 
+/// Holds the kind of item `resolve_view` was given: `Item`, or a cheap
+/// handle to one such as `Rc<Item>`.
 #[derive(Debug, Clone)]
-pub struct ViewResult {
-    pub sections: Vec<ViewSectionResult>,
-    pub unmatched: Option<Vec<Item>>,
+pub struct ViewResult<I = Item> {
+    pub sections: Vec<ViewSectionResult<I>>,
+    pub unmatched: Option<Vec<I>>,
     pub unmatched_label: Option<String>,
 }
 
-impl ViewResult {
+impl<I: Borrow<Item>> ViewResult<I> {
     /// Keeps only the items `keep` accepts, in every section, subsection, and
     /// the unmatched group.
     pub fn retain_items(&mut self, keep: impl Fn(&Item) -> bool) {
+        let keep = |item: &I| keep(item.borrow());
         for section in &mut self.sections {
             section.items.retain(&keep);
             for subsection in &mut section.subsections {
@@ -415,13 +424,15 @@ impl ViewResult {
 }
 
 /// Resolve a view into ordered section groups and an optional unmatched group.
-pub fn resolve_view(
+/// Clones each item once per group it lands in, so pass handles when there are
+/// many.
+pub fn resolve_view<I: Borrow<Item> + Clone>(
     view: &View,
-    items: &[Item],
+    items: &[I],
     categories: &[Category],
     reference_date: Date,
-) -> ViewResult {
-    let view_items: Vec<Item> = evaluate_query(&view.criteria, items, reference_date)
+) -> ViewResult<I> {
+    let view_items: Vec<I> = evaluate_query(&view.criteria, items, reference_date)
         .into_iter()
         .cloned()
         .collect();
@@ -442,7 +453,7 @@ pub fn resolve_view(
     let unmatched = view.show_unmatched.then(|| {
         view_items
             .into_iter()
-            .filter(|item| !matched_ids.contains(&item.id))
+            .filter(|item| !matched_ids.contains(&item.borrow().id))
             .collect()
     });
     ViewResult {
@@ -454,13 +465,13 @@ pub fn resolve_view(
 
 /// One result per configured section, recording every item placed in
 /// `matched_ids`.
-fn category_sections(
+fn category_sections<I: Borrow<Item> + Clone>(
     view: &View,
-    view_items: &[Item],
+    view_items: &[I],
     categories: &[Category],
     reference_date: Date,
     matched_ids: &mut HashSet<ItemId>,
-) -> Vec<ViewSectionResult> {
+) -> Vec<ViewSectionResult<I>> {
     let categories_by_id: HashMap<CategoryId, &Category> = categories
         .iter()
         .map(|category| (category.id, category))
@@ -470,7 +481,7 @@ fn category_sections(
         .enumerate()
         .map(|(section_index, section)| {
             let section_items = evaluate_query(&section.criteria, view_items, reference_date);
-            matched_ids.extend(section_items.iter().map(|item| item.id));
+            matched_ids.extend(section_items.iter().map(|item| (**item).borrow().id));
             let (items, subsections) = match expand_show_children_subsections(
                 section,
                 &section_items,
@@ -489,11 +500,11 @@ fn category_sections(
         .collect()
 }
 
-fn expand_show_children_subsections(
+fn expand_show_children_subsections<I: Borrow<Item> + Clone>(
     section: &Section,
-    section_items: &[&Item],
+    section_items: &[&I],
     categories_by_id: &HashMap<CategoryId, &Category>,
-) -> Option<Vec<ViewSubsectionResult>> {
+) -> Option<Vec<ViewSubsectionResult<I>>> {
     let parent_id = show_children_parent_category_id(section)?;
     let parent = categories_by_id.get(&parent_id)?;
 
@@ -507,14 +518,14 @@ fn expand_show_children_subsections(
         return None;
     }
 
-    let items_where = |keep: &dyn Fn(&Item) -> bool| -> Vec<Item> {
+    let items_where = |keep: &dyn Fn(&Item) -> bool| -> Vec<I> {
         section_items
             .iter()
-            .filter(|item| keep(item))
+            .filter(|item| keep((***item).borrow()))
             .map(|item| (*item).clone())
             .collect()
     };
-    let mut subsections: Vec<ViewSubsectionResult> = children
+    let mut subsections: Vec<ViewSubsectionResult<I>> = children
         .iter()
         .enumerate()
         .map(|(subsection_index, child)| {
@@ -778,26 +789,26 @@ pub fn datebook_item_span(item: &Item, config: &DatebookConfig) -> Option<(DateT
 
 /// One section per datebook interval, holding the view items whose span
 /// overlaps it; every item placed is recorded in `matched_ids`.
-fn datebook_sections(
+fn datebook_sections<I: Borrow<Item> + Clone>(
     config: &DatebookConfig,
-    view_items: &[Item],
+    view_items: &[I],
     reference_date: Date,
     matched_ids: &mut HashSet<ItemId>,
-) -> Vec<ViewSectionResult> {
+) -> Vec<ViewSectionResult<I>> {
     generate_datebook_sections(config, reference_date)
         .into_iter()
         .enumerate()
         .map(|(section_index, section)| {
-            let items: Vec<Item> = view_items
+            let items: Vec<I> = view_items
                 .iter()
                 .filter(|item| {
-                    datebook_item_span(item, config).is_some_and(|(start, last)| {
+                    datebook_item_span((*item).borrow(), config).is_some_and(|(start, last)| {
                         start < section.range_end && last >= section.range_start
                     })
                 })
                 .cloned()
                 .collect();
-            matched_ids.extend(items.iter().map(|item| item.id));
+            matched_ids.extend(items.iter().map(|item| item.borrow().id));
             ViewSectionResult {
                 section_index,
                 title: section.title,

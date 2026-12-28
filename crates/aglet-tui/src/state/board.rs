@@ -28,7 +28,8 @@ impl SlotContext {
 #[derive(Clone)]
 pub(crate) struct Slot {
     pub(crate) title: String,
-    pub(crate) items: Vec<Item>,
+    /// Shared with `App::all_items`.
+    pub(crate) items: Vec<Rc<Item>>,
     pub(crate) context: SlotContext,
 }
 

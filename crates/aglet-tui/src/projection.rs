@@ -6,7 +6,7 @@ use aglet_core::workflow::{
     build_ready_queue_view, claimable_item_ids, resolve_workflow_config, READY_QUEUE_VIEW_NAME,
 };
 
-fn slot(title: String, items: Vec<Item>, context: SlotContext) -> Slot {
+fn slot(title: String, items: Vec<Rc<Item>>, context: SlotContext) -> Slot {
     Slot {
         title,
         items,
@@ -14,7 +14,11 @@ fn slot(title: String, items: Vec<Item>, context: SlotContext) -> Slot {
     }
 }
 
-pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> TuiResult<Vec<Slot>> {
+pub(crate) fn project_slots(
+    app: &mut App,
+    store: &Store,
+    items: &[Rc<Item>],
+) -> TuiResult<Vec<Slot>> {
     let mut slots = Vec::new();
     if app.views.is_empty() {
         let title = "All Items (no views configured)".to_string();
@@ -115,7 +119,7 @@ pub(crate) fn project_slots(app: &mut App, store: &Store, items: &[Item]) -> Tui
                     &slot.items,
                     needle,
                     |item| item.text.clone(),
-                    matches,
+                    |item, needle| matches(item, needle),
                 );
                 slot.items = ranked_indices
                     .into_iter()

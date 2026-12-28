@@ -1,6 +1,6 @@
 ---
 title: TUI Implementation Notes
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # TUI Implementation Notes
@@ -107,6 +107,23 @@ this file as a routing checklist when changing the named area.
 - `p:pane` should remain discoverable in normal footer variants.
 - Ctrl with a letter that is not bound does nothing, so a text-editing habit
   (`Ctrl-D`, `Ctrl-X`) does not run the plain key's command.
+
+## Reloading And Drawing Speed
+
+A key should cost the same in a file of 100 items and one of 10,000.
+
+- `App::refresh` is cheap to call: it reads the store only if something was
+  written since the last load, and then only the items this connection wrote
+  (`Store::take_touched_items`). A write by another process reads everything.
+  In test builds each partial reload is compared with a full one.
+- `all_items` and `Slot::items` share `Rc<Item>` handles, so arranging a view
+  copies no items. Don't edit loaded data in place: `refresh` will not undo it.
+- To place some items in a view, resolve the view for those items only
+  (`App::items_by_ids`). Where an item lands doesn't depend on the others.
+- Build only the rows that can be on screen: find the scroll offset first, then
+  `skip` and `take`. Looking up each row with `item_by_id` scans every item.
+- Put a loop of writes in one `Aglet::transaction`. Each commit waits for the
+  disk, about 10 ms. An item that fails is undone alone, in a nested one.
 
 ## Link Wizard And Sections
 

@@ -82,7 +82,7 @@ pub(super) fn list_scroll_for_selected_line(area: Rect, selected_line: Option<us
         .min(u16::MAX as usize) as u16
 }
 
-pub(super) fn should_render_unmatched_lane(unmatched_items: &[Item]) -> bool {
+pub(super) fn should_render_unmatched_lane(unmatched_items: &[Rc<Item>]) -> bool {
     !unmatched_items.is_empty()
 }
 
@@ -238,6 +238,17 @@ pub(super) fn wrap_text_for_board_cell(text: &str, width: usize) -> Vec<String> 
         lines.push(current);
     }
     lines
+}
+
+/// Whether `wrap_text_for_board_cell` gives one line for `prefix` and `text`
+/// together, without building it.
+pub(super) fn fits_one_board_line(prefix: &str, text: &str, width: usize) -> bool {
+    if width == 0 || prefix.len() + text.len() <= width {
+        return true;
+    }
+    let words = prefix.split_whitespace().chain(text.split_whitespace());
+    let with_spaces: usize = words.map(|word| word.chars().count() + 1).sum();
+    with_spaces.saturating_sub(1) <= width
 }
 
 pub(super) fn wrap_text_for_board_cell_clamped(
@@ -1105,6 +1116,32 @@ mod tests {
     fn wrap_text_for_board_cell_wraps_on_word_boundaries() {
         let lines = wrap_text_for_board_cell("alpha beta gamma", 6);
         assert_eq!(lines, vec!["alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn fits_one_board_line_agrees_with_wrapping() {
+        let texts = [
+            "",
+            "   ",
+            "alpha",
+            "alpha beta",
+            "alpha  beta ",
+            "alphabetagamma",
+            "caf\u{e9} au lait",
+            "a b c d e f",
+        ];
+        for text in texts {
+            for prefix in ["", "+ "] {
+                for width in 0..20 {
+                    let wrapped = wrap_text_for_board_cell(&format!("{prefix}{text}"), width);
+                    assert_eq!(
+                        fits_one_board_line(prefix, text, width),
+                        wrapped.len() == 1,
+                        "{prefix:?} {text:?} at {width}: {wrapped:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

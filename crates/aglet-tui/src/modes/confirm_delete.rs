@@ -71,12 +71,15 @@ impl App {
             (KeyCode::Char('y'), DeleteTarget::Items(item_ids)) => {
                 let mut deletions = Vec::new();
                 let mut errors = Vec::new();
-                for item_id in &item_ids {
-                    match Self::delete_item_undoably(aglet, *item_id) {
-                        Ok(deleted) => deletions.push(deleted),
-                        Err(err) => errors.push(err.to_string()),
+                aglet.transaction(|| -> TuiResult<()> {
+                    for item_id in &item_ids {
+                        match Self::delete_item_undoably(aglet, *item_id) {
+                            Ok(deleted) => deletions.push(deleted),
+                            Err(err) => errors.push(err.to_string()),
+                        }
                     }
-                }
+                    Ok(())
+                })?;
                 // Reverse order so undoing pops them back in original order.
                 for deleted in deletions.into_iter().rev() {
                     self.push_undo(deleted);

@@ -315,7 +315,7 @@ pub fn days_in_month(year: i32, month: u8) -> u8 {
         .unwrap_or(30)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: ItemId,
     pub text: String,

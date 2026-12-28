@@ -334,18 +334,98 @@ impl App {
         Ok(())
     }
 
+    /// Bring the board up to date with the store and with `App`'s own state
+    /// (view, filters, sort). Reads the data again only if something was
+    /// written since it was loaded, and then only the items that were, unless
+    /// another process wrote.
     pub(crate) fn refresh(&mut self, store: &Store) -> TuiResult<()> {
-        // Read before the data, so a commit during the load counts as new.
-        let source = Self::load_source(store)?;
+        if self.loaded_from != Some(Self::load_source(store)?) {
+            let previous = self.loaded_from.take();
+            let touched = store.take_touched_items()?;
+            // Read before the data, so a commit during the load counts as new,
+            // and after taking the touched items, which counts as a write.
+            let source = Self::load_source(store)?;
+            let ((others, _), _) = source;
+            let only_we_wrote = previous.is_some_and(|((before, _), _)| before == others);
+            self.load(store, touched.filter(|_| only_we_wrote))?;
+            self.loaded_from = Some(source);
+        }
+        self.project(store)
+    }
+
+    /// Replaces the touched items with what the store has for them now, in
+    /// the order `Store::list_items` gives. `None` reads every item, and so
+    /// does a change to many, where that is quicker.
+    fn load_items(&mut self, store: &Store, touched: Option<Vec<ItemId>>) -> TuiResult<()> {
+        let most = (self.all_items.len() / 8).max(50);
+        let Some(touched) = touched.filter(|ids| ids.len() <= most) else {
+            self.all_items = store.list_items()?.into_iter().map(Rc::new).collect();
+            return Ok(());
+        };
+        for id in touched {
+            let current = match store.get_item(id) {
+                Ok(item) => Some(Rc::new(item)),
+                Err(aglet_core::error::AgletError::NotFound { .. }) => None,
+                Err(err) => return Err(err.into()),
+            };
+            let position = self.all_items.iter().position(|item| item.id == id);
+            if let (Some(position), Some(item)) = (position, &current) {
+                if self.all_items[position].created_at == item.created_at {
+                    self.all_items[position] = item.clone();
+                    continue;
+                }
+            }
+            if let Some(position) = position {
+                self.all_items.remove(position);
+            }
+            if let Some(item) = current {
+                // Newest first, compared as the text the store sorts by.
+                let created = item.created_at.to_string();
+                let newer = |other: &Rc<Item>| other.created_at.to_string() >= created;
+                let at = self.all_items.partition_point(newer);
+                self.all_items.insert(at, item);
+            }
+        }
+        #[cfg(test)]
+        assert!(
+            self.all_items
+                .iter()
+                .map(Rc::as_ref)
+                .eq(&store.list_items()?),
+            "a partial reload must match a full one"
+        );
+        Ok(())
+    }
+
+    /// Reads what the board shows from the store; for items, see `load_items`.
+    fn load(&mut self, store: &Store, touched: Option<Vec<ItemId>>) -> TuiResult<()> {
         self.views = projection::load_views_with_ready_queue(store)?;
         self.workflow_config = store.get_workflow_config()?;
         self.vetoes_by_item = store.list_assignment_vetoes()?;
+        self.categories = store.get_hierarchy()?;
+        self.category_rows = build_category_rows(&self.categories);
+        self.load_items(store, touched)?;
+        let items = &self.all_items;
+        self.blocked_item_ids = blocked_item_ids(store, items)?;
+        self.category_assignment_counts.clear();
+        for cat_id in items.iter().flat_map(|item| item.assignments.keys()) {
+            *self.category_assignment_counts.entry(*cat_id).or_insert(0) += 1;
+        }
+        // Every item gets an entry, linked or not, as readers expect.
+        let mut links_by_item = store.list_item_links_by_item()?;
+        self.item_links_by_item_id = items
+            .iter()
+            .map(|item| (item.id, links_by_item.remove(&item.id).unwrap_or_default()))
+            .collect();
+        self.rebuild_classification_ui(store)
+    }
+
+    /// Rebuilds the slots from the loaded data and keeps every cursor on them.
+    fn project(&mut self, store: &Store) -> TuiResult<()> {
         let active_view = self.active_view_name.as_deref();
         if let Some(index) = active_view.and_then(|name| self.view_index_by_name(name)) {
             self.view_index = index;
         }
-        self.categories = store.get_hierarchy()?;
-        self.category_rows = build_category_rows(&self.categories);
         let manager_selection = self.category_manager.as_ref();
         if let Some(index) = manager_selection
             .and_then(|state| state.selected_category_id)
@@ -359,19 +439,7 @@ impl App {
         // Keep visible-row projection in sync with rebuilt category_rows.
         self.rebuild_category_manager_visible_rows();
         self.sync_category_manager_state_from_selection();
-        let items = store.list_items()?;
-        self.all_items = items.clone();
-        self.blocked_item_ids = blocked_item_ids(store, &items)?;
-        self.category_assignment_counts.clear();
-        for cat_id in items.iter().flat_map(|item| item.assignments.keys()) {
-            *self.category_assignment_counts.entry(*cat_id).or_insert(0) += 1;
-        }
-        // Every item gets an entry, linked or not, as readers expect.
-        let mut links_by_item = store.list_item_links_by_item()?;
-        self.item_links_by_item_id = items
-            .iter()
-            .map(|item| (item.id, links_by_item.remove(&item.id).unwrap_or_default()))
-            .collect();
+        let items = self.all_items.clone();
         self.slots = projection::project_slots(self, store, &items)?;
 
         self.prune_selected_items_to_visible_slots();
@@ -397,8 +465,6 @@ impl App {
             self.remember_item_index();
             self.column_index = self.column_index.min(self.current_slot_column_count());
         }
-        self.rebuild_classification_ui(store)?;
-        self.loaded_from = Some(source);
         Ok(())
     }
 
@@ -934,7 +1000,7 @@ impl App {
 
     pub(crate) fn selected_item(&self) -> Option<&Item> {
         self.current_slot()
-            .and_then(|slot| slot.items.get(self.item_index))
+            .and_then(|slot| slot.items.get(self.item_index).map(Rc::as_ref))
     }
 
     #[cfg(test)]
@@ -1099,7 +1165,20 @@ impl App {
 
     /// The item with `id` among all loaded items.
     pub(crate) fn item_by_id(&self, id: ItemId) -> Option<&Item> {
-        self.all_items.iter().find(|item| item.id == id)
+        let mut items = self.all_items.iter();
+        items.find(|item| item.id == id).map(Rc::as_ref)
+    }
+
+    /// The loaded items with these ids. Where an item lands in a view doesn't
+    /// depend on the others, so resolving a view for these is enough to place
+    /// them.
+    pub(crate) fn items_by_ids(&self, ids: &[ItemId]) -> Vec<Rc<Item>> {
+        let ids: HashSet<ItemId> = ids.iter().copied().collect();
+        let items = self.all_items.iter();
+        items
+            .filter(|item| ids.contains(&item.id))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn selected_item_has_assignment(&self, category_id: CategoryId) -> bool {
@@ -1359,7 +1438,8 @@ impl App {
             return (0, action_ids.len());
         };
         let reference_date = jiff::Zoned::now().date();
-        let result = resolve_view(view, &self.all_items, &self.categories, reference_date);
+        let items = self.items_by_ids(&action_ids);
+        let result = resolve_view(view, &items, &self.categories, reference_date);
         let present_ids: HashSet<ItemId> = match section_idx {
             Some(si) => result
                 .sections
@@ -1386,9 +1466,9 @@ impl App {
     /// `Some(Some(section_idx))` means the item is present in a concrete section.
     pub(crate) fn item_membership_in_view_result(
         item_id: ItemId,
-        result: &aglet_core::query::ViewResult,
+        result: &aglet_core::query::ViewResult<Rc<Item>>,
     ) -> Option<Option<usize>> {
-        let has = |items: &[Item]| items.iter().any(|item| item.id == item_id);
+        let has = |items: &[Rc<Item>]| items.iter().any(|item| item.id == item_id);
         if let Some(section) = result.sections.iter().find(|section| {
             has(&section.items) || section.subsections.iter().any(|sub| has(&sub.items))
         }) {
@@ -1404,6 +1484,7 @@ impl App {
         self.item_assign_preview = AssignmentPreview::default();
         let mut preview = AssignmentPreview::default();
         let action_ids = self.effective_action_item_ids();
+        let action_items = self.items_by_ids(&action_ids);
         let reference_date = jiff::Zoned::now().date();
 
         match self.item_assign_pane {
@@ -1421,7 +1502,7 @@ impl App {
                     return;
                 };
                 let to_section = section_idx.and_then(|si| view.sections.get(si));
-                let result = resolve_view(view, &self.all_items, &self.categories, reference_date);
+                let result = resolve_view(view, &action_items, &self.categories, reference_date);
 
                 // Union preview across all action items.
                 for item_id in &action_ids {
@@ -1457,11 +1538,11 @@ impl App {
                             aglet
                                 .preview_manual_category_toggle(*item_id, row.id)
                                 .ok()
-                                .map(|item| (*item_id, item))
+                                .map(Rc::new)
                         })
-                        .collect::<HashMap<_, _>>())
+                        .collect::<Vec<_>>())
                 });
-                let mut hypotheticals = match hypotheticals {
+                let hypotheticals = match hypotheticals {
                     Ok(hypotheticals) => hypotheticals,
                     Err(aglet_core::error::AgletError::Busy) => {
                         self.item_assign_preview.unavailable = true;
@@ -1470,20 +1551,21 @@ impl App {
                     Err(_) => return,
                 };
 
-                // Membership is per item, so each view's current placement
-                // resolves once from the unchanged item list.
-                let resolve = |items: &[Item], view| {
-                    resolve_view(view, items, &self.categories, reference_date)
-                };
-                let current: Vec<_> = self
+                // Each view's placement of every action item, before and after.
+                let placements: Vec<_> = self
                     .views
                     .iter()
-                    .map(|view| resolve(&self.all_items, view))
+                    .map(|view| {
+                        let resolve =
+                            |items| resolve_view(view, items, &self.categories, reference_date);
+                        (resolve(&action_items), resolve(&hypotheticals))
+                    })
                     .collect();
-                for item_id in &action_ids {
-                    let (Some(item), Some(hypothetical)) =
-                        (self.item_by_id(*item_id), hypotheticals.remove(item_id))
-                    else {
+                let hypothetical_by_id: HashMap<ItemId, &Rc<Item>> =
+                    hypotheticals.iter().map(|item| (item.id, item)).collect();
+                for item in &action_items {
+                    let item_id = item.id;
+                    let Some(hypothetical) = hypothetical_by_id.get(&item_id) else {
                         continue;
                     };
                     let current_assignments: HashSet<_> =
@@ -1497,12 +1579,9 @@ impl App {
                         .cat_to_remove
                         .extend(current_assignments.difference(&hypothetical_assignments));
 
-                    let others = self.all_items.iter().filter(|i| i.id != *item_id);
-                    let hyp_items: Vec<Item> = others.cloned().chain([hypothetical]).collect();
-                    for (view_idx, (view, cur)) in self.views.iter().zip(&current).enumerate() {
-                        let hyp = resolve(&hyp_items, view);
-                        let cur_section = Self::item_membership_in_view_result(*item_id, cur);
-                        let hyp_section = Self::item_membership_in_view_result(*item_id, &hyp);
+                    for (view_idx, (cur, hyp)) in placements.iter().enumerate() {
+                        let cur_section = Self::item_membership_in_view_result(item_id, cur);
+                        let hyp_section = Self::item_membership_in_view_result(item_id, hyp);
                         if cur_section != hyp_section {
                             let at_view = |slot| (view_idx, slot);
                             preview.section_to_lose.extend(cur_section.map(at_view));

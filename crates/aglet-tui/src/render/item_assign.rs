@@ -72,7 +72,7 @@ impl App {
             .item_assign_anchor_id()
             .or_else(|| self.selected_item_id())
             .and_then(|item_id| self.all_items.iter().find(|item| item.id == item_id))
-            .map(board_item_label)
+            .map(|item| board_item_label(item))
             .unwrap_or_else(|| "(no selected item)".to_string());
         let batch_suffix = if self.selected_count() > 1 {
             format!("  Batch: {} items", self.selected_count())

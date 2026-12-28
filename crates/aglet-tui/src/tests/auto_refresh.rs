@@ -1,5 +1,7 @@
 //! Auto-refresh reloads only when the database or the date has changed.
 
+use std::rc::Rc;
+
 use super::*;
 use crate::harness::Harness;
 use crate::Tick;
@@ -81,4 +83,35 @@ fn date_conditions_are_checked_when_the_file_has_not_changed() {
 
     assert!(board.tick(), "the condition now holds, so the item changed");
     assert!(board.h.app.all_items[0].assignments.contains_key(&late.id));
+}
+
+#[test]
+fn an_edit_reloads_only_the_edited_item_unless_another_connection_wrote() {
+    let mut board = FileBoard::new();
+    for text in ["Buy milk", "Call the vet"] {
+        let item = Item::new(text.to_string());
+        board.h.store.create_item(&item).expect("add");
+    }
+    board.h.refresh();
+    let loaded = board.h.app.all_items.clone();
+    let still_loaded = |board: &FileBoard| {
+        let now = board.h.app.all_items.iter();
+        now.filter(|item| loaded.iter().any(|before| Rc::ptr_eq(before, item)))
+            .count()
+    };
+
+    // The newest item is first, so this edits "Call the vet".
+    board.h.keys("e <End>").type_text(" again").keys("<Enter>");
+    assert_eq!(board.h.slot_items(), ["Call the vet again", "Buy milk"]);
+    assert_eq!(still_loaded(&board), 1);
+
+    let other = Store::open(&board.path).expect("second connection");
+    let mut milk = other.get_item(loaded[1].id).expect("milk");
+    milk.text = "Buy oat milk".to_string();
+    other.update_item(&milk).expect("edit");
+    board.h.keys("e <End>").type_text(" today").keys("<Enter>");
+    assert_eq!(
+        board.h.slot_items(),
+        ["Call the vet again today", "Buy oat milk"]
+    );
 }

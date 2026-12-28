@@ -535,41 +535,46 @@ impl App {
         let mut first_error = None;
         let mut toggles: Vec<DoneToggle> = Vec::new();
 
-        for item_id in item_ids {
-            let error = match self.item_by_id(*item_id) {
-                None => Some(format!("item {} is no longer available", item_id)),
-                Some(item) if item.is_done == mark_done => {
-                    skipped += 1;
-                    continue;
-                }
-                Some(item) if mark_done && !can_be_marked_done(item, &self.categories) => {
-                    Some(format!(
-                        "'{}' has no category marked Actionable",
-                        truncate_board_cell(&item.text, 24)
-                    ))
-                }
-                Some(_) => {
-                    let unblock = if mark_done && remove_blocking_links {
-                        self.blocked_item_ids(*item_id)
-                    } else {
-                        Vec::new()
-                    };
-                    match DoneToggle::apply(aglet, *item_id, &unblock) {
-                        Ok(toggle) => {
-                            changed += 1;
-                            removed_links += toggle.unblocked.len();
-                            toggles.push(toggle);
-                            None
-                        }
-                        Err(err) => Some(err.to_string()),
+        // One transaction, so the batch is written to disk once. An item that
+        // fails is undone alone: its own transaction nests in this one.
+        aglet.transaction(|| -> TuiResult<()> {
+            for item_id in item_ids {
+                let error = match self.item_by_id(*item_id) {
+                    None => Some(format!("item {} is no longer available", item_id)),
+                    Some(item) if item.is_done == mark_done => {
+                        skipped += 1;
+                        continue;
                     }
+                    Some(item) if mark_done && !can_be_marked_done(item, &self.categories) => {
+                        Some(format!(
+                            "'{}' has no category marked Actionable",
+                            truncate_board_cell(&item.text, 24)
+                        ))
+                    }
+                    Some(_) => {
+                        let unblock = if mark_done && remove_blocking_links {
+                            self.blocked_item_ids(*item_id)
+                        } else {
+                            Vec::new()
+                        };
+                        match DoneToggle::apply(aglet, *item_id, &unblock) {
+                            Ok(toggle) => {
+                                changed += 1;
+                                removed_links += toggle.unblocked.len();
+                                toggles.push(toggle);
+                                None
+                            }
+                            Err(err) => Some(err.to_string()),
+                        }
+                    }
+                };
+                if let Some(error) = error {
+                    failed += 1;
+                    first_error.get_or_insert(error);
                 }
-            };
-            if let Some(error) = error {
-                failed += 1;
-                first_error.get_or_insert(error);
             }
-        }
+            Ok(())
+        })?;
 
         if !toggles.is_empty() {
             self.push_undo(UndoEntry::BatchDone { toggles });
@@ -926,6 +931,7 @@ impl App {
                 .intersects(KeyModifiers::ALT | KeyModifiers::SUPER);
         match key.code {
             KeyCode::Char('l') | KeyCode::Char('L') if ctrl_only => {
+                self.loaded_from = None;
                 self.refresh(aglet.store())?;
                 self.status = "Reloaded view from store".to_string();
             }
@@ -1286,7 +1292,7 @@ mod tests {
             views: vec![view],
             slots: vec![Slot {
                 title: "Main".to_string(),
-                items: vec![item],
+                items: vec![Rc::new(item)],
                 context: SlotContext::Section { section_index: 0 },
             }],
             view_index: 0,
@@ -1354,10 +1360,10 @@ mod tests {
         app.views = vec![view];
         app.slots = vec![Slot {
             title: "Main".to_string(),
-            items: vec![Item {
+            items: vec![Rc::new(Item {
                 id: item_id,
                 ..Item::new("Demo".to_string())
-            }],
+            })],
             context: SlotContext::Section { section_index: 0 },
         }];
         app.view_index = 0;
@@ -1425,10 +1431,10 @@ mod tests {
         app.views = vec![view];
         app.slots = vec![Slot {
             title: "Main".to_string(),
-            items: vec![Item {
+            items: vec![Rc::new(Item {
                 id: item_id,
                 ..Item::new("Demo".to_string())
-            }],
+            })],
             context: SlotContext::Section { section_index: 0 },
         }];
         app.view_index = 0;

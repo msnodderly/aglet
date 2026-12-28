@@ -2276,3 +2276,46 @@ fn a_built_in_category_keeps_its_flags() {
     done.note = Some("Finished work".to_string());
     store.update_category(&done).unwrap();
 }
+
+#[test]
+fn touched_items_are_those_written_since_the_last_call() {
+    let store = Store::open_memory().unwrap();
+    let [first, second, third] = ["First", "Second", "Third"].map(|text| make_item(&store, text));
+    let garden = new_category("Garden");
+    store.create_category(&garden).unwrap();
+    let assign = |item| {
+        let assignment = Assignment {
+            assigned_at: Timestamp::now(),
+            sticky: true,
+            origin: None,
+            explanation: AssignmentExplanation::Manual { origin: None },
+            numeric_value: None,
+            date_value: None,
+        };
+        store.assign_item(item, garden.id, &assignment).unwrap();
+    };
+    let touched = || store.take_touched_items().unwrap();
+
+    assert_eq!(touched(), None, "nothing kept track before the first call");
+    assert_eq!(touched(), Some(vec![]));
+
+    let mut item = store.get_item(second).unwrap();
+    item.text = "Second, edited".to_string();
+    store.update_item(&item).unwrap();
+    assign(first);
+    assign(first);
+    assert_eq!(touched(), Some(vec![second, first]));
+
+    // Deleting a category takes its assignments with it.
+    store.delete_category(garden.id).unwrap();
+    assert_eq!(touched(), Some(vec![first]));
+
+    store.delete_item(third, "test").unwrap();
+    assert_eq!(touched(), Some(vec![third]));
+
+    // A rolled back write never happened.
+    store
+        .with_rolled_back_transaction(|store| Ok(make_item(store, "Dropped")))
+        .unwrap();
+    assert_eq!(touched(), Some(vec![]));
+}
