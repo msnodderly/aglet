@@ -70,7 +70,7 @@ impl App {
         if self.last_temporal_refresh_minute == Some(current_minute) {
             return Ok(());
         }
-        let _ = aglet.reevaluate_temporal_conditions()?;
+        aglet.reevaluate_temporal_conditions()?;
         self.last_temporal_refresh_minute = Some(current_minute);
         Ok(())
     }

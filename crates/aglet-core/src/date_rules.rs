@@ -40,6 +40,13 @@ impl EvaluationContext {
     pub fn today(&self) -> Date {
         self.now.date()
     }
+
+    /// All that date conditions read from this context: the local date, and
+    /// the time zone, which gives an item's entry time its local date. A zone
+    /// without a name is given by its offset.
+    pub(crate) fn day_and_zone(&self) -> String {
+        self.now.strftime("%F %Q").to_string()
+    }
 }
 
 pub fn category_uses_date_conditions(conditions: &[crate::model::Condition]) -> bool {
