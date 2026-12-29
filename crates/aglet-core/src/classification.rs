@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::dates::{BasicDateParser, DateParseResult};
 use crate::error::{AgletError, Result};
-use crate::matcher::{Classifier, ImplicitMatchSource};
+use crate::matcher::{Classifier, ImplicitMatchSource, MatchText};
 use crate::model::{
     is_reserved_category_name, AssignmentSource, CategoryId, CategoryValueKind, Item, ItemId,
     RecurrenceRule,
@@ -684,7 +684,7 @@ impl ClassificationProvider for ImplicitStringProvider<'_> {
     }
 
     fn classify(&self, request: &ClassificationRequest) -> Result<ProviderClassificationResult> {
-        let match_text = request.match_text();
+        let match_text = MatchText::new(&request.match_text());
         let mut out = Vec::new();
         for category in &request.literal_candidate_categories {
             let Some(matched) = self.classifier.classify(

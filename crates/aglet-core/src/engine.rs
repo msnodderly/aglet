@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 
 use crate::date_rules::{item_matches_date_condition, EvaluationContext};
 use crate::error::{AgletError, Result};
-use crate::matcher::{Classifier, ImplicitMatch};
+use crate::matcher::{Classifier, ImplicitMatch, MatchText};
 use crate::model::{
     Action, Assignment, AssignmentActionKind, AssignmentEvent, AssignmentEventKind,
     AssignmentExplanation, AssignmentSource, Category, CategoryId, CategoryValue,
@@ -84,14 +84,32 @@ struct PassResult {
     changed: bool,
 }
 
+/// The category tree a run reads, in hierarchy order and by id. Processing
+/// items never changes categories, so a run over every item loads it once.
+struct Categories<'a> {
+    ordered: &'a [Category],
+    by_id: HashMap<CategoryId, &'a Category>,
+}
+
+impl<'a> Categories<'a> {
+    fn new(ordered: &'a [Category]) -> Self {
+        Self {
+            ordered,
+            by_id: ordered
+                .iter()
+                .map(|category| (category.id, category))
+                .collect(),
+        }
+    }
+}
+
 /// One processing run of one item: what it reads, and the assignment state
 /// it builds up across passes.
 struct Run<'a> {
     classifier: &'a dyn Classifier,
     item: &'a Item,
-    item_text: &'a str,
-    categories: &'a [Category],
-    categories_by_id: &'a HashMap<CategoryId, &'a Category>,
+    item_text: &'a MatchText,
+    categories: &'a Categories<'a>,
     original_assignments: &'a HashMap<CategoryId, Assignment>,
     options: ProcessOptions,
     /// Categories the user has negatively assigned (Agenda's `-`): the engine
@@ -212,7 +230,11 @@ pub fn process_item_with_options(
     options: ProcessOptions,
 ) -> Result<ProcessItemResult> {
     run_in_savepoint(store, || {
-        process_item_inner(store, classifier, item_id, options)
+        let item = store.get_item(item_id)?;
+        let vetoes = store.get_vetoes_for_item(item_id)?;
+        let hierarchy = store.get_hierarchy()?;
+        let categories = Categories::new(&hierarchy);
+        process_loaded_item(store, classifier, &item, vetoes, &categories, options)
     })
 }
 
@@ -230,15 +252,25 @@ pub fn evaluate_all_items(
 
 /// Re-run every item through the engine, failing fast like
 /// [`evaluate_all_items`].
+///
+/// Items, vetoes, and categories are loaded once, up front: processing an
+/// item writes only that item's own assignments and vetoes. Call it inside a
+/// transaction, so that no other process writes between the load and the end.
 pub fn reevaluate_all_items_with_options(
     store: &Store,
     classifier: &dyn Classifier,
     options: ProcessOptions,
 ) -> Result<EvaluateAllItemsResult> {
     let mut result = EvaluateAllItemsResult::default();
+    let hierarchy = store.get_hierarchy()?;
+    let categories = Categories::new(&hierarchy);
+    let mut vetoes_by_item = store.list_assignment_vetoes()?;
     for item in store.list_items()? {
-        let process_result =
-            process_item_with_options(store, classifier, item.id, options.clone())?;
+        let vetoes = vetoes_by_item.remove(&item.id).unwrap_or_default();
+        let options = options.clone();
+        let process_result = run_in_savepoint(store, || {
+            process_loaded_item(store, classifier, &item, vetoes, &categories, options)
+        })?;
         result.processed_items += 1;
         result.total_new_assignments += process_result.new_assignments.len();
         result.total_removed_assignments += process_result.removed_assignments.len();
@@ -268,30 +300,28 @@ pub fn evaluate_all_items_with_options(
     reevaluate_all_items_with_options(store, classifier, options)
 }
 
-fn process_item_inner(
+/// Process an item whose stored state the caller has read. Run it in a
+/// savepoint: an error can leave some of its writes behind.
+fn process_loaded_item(
     store: &Store,
     classifier: &dyn Classifier,
-    item_id: ItemId,
+    item: &Item,
+    vetoes: HashSet<CategoryId>,
+    categories: &Categories<'_>,
     options: ProcessOptions,
 ) -> Result<ProcessItemResult> {
-    let item = store.get_item(item_id)?;
-    let vetoes = store.get_vetoes_for_item(item_id)?;
-    let categories = store.get_hierarchy()?;
-    let categories_by_id: HashMap<CategoryId, &Category> = categories
-        .iter()
-        .map(|category| (category.id, category))
-        .collect();
-    let match_text = item_match_text(&item);
+    let item_id = item.id;
+    let match_text = item_match_text(item);
 
     // Live (non-sticky) rule and subsumption assignments are re-derived on
     // every run. A name match is kept only while the text still matches.
     // Everything else is kept as-is.
-    let original_assignments = item.assignments.clone();
+    let original_assignments = &item.assignments;
     let assignments: HashMap<CategoryId, Assignment> = original_assignments
         .iter()
         .filter(|(category_id, assignment)| {
             if assignment.is_name_match() {
-                return categories_by_id.get(category_id).is_some_and(|category| {
+                return categories.by_id.get(category_id).is_some_and(|category| {
                     name_match_holds(classifier, &match_text, category, assignment)
                 });
             }
@@ -305,11 +335,10 @@ fn process_item_inner(
         .collect();
     let mut run = Run {
         classifier,
-        item: &item,
+        item,
         item_text: &match_text,
-        categories: &categories,
-        categories_by_id: &categories_by_id,
-        original_assignments: &original_assignments,
+        categories,
+        original_assignments,
         options,
         vetoes,
         seen: assignments.keys().copied().collect(),
@@ -352,7 +381,7 @@ fn process_item_inner(
         sync_assignments(
             store,
             item_id,
-            &original_assignments,
+            original_assignments,
             &run.assignments,
             &mut result,
         )?;
@@ -371,7 +400,7 @@ fn process_item_inner(
 /// category keeps its items.
 fn name_match_holds(
     classifier: &dyn Classifier,
-    text: &str,
+    text: &MatchText,
     category: &Category,
     assignment: &Assignment,
 ) -> bool {
@@ -390,10 +419,10 @@ fn name_match_holds(
                 .is_some_and(|name| matches(name, &[])))
 }
 
-fn item_match_text(item: &crate::model::Item) -> String {
+fn item_match_text(item: &Item) -> MatchText {
     match item.note.as_deref() {
-        Some(note) if !note.trim().is_empty() => format!("{} {}", item.text, note),
-        _ => item.text.clone(),
+        Some(note) if !note.trim().is_empty() => MatchText::new(&format!("{} {}", item.text, note)),
+        _ => MatchText::new(&item.text),
     }
 }
 
@@ -404,7 +433,7 @@ fn run_hierarchy_pass(run: &mut Run<'_>) -> Result<PassResult> {
     // writes on the first pass, or events left over from a previous pass).
     run.fire_queued_actions(&mut pass);
 
-    for category in run.categories {
+    for category in run.categories.ordered {
         let Some(explanation) = run.evaluate_category_match(category) else {
             continue;
         };
@@ -424,7 +453,8 @@ fn run_hierarchy_pass(run: &mut Run<'_>) -> Result<PassResult> {
 
 impl<'a> Run<'a> {
     fn category_name(&self, category_id: CategoryId) -> String {
-        self.categories_by_id
+        self.categories
+            .by_id
             .get(&category_id)
             .map(|category| category.name.clone())
             .unwrap_or_else(|| category_id.to_string())
@@ -513,7 +543,8 @@ impl<'a> Run<'a> {
     /// Only the user can give an item a date under a Date category, so no rule,
     /// action, or section can assign one.
     fn is_date_category(&self, category_id: CategoryId) -> bool {
-        self.categories_by_id
+        self.categories
+            .by_id
             .get(&category_id)
             .is_some_and(|category| category.value_kind == CategoryValueKind::Date)
     }
@@ -692,7 +723,7 @@ impl<'a> Run<'a> {
             if !self.firing.fired.insert(category_id) {
                 continue;
             }
-            let Some(category) = self.categories_by_id.get(&category_id).copied() else {
+            let Some(category) = self.categories.by_id.get(&category_id).copied() else {
                 continue;
             };
 
@@ -715,7 +746,8 @@ impl<'a> Run<'a> {
                         // Only meaningful for numeric targets; skip quietly if the
                         // target category changed kind after the action was authored.
                         if self
-                            .categories_by_id
+                            .categories
+                            .by_id
                             .get(target)
                             .is_some_and(|target| target.value_kind == CategoryValueKind::Numeric)
                         {
@@ -774,7 +806,7 @@ impl<'a> Run<'a> {
 
     /// The parent of `category_id`, when that parent is exclusive.
     fn exclusive_parent(&self, category_id: CategoryId) -> Option<&'a Category> {
-        let categories_by_id = self.categories_by_id;
+        let categories_by_id = &self.categories.by_id;
         let parent_id = categories_by_id.get(&category_id)?.parent?;
         categories_by_id
             .get(&parent_id)
@@ -817,7 +849,7 @@ impl<'a> Run<'a> {
     }
 
     fn assign_subsumption_ancestors(&mut self, category_id: CategoryId) {
-        let Some(category) = self.categories_by_id.get(&category_id).copied() else {
+        let Some(category) = self.categories.by_id.get(&category_id).copied() else {
             return;
         };
 
@@ -853,7 +885,8 @@ impl<'a> Run<'a> {
             }
 
             current_parent = self
-                .categories_by_id
+                .categories
+                .by_id
                 .get(&ancestor_id)
                 .and_then(|ancestor| ancestor.parent);
         }
@@ -964,8 +997,8 @@ mod tests {
     use jiff::{Timestamp, Zoned};
 
     use super::{
-        evaluate_all_items, process_item, process_item_with_options, run_hierarchy_pass,
-        ProcessOptions, Run,
+        evaluate_all_items, item_match_text, process_item, process_item_with_options,
+        run_hierarchy_pass, Categories, ProcessOptions, Run,
     };
     use crate::date_rules::EvaluationContext;
     use crate::error::AgletError;
@@ -1738,16 +1771,11 @@ mod tests {
 
         let item = create_item(&store, "Project Alpha planning");
         let categories = store.get_hierarchy().unwrap();
-        let categories_by_id: HashMap<CategoryId, &Category> = categories
-            .iter()
-            .map(|category| (category.id, category))
-            .collect();
         let mut run = Run {
             classifier: &classifier,
             item: &item,
-            item_text: &item.text,
-            categories: &categories,
-            categories_by_id: &categories_by_id,
+            item_text: &item_match_text(&item),
+            categories: &Categories::new(&categories),
             original_assignments: &HashMap::new(),
             options: ProcessOptions::default(),
             vetoes: HashSet::new(),
@@ -2137,6 +2165,27 @@ mod tests {
 
         assert!(contains_assignments.contains_key(&sarah.id));
         assert!(!not_contains_assignments.contains_key(&sarah.id));
+    }
+
+    #[test]
+    fn evaluate_all_items_keeps_each_items_vetoes() {
+        let store = Store::open_memory().unwrap();
+        let sarah = category("Sarah", true);
+        create_category(&store, &sarah);
+        let vetoed = create_item(&store, "Lunch with Sarah");
+        let allowed = create_item(&store, "Call Sarah");
+        store
+            .add_assignment_veto(vetoed.id, sarah.id, None)
+            .unwrap();
+
+        evaluate_all_items(&store, &SubstringClassifier, sarah.id).unwrap();
+
+        let has_sarah = |item_id| {
+            let assignments = store.get_assignments_for_item(item_id).unwrap();
+            assignments.contains_key(&sarah.id)
+        };
+        assert!(!has_sarah(vetoed.id));
+        assert!(has_sarah(allowed.id));
     }
 
     #[test]
