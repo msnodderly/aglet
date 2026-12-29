@@ -1,10 +1,25 @@
 use std::collections::HashSet;
 
+/// An item's text split into the normalized words that terms are compared
+/// with. Built once per item, since each category compares against it.
+#[derive(Debug, Clone)]
+pub struct MatchText {
+    tokens: Vec<String>,
+}
+
+impl MatchText {
+    pub fn new(text: &str) -> Self {
+        Self {
+            tokens: tokenize_and_normalize(text),
+        }
+    }
+}
+
 /// Classifier interface for category matching.
 pub trait Classifier: Send + Sync {
     fn classify(
         &self,
-        text: &str,
+        text: &MatchText,
         category_name: &str,
         match_category_name: bool,
         also_match: &[String],
@@ -29,13 +44,12 @@ pub struct SubstringClassifier;
 impl Classifier for SubstringClassifier {
     fn classify(
         &self,
-        text: &str,
+        text: &MatchText,
         category_name: &str,
         match_category_name: bool,
         also_match: &[String],
     ) -> Option<ImplicitMatch> {
-        let haystack_tokens = tokenize_and_normalize(text);
-        if haystack_tokens.is_empty() {
+        if text.tokens.is_empty() {
             return None;
         }
 
@@ -54,7 +68,7 @@ impl Classifier for SubstringClassifier {
             if needle_tokens.is_empty() {
                 continue;
             }
-            if contains_normalized_phrase(&haystack_tokens, &needle_tokens) {
+            if contains_normalized_phrase(&text.tokens, &needle_tokens) {
                 return Some(ImplicitMatch {
                     matched_term: term.to_string(),
                     source,
@@ -199,14 +213,14 @@ pub fn unknown_hashtag_tokens(text: &str, category_names: &[String]) -> Vec<Stri
 mod tests {
     use super::{
         extract_hashtag_tokens, normalize_token, tokenize_and_normalize, unknown_hashtag_tokens,
-        Classifier, ImplicitMatchSource, SubstringClassifier,
+        Classifier, ImplicitMatchSource, MatchText, SubstringClassifier,
     };
 
     #[test]
     fn test_basic_match() {
         let classifier = SubstringClassifier;
         let matched = classifier
-            .classify("Call Sarah tomorrow", "Sarah", true, &[])
+            .classify(&MatchText::new("Call Sarah tomorrow"), "Sarah", true, &[])
             .expect("should match");
         assert_eq!(matched.matched_term, "Sarah");
         assert_eq!(matched.source, ImplicitMatchSource::CategoryName);
@@ -216,7 +230,7 @@ mod tests {
     fn test_case_insensitive_match() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("call sarah tomorrow", "Sarah", true, &[])
+            .classify(&MatchText::new("call sarah tomorrow"), "Sarah", true, &[])
             .is_some());
     }
 
@@ -224,7 +238,7 @@ mod tests {
     fn test_no_match() {
         let classifier = SubstringClassifier;
         assert_eq!(
-            classifier.classify("Call Bob tomorrow", "Sarah", true, &[]),
+            classifier.classify(&MatchText::new("Call Bob tomorrow"), "Sarah", true, &[]),
             None
         );
     }
@@ -232,15 +246,21 @@ mod tests {
     #[test]
     fn test_word_boundary_no_partial_match() {
         let classifier = SubstringClassifier;
-        assert_eq!(classifier.classify("Sarahville", "Sarah", true, &[]), None);
-        assert_eq!(classifier.classify("Condone this", "Done", true, &[]), None);
+        assert_eq!(
+            classifier.classify(&MatchText::new("Sarahville"), "Sarah", true, &[]),
+            None
+        );
+        assert_eq!(
+            classifier.classify(&MatchText::new("Condone this"), "Done", true, &[]),
+            None
+        );
     }
 
     #[test]
     fn test_word_boundary_punctuation() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("Get it Done!", "Done", true, &[])
+            .classify(&MatchText::new("Get it Done!"), "Done", true, &[])
             .is_some());
     }
 
@@ -248,7 +268,7 @@ mod tests {
     fn test_word_boundary_hashtag_prefix() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("#high priority", "High", true, &[])
+            .classify(&MatchText::new("#high priority"), "High", true, &[])
             .is_some());
     }
 
@@ -256,7 +276,7 @@ mod tests {
     fn test_word_boundary_start_of_string() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("Sarah called", "Sarah", true, &[])
+            .classify(&MatchText::new("Sarah called"), "Sarah", true, &[])
             .is_some());
     }
 
@@ -264,7 +284,7 @@ mod tests {
     fn test_word_boundary_end_of_string() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("Call Sarah", "Sarah", true, &[])
+            .classify(&MatchText::new("Call Sarah"), "Sarah", true, &[])
             .is_some());
     }
 
@@ -272,7 +292,12 @@ mod tests {
     fn test_multi_word_match() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("discuss Project Alpha today", "Project Alpha", true, &[])
+            .classify(
+                &MatchText::new("discuss Project Alpha today"),
+                "Project Alpha",
+                true,
+                &[]
+            )
             .is_some());
     }
 
@@ -280,7 +305,7 @@ mod tests {
     fn test_no_match_unrelated_text() {
         let classifier = SubstringClassifier;
         assert_eq!(
-            classifier.classify("Buy groceries", "Sarah", true, &[]),
+            classifier.classify(&MatchText::new("Buy groceries"), "Sarah", true, &[]),
             None
         );
     }
@@ -289,16 +314,16 @@ mod tests {
     fn test_suffix_normalization_matches_inflections() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("calling Sarah", "Call", true, &[])
+            .classify(&MatchText::new("calling Sarah"), "Call", true, &[])
             .is_some());
         assert!(classifier
-            .classify("review calls", "Call", true, &[])
+            .classify(&MatchText::new("review calls"), "Call", true, &[])
             .is_some());
         assert!(classifier
-            .classify("assigned caller queue", "Call", true, &[])
+            .classify(&MatchText::new("assigned caller queue"), "Call", true, &[])
             .is_some());
         assert!(classifier
-            .classify("designing logo", "Design", true, &[])
+            .classify(&MatchText::new("designing logo"), "Design", true, &[])
             .is_some());
     }
 
@@ -307,7 +332,7 @@ mod tests {
         let classifier = SubstringClassifier;
         let matched = classifier
             .classify(
-                "need to dial Alice tomorrow",
+                &MatchText::new("need to dial Alice tomorrow"),
                 "Phone Calls",
                 true,
                 &["dial".to_string(), "ring".to_string()],
@@ -322,7 +347,7 @@ mod tests {
         let classifier = SubstringClassifier;
         assert!(classifier
             .classify(
-                "board meetings tomorrow",
+                &MatchText::new("board meetings tomorrow"),
                 "Meetings",
                 true,
                 &["board meeting".to_string()],
@@ -330,7 +355,7 @@ mod tests {
             .is_some());
         assert_eq!(
             classifier.classify(
-                "meeting with the board tomorrow",
+                &MatchText::new("meeting with the board tomorrow"),
                 "Committee",
                 true,
                 &["board meeting".to_string()],
@@ -343,18 +368,26 @@ mod tests {
     fn test_possessive_s_is_ignored_for_phrase_matching() {
         let classifier = SubstringClassifier;
         assert!(classifier
-            .classify("tomorrow's board meeting", "Board Meeting", true, &[])
+            .classify(
+                &MatchText::new("tomorrow's board meeting"),
+                "Board Meeting",
+                true,
+                &[]
+            )
             .is_some());
     }
 
     #[test]
     fn test_can_disable_category_name_matching_while_preserving_aliases() {
         let classifier = SubstringClassifier;
-        assert_eq!(classifier.classify("person", "Person", false, &[]), None);
+        assert_eq!(
+            classifier.classify(&MatchText::new("person"), "Person", false, &[]),
+            None
+        );
 
         let matched = classifier
             .classify(
-                "Call Bob tomorrow",
+                &MatchText::new("Call Bob tomorrow"),
                 "Person",
                 false,
                 &["bob".to_string(), "sally".to_string()],
